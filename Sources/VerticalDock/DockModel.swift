@@ -206,33 +206,8 @@ final class DockStore: ObservableObject {
     /// True while the dock panel takes keyboard input (after ⌥Space or a click in search).
     @Published var panelIsKey = false
 
-    /// One letter per visible row, in dock order. Each row gets the first free
-    /// letter of its own name, so letters stay the same as long as the dock
-    /// order does: Finder is F, then Firefox takes I, and so on.
-    var hints: [HintTarget: Character] {
-        var used = Set<Character>()
-        var out: [HintTarget: Character] = [:]
-        let fallback = "etaoinshrdlucmfwypvbgkjqxz123456789"
-        func assign(_ target: HintTarget, _ name: String) {
-            let own = name.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
-            if let c = (own + fallback).first(where: { !used.contains($0) }) {
-                used.insert(c)
-                out[target] = c
-            }
-        }
-        for e in entries {
-            if e.isFolder {
-                assign(.folder(e.id), e.title)
-                if e.isOpen {
-                    for c in e.children { if let a = c.app { assign(.app(a.key), a.name) } }
-                }
-            } else if let a = e.app {
-                assign(.app(a.key), a.name)
-            }
-        }
-        for a in openNotInDock { assign(.app(a.key), a.name) }
-        return out
-    }
+    /// One letter per visible row. See `DockLayout.hints`.
+    var hints: [HintTarget: Character] { DockLayout.hints(entries: entries, open: openNotInDock) }
 
     /// Opens the app (or toggles the folder) that has this letter. False if none has it.
     func activateHint(_ ch: Character) -> Bool {
@@ -319,33 +294,8 @@ final class DockStore: ObservableObject {
     }
 
     var results: [AppRef] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return [] }
-        var pool: [String: AppRef] = [:]
-        for r in allDockApps + openNotInDock + installed where pool[r.key] == nil { pool[r.key] = r }
-        let inDock = Set(allDockApps.map(\.key))
-
-        func score(_ r: AppRef) -> Int? {
-            let n = r.name.lowercased()
-            if n.hasPrefix(q) { return 0 }
-            let words = n.split(whereSeparator: { " -._".contains($0) })
-            if words.contains(where: { $0.hasPrefix(q) }) { return 1 }
-            if q.count > 1, String(words.compactMap(\.first)).hasPrefix(q) { return 2 }
-            if n.contains(q) { return 3 }
-            return nil
-        }
-
-        var ranked: [(app: AppRef, rank: Int)] = []
-        for r in pool.values {
-            guard let s = score(r) else { continue }
-            let rank: Int = s * 2 + (inDock.contains(r.key) ? 0 : 1)
-            ranked.append((r, rank))
-        }
-        ranked.sort { a, b in
-            if a.rank != b.rank { return a.rank < b.rank }
-            return a.app.name.localizedCaseInsensitiveCompare(b.app.name) == .orderedAscending
-        }
-        return ranked.prefix(14).map { $0.app }
+        let dock = allDockApps
+        return DockLayout.rank(query: query, pool: dock + openNotInDock + installed, inDock: Set(dock.map(\.key)))
     }
 
     func moveSelection(_ delta: Int) {
@@ -406,7 +356,7 @@ final class DockStore: ObservableObject {
     func addDivider(after id: UUID?) {
         var e = entries
         let divider = DockEntry.newDivider()
-        if let id { Self.insert(divider, after: id, in: &e) } else { e.append(divider) }
+        if let id { DockLayout.insert(divider, after: id, in: &e) } else { e.append(divider) }
         entries = e
     }
 
@@ -418,21 +368,12 @@ final class DockStore: ObservableObject {
     /// Removes an entry. Removing a folder keeps its apps, in the folder's place.
     func remove(_ id: UUID) {
         var e = entries
-        if let i = e.firstIndex(where: { $0.id == id }) {
-            let item = e.remove(at: i)
-            if item.isFolder { e.insert(contentsOf: item.children, at: i) }
-        } else {
-            _ = Self.take(id, from: &e)
-        }
-        entries = e
+        if DockLayout.remove(id, in: &e) { entries = e }
     }
 
     func moveOut(_ id: UUID) {
         var e = entries
-        guard let fi = e.firstIndex(where: { $0.children.contains { $0.id == id } }),
-              let item = Self.take(id, from: &e) else { return }
-        e.insert(item, at: fi + 1)
-        entries = e
+        if DockLayout.moveOut(id, in: &e) { entries = e }
     }
 
     // MARK: Dragging inside the dock
@@ -457,141 +398,14 @@ final class DockStore: ObservableObject {
         dropSpot = nil
     }
 
-    /// Where a drop at this point would land. Upper half of a row means before it,
-    /// lower half after it, and the middle of a folder means into it.
+    /// Where a drop at this point would land. See `DockLayout.spot`.
     private func spot(for p: CGPoint, dragging payload: DragPayload) -> DropSpot? {
-        // Dropped well away from the dock: cancel instead of moving anything.
-        if p.x < -20 || p.x > DockPanelController.width + 30 { return nil }
-
-        var draggedID: UUID?
-        if case .entry(let id) = payload { draggedID = id }
-        let draggedIsFolder = draggedID.map { id in entries.contains { $0.id == id && $0.isTopLevelOnly } } ?? false
-
-        // Over the Open section: a pinned app gets unpinned. An app that's already
-        // only open, or a folder, does nothing there.
-        if let open = rowFrames[.openSection], p.y >= open.minY {
-            return isDraggingPinnedApp ? .unpin : nil
-        }
-
-        let rows = rowFrames.filter { $0.key != .openSection }.sorted { $0.value.minY < $1.value.minY }
-        guard let hit = rows.first(where: { p.y < $0.value.maxY }) else { return .end }
-        let f = hit.value
-        let frac = min(max((p.y - f.minY) / max(f.height, 1), 0), 1)
-
-        switch hit.key {
-        case .emptyFolder(let fid):
-            return draggedIsFolder ? .after(fid) : .into(fid)
-
-        case .openSection:
-            return nil
-
-        case .row(let id):
-            if id == draggedID { return nil }
-
-            if let folder = entries.first(where: { $0.id == id && $0.isFolder }) {
-                if draggedIsFolder { return frac < 0.5 ? .before(id) : .after(id) }
-                if frac < 0.25 { return .before(id) }
-                if frac > 0.75 {
-                    // Just under an open folder's name means first inside it.
-                    if folder.isOpen, let first = folder.children.first {
-                        return first.id == draggedID ? nil : .before(first.id)
-                    }
-                    return .after(id)
-                }
-                return .into(id)
-            }
-
-            if let parent = entries.first(where: { $0.children.contains { $0.id == id } }) {
-                if parent.id == draggedID { return nil }
-                // Folders can't nest: a folder dragged over a folder's apps goes after that folder.
-                if draggedIsFolder { return .after(parent.id) }
-            }
-            return frac < 0.5 ? .before(id) : .after(id)
-        }
+        DockLayout.spot(for: p, dragging: payload, entries: entries, frames: rowFrames,
+                        maxX: DockPanelController.width)
     }
 
     func drop(_ payload: DragPayload, at spot: DropSpot) {
-        if spot == .unpin {
-            if case .entry(let id) = payload { remove(id) }
-            return
-        }
         var e = entries
-        let item: DockEntry
-        switch payload {
-        case .entry(let id):
-            if spot == .before(id) || spot == .after(id) || spot == .into(id) { return }
-            guard let it = Self.take(id, from: &e) else { return }
-            item = it
-        case .app(let r):
-            if let existing = Self.findID(key: r.key, in: e), let it = Self.take(existing, from: &e) {
-                item = it
-            } else {
-                item = .forApp(r)
-            }
-        }
-        switch spot {
-        case .end:
-            e.append(item)
-        case .into(let fid):
-            if !item.isTopLevelOnly, let f = e.firstIndex(where: { $0.id == fid && $0.isFolder }) {
-                e[f].children.append(item)
-                e[f].isOpen = true
-            } else {
-                Self.insert(item, before: fid, in: &e)
-            }
-        case .before(let tid):
-            Self.insert(item, before: tid, in: &e)
-        case .after(let tid):
-            Self.insert(item, after: tid, in: &e)
-        case .unpin:
-            return
-        }
-        entries = e
-    }
-
-    private static func insert(_ item: DockEntry, after tid: UUID, in e: inout [DockEntry]) {
-        if let i = e.firstIndex(where: { $0.id == tid }) {
-            e.insert(item, at: i + 1)
-            return
-        }
-        for f in e.indices where e[f].isFolder {
-            if let j = e[f].children.firstIndex(where: { $0.id == tid }) {
-                if item.isTopLevelOnly { e.insert(item, at: f + 1) } else { e[f].children.insert(item, at: j + 1) }
-                return
-            }
-        }
-        e.append(item)
-    }
-
-    private static func take(_ id: UUID, from e: inout [DockEntry]) -> DockEntry? {
-        if let i = e.firstIndex(where: { $0.id == id }) { return e.remove(at: i) }
-        for f in e.indices where e[f].isFolder {
-            if let j = e[f].children.firstIndex(where: { $0.id == id }) { return e[f].children.remove(at: j) }
-        }
-        return nil
-    }
-
-    private static func findID(key: String, in e: [DockEntry]) -> UUID? {
-        for x in e {
-            if x.app?.key == key { return x.id }
-            if let c = x.children.first(where: { $0.app?.key == key }) { return c.id }
-        }
-        return nil
-    }
-
-    /// Inserts before the target. Folders can't nest, so a folder dropped on a
-    /// folder's child goes before that folder instead.
-    private static func insert(_ item: DockEntry, before tid: UUID, in e: inout [DockEntry]) {
-        if let i = e.firstIndex(where: { $0.id == tid }) {
-            e.insert(item, at: i)
-            return
-        }
-        for f in e.indices where e[f].isFolder {
-            if let j = e[f].children.firstIndex(where: { $0.id == tid }) {
-                if item.isTopLevelOnly { e.insert(item, at: f) } else { e[f].children.insert(item, at: j) }
-                return
-            }
-        }
-        e.append(item)
+        if DockLayout.drop(payload, at: spot, in: &e) { entries = e }
     }
 }

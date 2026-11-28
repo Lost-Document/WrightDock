@@ -101,7 +101,7 @@ final class SystemDock {
         }
     }
 
-    private nonisolated static func restoreLine(_ key: String, _ value: Any?) -> String {
+    nonisolated static func restoreLine(_ key: String, _ value: Any?) -> String {
         let base = "defaults write com.apple.dock \(key)"
         if let n = value as? NSNumber {
             if CFGetTypeID(n) == CFBooleanGetTypeID() { return "\(base) -bool \(n.boolValue ? "true" : "false")" }

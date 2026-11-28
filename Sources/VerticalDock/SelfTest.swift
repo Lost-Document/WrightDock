@@ -1,0 +1,223 @@
+import CoreGraphics
+import Foundation
+
+/// Checks for the dock's rules, run with `scripts/test.sh` (the app started
+/// with `--self-test`). XCTest and Swift Testing need Xcode, and this project
+/// builds with the command line tools alone, so the checks live in the app and
+/// run without opening any window. They only touch values in memory: never
+/// your dock file, the macOS Dock, or any app.
+enum SelfTest {
+    static func run() -> Int32 {
+        var c = Checker()
+        dropRules(&c)
+        removeRules(&c)
+        spotRules(&c)
+        letterKeys(&c)
+        search(&c)
+        dockRestoreScript(&c)
+        savedFiles(&c)
+
+        if c.failures.isEmpty {
+            print("All \(c.passed) checks passed.")
+            return 0
+        }
+        print("\(c.failures.count) of \(c.passed + c.failures.count) checks failed:")
+        c.failures.forEach { print("  ✗ \($0)") }
+        return 1
+    }
+
+    // MARK: Helpers
+
+    private static func app(_ name: String) -> AppRef { AppRef(path: "/Applications/\(name).app", name: name) }
+    private static func pin(_ name: String) -> DockEntry { .forApp(app(name)) }
+
+    /// The dock as text, for readable comparisons: "Dev[Xcode, Tower]", "—" for a divider.
+    private static func names(_ e: [DockEntry]) -> [String] {
+        e.map { x in
+            if x.isDivider { return x.folderName.map { "— \($0)" } ?? "—" }
+            if x.isFolder { return "\(x.title)[\(x.children.map(\.title).joined(separator: ", "))]" }
+            return x.title
+        }
+    }
+
+    // MARK: Drops
+
+    private static func dropRules(_ c: inout Checker) {
+        let a = pin("Finder"), b = pin("Firefox"), d = pin("Mail")
+
+        var e = [a, b, d]
+        DockLayout.drop(.entry(a.id), at: .after(b.id), in: &e)
+        c.equal(names(e), ["Firefox", "Finder", "Mail"], "drag down onto the lower half of a row lands after it")
+
+        e = [a, b, d]
+        DockLayout.drop(.entry(d.id), at: .before(a.id), in: &e)
+        c.equal(names(e), ["Mail", "Finder", "Firefox"], "drag up onto the upper half of a row lands before it")
+
+        e = [a, b, d]
+        c.expect(!DockLayout.drop(.entry(a.id), at: .before(a.id), in: &e), "dropping an entry on itself changes nothing")
+        c.equal(names(e), ["Finder", "Firefox", "Mail"], "…and leaves the order as it was")
+
+        var folder = DockEntry.newFolder("Dev", [pin("Xcode")])
+        folder.isOpen = false
+        e = [a, folder]
+        DockLayout.drop(.entry(a.id), at: .into(folder.id), in: &e)
+        c.equal(names(e), ["Dev[Xcode, Finder]"], "dropping an app into a folder adds it at the end")
+        c.expect(e.first?.isOpen == true, "…and opens the folder so you see where it went")
+
+        let other = DockEntry.newFolder("Chat", [pin("Slack")])
+        e = [folder, other]
+        DockLayout.drop(.entry(other.id), at: .into(folder.id), in: &e)
+        c.equal(names(e), ["Chat[Slack]", "Dev[Xcode]"], "a folder dropped into a folder goes before it instead of nesting")
+
+        let child = folder.children[0]
+        let divider = DockEntry.newDivider()
+        e = [a, folder, divider]
+        DockLayout.drop(.entry(divider.id), at: .before(child.id), in: &e)
+        c.equal(names(e), ["Finder", "—", "Dev[Xcode]"], "a divider dropped on a folder's app goes before the folder")
+
+        e = [a, folder]
+        DockLayout.drop(.entry(a.id), at: .after(child.id), in: &e)
+        c.equal(names(e), ["Dev[Xcode, Finder]"], "dropping after a folder's last app keeps it inside the folder")
+
+        e = [a, b]
+        DockLayout.drop(.app(app("Finder")), at: .end, in: &e)
+        c.equal(names(e), ["Firefox", "Finder"], "pinning an app that's already pinned moves it instead of adding a copy")
+
+        e = [a]
+        DockLayout.drop(.app(app("Notes")), at: .before(a.id), in: &e)
+        c.equal(names(e), ["Notes", "Finder"], "an open app dragged into the dock gets pinned where it's dropped")
+
+        e = [a, b]
+        DockLayout.drop(.entry(a.id), at: .unpin, in: &e)
+        c.equal(names(e), ["Firefox"], "dropping a pinned app on Open unpins it")
+
+        e = [a, folder]
+        c.expect(!DockLayout.drop(.entry(folder.id), at: .unpin, in: &e), "a folder can't be unpinned by dropping it on Open")
+    }
+
+    private static func removeRules(_ c: inout Checker) {
+        let a = pin("Finder"), z = pin("Zoom")
+        let folder = DockEntry.newFolder("Dev", [pin("Xcode"), pin("Tower")])
+
+        var e = [a, folder, z]
+        DockLayout.remove(folder.id, in: &e)
+        c.equal(names(e), ["Finder", "Xcode", "Tower", "Zoom"], "removing a folder keeps its apps in its place")
+
+        e = [a, folder, z]
+        DockLayout.moveOut(folder.children[0].id, in: &e)
+        c.equal(names(e), ["Finder", "Dev[Tower]", "Xcode", "Zoom"], "moving an app out of a folder puts it right below the folder")
+
+        e = [a, folder]
+        DockLayout.insert(.newDivider(), after: folder.children[1].id, in: &e)
+        c.equal(names(e), ["Finder", "Dev[Xcode, Tower]", "—"], "a divider added below a folder's app goes below the folder")
+    }
+
+    // MARK: Where a drag lands
+
+    private static func spotRules(_ c: inout Checker) {
+        let a = pin("Finder"), b = pin("Firefox")
+        var folder = DockEntry.newFolder("Dev", [pin("Xcode")])
+        folder.isOpen = false
+        let entries = [a, b, folder]
+        func row(_ y: CGFloat) -> CGRect { CGRect(x: 0, y: y, width: 210, height: 28) }
+        var frames: [RowKey: CGRect] = [.row(a.id): row(0), .row(b.id): row(28), .row(folder.id): row(56)]
+        func spot(_ x: CGFloat, _ y: CGFloat, _ p: DragPayload) -> DropSpot? {
+            DockLayout.spot(for: CGPoint(x: x, y: y), dragging: p, entries: entries, frames: frames, maxX: 218)
+        }
+
+        c.equal(spot(50, 33, .entry(a.id)), .before(b.id), "upper half of a row means before it")
+        c.equal(spot(50, 50, .entry(a.id)), .after(b.id), "lower half of a row means after it")
+        c.equal(spot(50, 58, .entry(a.id)), .before(folder.id), "top quarter of a folder means before it")
+        c.equal(spot(50, 70, .entry(a.id)), .into(folder.id), "middle of a folder means into it")
+        c.equal(spot(50, 82, .entry(a.id)), .after(folder.id), "bottom quarter of a closed folder means after it")
+        c.equal(spot(50, 200, .entry(a.id)), .end, "below every row means the end of the dock")
+        c.equal(spot(500, 33, .entry(a.id)), nil, "letting go far from the dock cancels the drag")
+        c.equal(spot(50, 10, .entry(a.id)), nil, "hovering over the row you're dragging does nothing")
+        c.equal(spot(50, 70, .entry(folder.id)), nil, "a folder over itself does nothing")
+        c.equal(spot(50, 50, .entry(folder.id)), .after(b.id), "a folder over an app uses halves, never into")
+
+        frames[.openSection] = CGRect(x: 0, y: 120, width: 210, height: 80)
+        c.equal(spot(50, 150, .entry(a.id)), .unpin, "a pinned app over Open means unpin")
+        c.equal(spot(50, 150, .app(app("Notes"))), nil, "an open app over Open does nothing")
+        c.equal(spot(50, 150, .entry(folder.id)), nil, "a folder over Open does nothing")
+        c.equal(spot(50, 100, .entry(a.id)), .end, "the gap between the dock and Open means the end")
+    }
+
+    // MARK: Letter keys
+
+    private static func letterKeys(_ c: inout Checker) {
+        var dev = DockEntry.newFolder("Dev", [pin("Xcode")])
+        dev.isOpen = false
+        let entries = [pin("Finder"), pin("Firefox"), pin("Mail"), pin("Terminal"), .newDivider(), dev]
+        let hints = DockLayout.hints(entries: entries, open: [app("Music")])
+
+        c.equal(hints[.app(app("Finder").key)], "f", "Finder gets F")
+        c.equal(hints[.app(app("Firefox").key)], "i", "Firefox gets its next free letter, I")
+        c.equal(hints[.app(app("Terminal").key)], "t", "Terminal gets T")
+        c.equal(hints[.folder(dev.id)], "d", "a folder gets a letter too")
+        c.equal(hints[.app(app("Xcode").key)], nil, "apps inside a closed folder get no letter")
+        c.equal(hints[.app(app("Music").key)], "u", "open apps get letters after the dock's (M is taken by Mail)")
+        c.equal(hints.count, 6, "dividers get no letter")
+        c.equal(Set(hints.values).count, hints.count, "no two rows share a letter")
+    }
+
+    // MARK: Search
+
+    private static func search(_ c: inout Checker) {
+        let pool = [app("Firefox"), app("Finder"), app("Visual Studio Code"), app("Safari"), app("Sanity"), app("Finder")]
+        let docked = Set([app("Safari").key, app("Finder").key, app("Firefox").key])
+        func names(_ q: String) -> [String] { DockLayout.rank(query: q, pool: pool, inDock: docked).map(\.name) }
+
+        c.equal(names("fi"), ["Finder", "Firefox"], "equal matches sort A to Z, and repeats in the pool show once")
+        c.equal(names("code"), ["Visual Studio Code"], "a word in the middle of a name matches")
+        c.equal(names("vsc"), ["Visual Studio Code"], "initials match")
+        c.equal(names("sa"), ["Safari", "Sanity"], "apps in the dock come before other matches")
+        c.equal(names("  "), [], "a blank search shows nothing")
+    }
+
+    // MARK: Putting the macOS Dock back
+
+    private static func dockRestoreScript(_ c: inout Checker) {
+        c.equal(SystemDock.restoreLine("autohide", NSNumber(value: true)),
+                "defaults write com.apple.dock autohide -bool true", "a saved on/off setting is written back as on/off")
+        c.equal(SystemDock.restoreLine("autohide-time-modifier", NSNumber(value: 0.5)),
+                "defaults write com.apple.dock autohide-time-modifier -float 0.5", "a saved number is written back as a number")
+        c.equal(SystemDock.restoreLine("orientation", "left"),
+                "defaults write com.apple.dock orientation -string 'left'", "a saved text setting is written back as text")
+        c.equal(SystemDock.restoreLine("autohide-delay", nil),
+                "defaults delete com.apple.dock autohide-delay 2>/dev/null", "a setting that wasn't set gets removed again")
+        c.equal(SystemDock.restoreLine("orientation", "it's"),
+                "defaults delete com.apple.dock orientation 2>/dev/null", "text that would break the script is never written into it")
+    }
+
+    // MARK: Dock files from older builds
+
+    private static func savedFiles(_ c: inout Checker) {
+        let id = UUID()
+        let old = """
+        [{"id":"\(id.uuidString)","app":{"path":"/Applications/Mail.app","name":"Mail"},"children":[],"isOpen":true}]
+        """
+        let loaded = try? JSONDecoder().decode([DockEntry].self, from: Data(old.utf8))
+        c.equal(loaded?.first?.title, "Mail", "a dock file saved before dividers existed still loads")
+        c.equal(loaded?.first?.isDivider, false, "…and its entries aren't dividers")
+        c.equal(loaded?.first?.id, id, "…and keeps each entry's identity")
+
+        let saved = [pin("Finder"), .newDivider(), .newFolder("Dev", [pin("Xcode")])]
+        let roundTrip = (try? JSONEncoder().encode(saved)).flatMap { try? JSONDecoder().decode([DockEntry].self, from: $0) }
+        c.equal(roundTrip.map(names), names(saved), "saving and loading keeps the dock the same")
+    }
+}
+
+/// Collects results so every check runs, even after one fails.
+struct Checker {
+    var passed = 0
+    var failures: [String] = []
+
+    mutating func expect(_ condition: Bool, _ what: String, line: UInt = #line) {
+        if condition { passed += 1 } else { failures.append("\(what) (SelfTest.swift:\(line))") }
+    }
+
+    mutating func equal<T: Equatable>(_ got: T, _ expected: T, _ what: String, line: UInt = #line) {
+        expect(got == expected, "\(what): got \(got), expected \(expected)", line: line)
+    }
+}
