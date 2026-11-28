@@ -1,0 +1,698 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Visual language: a floating card, cool neutral surfaces, the system accent
+/// color only for drops and selection, 28pt rows with soft rounded highlights,
+/// and one thin bar at the left edge for running apps.
+struct DockView: View {
+    static let space = "dockList"
+    /// Search field area. Fixed, so fit mode can add it to the measured list height.
+    static let headerHeight: CGFloat = 42
+    static let cardWidth: CGFloat = 210
+    /// Gap between the screen edge and the card. The window still reaches the
+    /// edge, so the pointer at x = 0 counts as inside.
+    static let edgeGap: CGFloat = 6
+    static let outerTrailing: CGFloat = 2
+    static let cornerRadius: CGFloat = 12
+
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    @FocusState private var searchFocused: Bool
+
+    /// Empty space under the list: a drop target and right-click area. Small when
+    /// the dock is sized to fit, generous when it fills the screen anyway.
+    private var trailingSpace: CGFloat { prefs.height == .fit ? 8 : 120 }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if store.expanded {
+                card
+                    .padding(.leading, Self.edgeGap)
+                    .padding(.trailing, Self.outerTrailing)
+                    .padding(.vertical, prefs.height == .full ? 6 : 0)
+                    .transition(.opacity)
+            } else {
+                Capsule()
+                    .fill(Color.primary.opacity(0.28))
+                    .frame(width: 3, height: 36)
+                    .padding(.leading, 2.5)
+                    .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .onChange(of: store.searchFocusRequest) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(50))
+                searchFocused = true
+            }
+        }
+    }
+
+    private var card: some View {
+        let results = store.results
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        return VStack(spacing: 0) {
+            searchField
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if store.query.isEmpty {
+                        dockList
+                    } else {
+                        resultList(results)
+                    }
+                }
+                .padding(.bottom, 6)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                    MainActor.assumeIsolated { store.contentHeight = h }
+                }
+                .coordinateSpace(.named(Self.space))
+                .onPreferenceChange(RowFramesKey.self) { frames in
+                    MainActor.assumeIsolated { store.rowFrames = frames }
+                }
+                .overlay(alignment: .topLeading) { dragGhost }
+            }
+        }
+        .background(VisualEffectBackground(cornerRadius: Self.cornerRadius))
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
+        .clipShape(shape)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(store.panelIsKey ? "Search, or hold ⌥" : "Search", text: $store.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($searchFocused)
+                .onSubmit { store.openSelection() }
+            if store.query.isEmpty {
+                Keycap(text: "⌥Space")
+            } else {
+                Button { store.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: Dock list
+
+    @ViewBuilder private var dockList: some View {
+        ForEach(store.entries) { entry in
+            if entry.isFolder {
+                FolderRow(folder: entry)
+                if entry.isOpen {
+                    if entry.children.isEmpty {
+                        emptyFolder(entry.id)
+                    }
+                    ForEach(entry.children) { child in
+                        if let app = child.app {
+                            AppRow(ref: app, entryID: child.id, parentID: entry.id,
+                                   isLastChild: child.id == entry.children.last?.id)
+                        }
+                    }
+                }
+            } else if entry.isDivider {
+                DividerRow(divider: entry)
+            } else if let app = entry.app {
+                AppRow(ref: app, entryID: entry.id, parentID: nil, isLastChild: false)
+            }
+        }
+        endZone(height: 14, showsLine: true)
+        openSection
+    }
+
+    private func placeholder(_ text: String, indent: CGFloat) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(.tertiary)
+            .padding(.leading, indent)
+            .frame(maxWidth: .infinity, minHeight: prefs.textSize.row, alignment: .leading)
+    }
+
+    private func emptyFolder(_ fid: UUID) -> some View {
+        placeholder("Drop apps here", indent: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(store.dropSpot == .into(fid) ? Color.accentColor.opacity(0.18) : .clear)
+                    .padding(.horizontal, 6)
+            )
+            .overlay(alignment: .bottom) { if store.dropSpot == .after(fid) { DropLine().offset(y: 3) } }
+            .modifier(ReportFrame(key: .emptyFolder(fid)))
+            .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .into(fid)))
+    }
+
+    /// Empty space at the end of the list: drop here to append, right-click for a new folder.
+    private func endZone(height: CGFloat, showsLine: Bool) -> some View {
+        Color.clear
+            .frame(maxWidth: .infinity, minHeight: height)
+            .contentShape(Rectangle())
+            .overlay(alignment: .top) { if showsLine && store.dropSpot == .end { DropLine().offset(y: -3) } }
+            .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .end))
+            .contextMenu {
+                Button("New folder") { store.newFolder() }
+                Button("New divider") { store.addDivider(after: nil) }
+            }
+    }
+
+    /// Running apps that aren't pinned. Drag one up to pin it; drag a pinned app
+    /// down here to unpin it. Shown during that drag even when nothing else is open.
+    @ViewBuilder private var openSection: some View {
+        let open = store.openNotInDock
+        let unpinning = store.dropSpot == .unpin
+        if !open.isEmpty || store.isDraggingPinnedApp {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(unpinning ? "Release to remove from dock" : "Open")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(unpinning ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                    .padding(.leading, 18)
+                    .padding(.top, 4)
+                    .padding(.bottom, 3)
+                ForEach(open, id: \.key) { AppRow(ref: $0, entryID: nil, parentID: nil, isLastChild: false) }
+                if open.isEmpty { placeholder("Drop here to unpin", indent: 18) }
+                endZone(height: trailingSpace, showsLine: false)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(unpinning ? Color.accentColor.opacity(0.1) : .clear)
+                    .padding(.horizontal, 4)
+            )
+            .modifier(ReportFrame(key: .openSection))
+        } else {
+            endZone(height: trailingSpace, showsLine: false)
+        }
+    }
+
+    /// The name you're dragging, following the pointer.
+    @ViewBuilder private var dragGhost: some View {
+        if store.isDragging {
+            HStack(spacing: 6) {
+                if prefs.showIcons, case .app(let ref)? = ghostApp {
+                    Image(nsImage: store.icon(for: ref)).resizable().frame(width: 14, height: 14)
+                }
+                Text(store.dragTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(.regularMaterial))
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+            .fixedSize()
+            .position(x: min(max(store.dragPoint.x + 28, 70), Self.cardWidth - 24),
+                      y: store.dragPoint.y - 2)
+            .opacity(store.dropSpot == nil ? 0.5 : 1)
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// The app being dragged, for the ghost's icon.
+    private var ghostApp: DragPayload? {
+        switch store.dragPayload {
+        case .app(let ref)?: return .app(ref)
+        case .entry(let id)?:
+            let all = store.entries.flatMap { [$0] + $0.children }
+            return all.first { $0.id == id }?.app.map { .app($0) }
+        case nil: return nil
+        }
+    }
+
+    @ViewBuilder private func resultList(_ results: [AppRef]) -> some View {
+        if results.isEmpty {
+            placeholder("Nothing called “\(store.query)”", indent: 18)
+        }
+        ForEach(Array(results.enumerated()), id: \.element.key) { i, r in
+            ResultRow(ref: r, selected: i == store.selection)
+        }
+    }
+}
+
+struct Keycap: View {
+    let text: String
+    /// Letter keys are meant to be read at a glance, so they're darker.
+    var prominent = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: prominent ? 11 : 10, weight: prominent ? .semibold : .medium, design: prominent ? .monospaced : .default))
+            .foregroundStyle(prominent ? HierarchicalShapeStyle.primary : .tertiary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .frame(minWidth: prominent ? 18 : 0)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(prominent ? Color.primary.opacity(0.08) : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .strokeBorder(Color.primary.opacity(prominent ? 0.2 : 0.15), lineWidth: 0.5))
+    }
+}
+
+// MARK: Frames and gestures
+
+struct RowFramesKey: PreferenceKey {
+    static let defaultValue: [RowKey: CGRect] = [:]
+    static func reduce(value: inout [RowKey: CGRect], nextValue: () -> [RowKey: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+struct ReportFrame: ViewModifier {
+    let key: RowKey
+    func body(content: Content) -> some View {
+        content.background(GeometryReader { g in
+            Color.clear.preference(key: RowFramesKey.self, value: [key: g.frame(in: .named(DockView.space))])
+        })
+    }
+}
+
+/// Only dock rows report frames. "Open" rows aren't drop targets.
+struct OptionalFrame: ViewModifier {
+    let key: RowKey?
+    func body(content: Content) -> some View {
+        if let key { content.modifier(ReportFrame(key: key)) } else { content }
+    }
+}
+
+/// One gesture for both click and drag, so a short drag never launches an app
+/// and a click never starts a drag. Movement under 4 points counts as a click.
+struct ClickOrDrag: ViewModifier {
+    @EnvironmentObject var store: DockStore
+    let payload: DragPayload
+    let title: String
+    let onClick: () -> Void
+
+    func body(content: Content) -> some View {
+        content.gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(DockView.space))
+                .onChanged { v in
+                    let moved = hypot(v.translation.width, v.translation.height) > 4
+                    if store.isDragging || moved {
+                        store.dragChanged(payload, title: title, at: v.location)
+                    }
+                }
+                .onEnded { _ in
+                    if store.isDragging { store.dragEnded() } else { onClick() }
+                }
+        )
+    }
+}
+
+// MARK: Rows
+
+struct DropLine: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            Circle().strokeBorder(Color.accentColor, lineWidth: 1.5).frame(width: 6, height: 6)
+            Rectangle().fill(Color.accentColor).frame(height: 2)
+        }
+        .frame(height: 6)
+        .padding(.horizontal, 10)
+    }
+}
+
+struct RowLabel: View {
+    var name: String
+    var running = false
+    var front = false
+    var dimmed = false
+    var icon: NSImage? = nil
+    var symbol: String? = nil
+    var showsIcon = false
+    var folderOpen: Bool? = nil
+    var indent = false
+    var trailing: String? = nil
+    var highlighted = false
+    var lineAbove = false
+    var lineBelow = false
+    var isBeingDragged = false
+    var hoverable = true
+    /// Letter key shown while ⌥ is held.
+    var hint: Character? = nil
+    /// Search text to show in bold inside the name.
+    var match: String? = nil
+    @ObservedObject private var prefs = Preferences.shared
+    @State private var hovering = false
+
+    private var size: TextSize { prefs.textSize }
+
+    private var nameText: Text {
+        guard let m = match?.trimmingCharacters(in: .whitespaces), !m.isEmpty,
+              let r = name.range(of: m, options: .caseInsensitive) else { return Text(name) }
+        var a = AttributedString(name)
+        if let ar = Range<AttributedString.Index>(r, in: a) {
+            a[ar].font = .system(size: size.font, weight: .bold)
+        }
+        return Text(a)
+    }
+
+    private var fill: Color {
+        if highlighted { return Color.accentColor.opacity(0.18) }
+        if front { return Color.primary.opacity(0.08) }
+        if hovering && hoverable { return Color.primary.opacity(0.05) }
+        return .clear
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if indent { Color.clear.frame(width: 12, height: 1) }
+            if showsIcon {
+                Group {
+                    if let icon {
+                        Image(nsImage: icon).resizable().interpolation(.high)
+                    } else if let symbol {
+                        Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: size.icon, height: size.icon)
+                .opacity(dimmed ? 0.7 : 1)
+            }
+            nameText
+                .font(.system(size: size.font, weight: front ? .medium : .regular))
+                .foregroundStyle(dimmed ? HierarchicalShapeStyle.secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            if let hint {
+                Keycap(text: String(hint).uppercased(), prominent: true)
+            }
+            if let trailing {
+                Text(trailing)
+                    .font(.system(size: size.font - 2).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            if let open = folderOpen {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .frame(height: size.row)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill))
+        .overlay(alignment: .leading) {
+            if running {
+                Capsule()
+                    .fill(front ? Color.primary : Color.primary.opacity(0.35))
+                    .frame(width: 3, height: front ? 14 : 10)
+                    .padding(.leading, 3)
+            }
+        }
+        .overlay(alignment: .top) { if lineAbove { DropLine().offset(y: -3) } }
+        .overlay(alignment: .bottom) { if lineBelow { DropLine().offset(y: 3) } }
+        .padding(.horizontal, 6)
+        .opacity(isBeingDragged ? 0.35 : 1)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.1), value: hovering)
+        .animation(.easeOut(duration: 0.15), value: folderOpen)
+    }
+}
+
+struct AppRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let ref: AppRef
+    let entryID: UUID?
+    let parentID: UUID?
+    let isLastChild: Bool
+
+    private var payload: DragPayload { entryID.map { .entry($0) } ?? .app(ref) }
+
+    var body: some View {
+        let running = store.isRunning(ref)
+        let spot = store.dropSpot
+        let below = entryID.map { spot == .after($0) } ?? false
+        let belowFolder = isLastChild && parentID.map { spot == .after($0) } ?? false
+        RowLabel(
+            name: ref.name,
+            running: running,
+            front: store.isFront(ref),
+            dimmed: !running,
+            icon: prefs.showIcons ? store.icon(for: ref) : nil,
+            showsIcon: prefs.showIcons,
+            indent: parentID != nil,
+            lineAbove: entryID.map { spot == .before($0) } ?? false,
+            lineBelow: below || belowFolder,
+            isBeingDragged: store.dragPayload == payload,
+            hoverable: !store.isDragging,
+            hint: store.showHints ? store.hints[.app(ref.key)] : nil
+        )
+        .modifier(OptionalFrame(key: entryID.map { .row($0) }))
+        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.open(ref) })
+        .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: entryID.map { .before($0) } ?? .end))
+        .contextMenu {
+            Button(running ? "Show" : "Open") { store.open(ref) }
+            if running { Button("Quit") { store.quit(ref) } }
+            Divider()
+            Button("Show in Finder") { store.reveal(ref) }
+            if let entryID {
+                if parentID != nil { Button("Move out of folder") { store.moveOut(entryID) } }
+                Button("Remove from dock") { store.remove(entryID) }
+            } else {
+                Button("Keep in dock") { store.addToDock(ref) }
+            }
+            Divider()
+            Button("New folder") { store.newFolder() }
+            if let entryID {
+                Button(parentID == nil ? "Add divider below" : "Add divider below folder") {
+                    store.addDivider(after: entryID)
+                }
+            }
+        }
+    }
+}
+
+struct FolderRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let folder: DockEntry
+
+    var body: some View {
+        let spot = store.dropSpot
+        let hasOpenChildren = folder.isOpen && !folder.children.isEmpty
+        Group {
+            if store.renamingID == folder.id {
+                RenameField(initial: folder.title) { store.rename(folder.id, to: $0) }
+                    .padding(.leading, prefs.showIcons ? 42 : 18)
+                    .padding(.trailing, 16)
+                    .frame(height: prefs.textSize.row)
+            } else {
+                RowLabel(
+                    name: folder.title,
+                    running: folder.children.contains { c in c.app.map { store.isRunning($0) } ?? false },
+                    symbol: "folder",
+                    showsIcon: prefs.showIcons,
+                    folderOpen: folder.isOpen,
+                    trailing: "\(folder.children.count)",
+                    highlighted: spot == .into(folder.id),
+                    lineAbove: spot == .before(folder.id),
+                    lineBelow: spot == .after(folder.id) && !hasOpenChildren,
+                    isBeingDragged: store.dragPayload == .entry(folder.id),
+                    hoverable: !store.isDragging,
+                    hint: store.showHints ? store.hints[.folder(folder.id)] : nil
+                )
+                .modifier(ClickOrDrag(payload: .entry(folder.id), title: folder.title) { store.toggle(folder.id) })
+            }
+        }
+        .modifier(ReportFrame(key: .row(folder.id)))
+        .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .into(folder.id)))
+        .contextMenu {
+            Button("Rename") { store.beginRename(folder.id) }
+            Button("Remove folder, keep apps") { store.remove(folder.id) }
+            Divider()
+            Button("New folder") { store.newFolder() }
+            Button("Add divider below") { store.addDivider(after: folder.id) }
+        }
+    }
+}
+
+/// A thin line between groups of apps. With a label, it reads as a section heading.
+struct DividerRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let divider: DockEntry
+
+    var body: some View {
+        let spot = store.dropSpot
+        let label = divider.folderName
+        Group {
+            if store.renamingID == divider.id {
+                RenameField(initial: label ?? "", placeholder: "Label") { store.rename(divider.id, to: $0) }
+                    .padding(.leading, 18)
+                    .padding(.trailing, 16)
+                    .frame(height: prefs.textSize.row)
+            } else {
+                HStack(spacing: 8) {
+                    if let label {
+                        Text(label)
+                            .font(.system(size: prefs.textSize.font - 2, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.1))
+                        .frame(height: 1)
+                }
+                .padding(.leading, 18)
+                .padding(.trailing, 16)
+                .frame(maxWidth: .infinity)
+                .frame(height: label == nil ? 13 : prefs.textSize.row - 4)
+                .contentShape(Rectangle())
+                .overlay(alignment: .top) { if spot == .before(divider.id) { DropLine().offset(y: -3) } }
+                .overlay(alignment: .bottom) { if spot == .after(divider.id) { DropLine().offset(y: 3) } }
+                .opacity(store.dragPayload == .entry(divider.id) ? 0.35 : 1)
+                .modifier(ClickOrDrag(payload: .entry(divider.id), title: label ?? "Divider") {})
+            }
+        }
+        .modifier(ReportFrame(key: .row(divider.id)))
+        .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .before(divider.id)))
+        .contextMenu {
+            Button(label == nil ? "Add label" : "Rename label") { store.beginRename(divider.id) }
+            if label != nil { Button("Remove label") { store.rename(divider.id, to: "") } }
+            Button("Remove divider") { store.remove(divider.id) }
+        }
+    }
+}
+
+struct ResultRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let ref: AppRef
+    let selected: Bool
+
+    var body: some View {
+        let inDock = store.isInDock(ref)
+        RowLabel(
+            name: ref.name,
+            running: store.isRunning(ref),
+            front: store.isFront(ref),
+            icon: prefs.showIcons ? store.icon(for: ref) : nil,
+            showsIcon: prefs.showIcons,
+            trailing: store.folderName(of: ref),
+            highlighted: selected,
+            match: store.query
+        )
+        .onTapGesture { store.open(ref) }
+        .contextMenu {
+            Button("Open") { store.open(ref) }
+            if !inDock { Button("Keep in dock") { store.addToDock(ref) } }
+            Button("Show in Finder") { store.reveal(ref) }
+        }
+    }
+}
+
+struct RenameField: View {
+    @State private var text: String
+    let commit: (String) -> Void
+    @FocusState private var focused: Bool
+
+    private let placeholder: String
+
+    init(initial: String, placeholder: String = "Folder name", commit: @escaping (String) -> Void) {
+        _text = State(initialValue: initial)
+        self.placeholder = placeholder
+        self.commit = commit
+    }
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .focused($focused)
+            .onSubmit { commit(text) }
+            .onAppear {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(60))
+                    focused = true
+                }
+            }
+            .onChange(of: focused) { _, isFocused in
+                if !isFocused { commit(text) }
+            }
+    }
+}
+
+// MARK: Apps dragged in from Finder
+
+/// Only for `.app` files dragged from Finder. Reordering inside the dock uses
+/// `ClickOrDrag` instead, which tracks the pointer directly.
+@MainActor
+struct FinderDrop: DropDelegate {
+    let store: DockStore
+    let spot: DropSpot
+
+    private func resolved(_ info: DropInfo) -> DropSpot {
+        if case .into(let id) = spot, info.location.y < 7 { return .before(id) }
+        return spot
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.fileURL]) }
+    func dropEntered(info: DropInfo) { store.dropSpot = resolved(info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let s = resolved(info)
+        if store.dropSpot != s { store.dropSpot = s }
+        return DropProposal(operation: .copy)
+    }
+
+    func dropExited(info: DropInfo) {
+        if store.dropSpot == resolved(info) { store.dropSpot = nil }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let target = resolved(info)
+        store.dropSpot = nil
+        let store = self.store
+        for provider in info.itemProviders(for: [.fileURL]) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, url.pathExtension == "app" else { return }
+                let ref = AppRef(path: url.path, name: AppRef.displayName(url.path))
+                Task { @MainActor in store.drop(.app(ref), at: target) }
+            }
+        }
+        return true
+    }
+}
+
+// MARK: Background
+
+/// Translucent blur behind the card, rounded on all corners.
+struct VisualEffectBackground: NSViewRepresentable {
+    var cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .popover
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.maskImage = Self.mask(radius: cornerRadius)
+        return v
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+
+    static func mask(radius r: CGFloat) -> NSImage {
+        let size = NSSize(width: r * 2 + 1, height: r * 2 + 1)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        image.resizingMode = .stretch
+        return image
+    }
+}

@@ -1,0 +1,349 @@
+import AppKit
+import Carbon.HIToolbox
+import Combine
+import SwiftUI
+
+/// A borderless panel that can take typing without activating the app, so the
+/// app you were using stays frontmost (like Spotlight).
+final class DockPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Reports the mouse entering and leaving the panel, even when the app is inactive.
+final class HoverView: NSView {
+    var onEnter: (() -> Void)?
+    var onExit: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // Fully clear pixels let the pointer fall through to the window below.
+        // A barely-there fill keeps the gap beside the card (and the collapsed
+        // strip) part of the dock.
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.01).cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) { onEnter?() }
+    override func mouseExited(with event: NSEvent) { onExit?() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // macOS sends no hover events during a drag from Finder, so the collapsed
+    // strip also listens for drags to open itself. It doesn't take the drop:
+    // once open, the dock's rows do.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        registerForDraggedTypes([.fileURL])
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onEnter?()
+        return []
+    }
+}
+
+@MainActor
+final class DockPanelController {
+    static let width: CGFloat = DockView.edgeGap + DockView.cardWidth + DockView.outerTrailing
+    static let peekWidth: CGFloat = 8
+
+    let store: DockStore
+    let panel: DockPanel
+    private var bag = Set<AnyCancellable>()
+    private var collapseWork: DispatchWorkItem?
+    private var mouseInside = false
+    private var menuOpen = false
+    private var keyMonitor: Any?
+    private var flagsMonitor: Any?
+
+    init(store: DockStore) {
+        self.store = store
+        panel = DockPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.animationBehavior = .none
+
+        let hover = HoverView()
+        let host = NSHostingView(rootView: DockView().environmentObject(store))
+        host.autoresizingMask = [.width, .height]
+        hover.addSubview(host)
+        panel.contentView = hover
+        host.frame = hover.bounds
+
+        hover.onEnter = { [weak self] in self?.mouseEntered() }
+        hover.onExit = { [weak self] in self?.mouseExited() }
+        store.requestKey = { [weak self] in self?.panel.makeKeyAndOrderFront(nil) }
+
+        store.$expanded.removeDuplicates().dropFirst()
+            .sink { [weak self] e in self?.layout(expanded: e, animated: true) }
+            .store(in: &bag)
+        // Settings and content changes. `receive(on:)` runs these after the new
+        // value is stored (@Published publishes before it sets).
+        let prefs = Preferences.shared
+        prefs.$visibility.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] v in
+                guard let self else { return }
+                self.store.expanded = v == .full
+                self.relayout(animated: true)
+            }
+            .store(in: &bag)
+        prefs.$height.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.relayout(animated: true) }
+            .store(in: &bag)
+        store.$contentHeight.removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.relayout(animated: false) }
+            .store(in: &bag)
+        store.$query.map(\.isEmpty).removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.relayout(animated: false) }
+            .store(in: &bag)
+
+        let nc = NotificationCenter.default
+        nc.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.layout(expanded: self.store.expanded, animated: false)
+            }
+            .store(in: &bag)
+        nc.publisher(for: NSWindow.didResignKeyNotification, object: panel)
+            .sink { [weak self] _ in self?.panelResignedKey() }
+            .store(in: &bag)
+        nc.publisher(for: NSWindow.didBecomeKeyNotification, object: panel)
+            .sink { [weak self] _ in self?.store.panelIsKey = true }
+            .store(in: &bag)
+        nc.publisher(for: NSMenu.didBeginTrackingNotification)
+            .sink { [weak self] _ in self?.menuOpen = true }
+            .store(in: &bag)
+        nc.publisher(for: NSMenu.didEndTrackingNotification)
+            .sink { [weak self] _ in
+                self?.menuOpen = false
+                self?.scheduleCollapse()
+            }
+            .store(in: &bag)
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            self?.handleKey(e) ?? e
+        }
+        // Pressing ⌥ again while the dock has the keyboard brings the letters back.
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
+            guard let self else { return e }
+            if self.panel.isKeyWindow, e.modifierFlags.contains(.option) { self.beginHintMode() }
+            return e
+        }
+
+        layout(expanded: store.expanded, animated: false)
+        panel.orderFrontRegardless()
+    }
+
+    // MARK: Search hotkey
+
+    func toggleSearch() {
+        if panel.isKeyWindow && store.expanded {
+            endSearch()
+            return
+        }
+        collapseWork?.cancel()
+        store.scanInstalled()
+        store.expanded = true
+        panel.makeKeyAndOrderFront(nil)
+        store.searchFocusRequest += 1
+        // ⌥ is still down from ⌥Space: claim the letters right now, before the
+        // next key can reach the app you were in.
+        if NSEvent.modifierFlags.contains(.option) { beginHintMode() }
+    }
+
+    private func endSearch() {
+        endHintMode()
+        store.query = ""
+        returnFocus()
+        if store.mode == .peek && !mouseInside { store.expanded = false }
+    }
+
+    private func handleKey(_ e: NSEvent) -> NSEvent? {
+        guard panel.isKeyWindow else { return e }
+
+        // Backup for ⌥ + letter if a shortcut couldn't be claimed (another app
+        // owns it): read the physical key, never the typed symbol, and never let
+        // "Ω" or "ƒ" into the search field.
+        let mods = e.modifierFlags.intersection([.option, .command, .control])
+        if mods == .option, store.renamingID == nil, let ch = KeyboardLayout.letter(forKeyCode: e.keyCode) {
+            hintPressed(ch)
+            return nil
+        }
+
+        switch e.keyCode {
+        case 53: // Escape
+            if store.renamingID != nil {
+                store.renamingID = nil
+                return nil
+            }
+            endSearch()
+            return nil
+        case 125 where !store.query.isEmpty: // Down
+            store.moveSelection(1)
+            return nil
+        case 126 where !store.query.isEmpty: // Up
+            store.moveSelection(-1)
+            return nil
+        default:
+            return e
+        }
+    }
+
+    /// Hands the keyboard back to the app you were using.
+    private func returnFocus() {
+        guard panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current {
+            front.activate()
+        }
+    }
+
+    // MARK: Letter keys
+
+    private var hintHotKeys: [UInt32] = []
+    private var hintPoll: Timer?
+
+    /// While ⌥ is held: show letters and claim ⌥ + every letter and digit as
+    /// shortcuts. Only for as long as ⌥ stays down, so ⌥ + letter goes back to
+    /// typing symbols in other apps the moment you let go.
+    private func beginHintMode() {
+        guard hintHotKeys.isEmpty, store.renamingID == nil else { return }
+        store.showHints = true
+        for (ch, code) in KeyboardLayout.latinKeyCodes() {
+            if let id = HotKeys.shared.register(keyCode: code, modifiers: UInt32(optionKey), { [weak self] in
+                self?.hintPressed(ch)
+            }) {
+                hintHotKeys.append(id)
+            }
+        }
+        // ⌥ being released doesn't reach us when another app has the keyboard,
+        // so check the real key state instead of waiting for an event.
+        hintPoll = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if !NSEvent.modifierFlags.contains(.option) { self?.endHintMode() }
+            }
+        }
+    }
+
+    private func endHintMode() {
+        hintHotKeys.forEach { HotKeys.shared.unregister($0) }
+        hintHotKeys = []
+        hintPoll?.invalidate()
+        hintPoll = nil
+        store.showHints = false
+    }
+
+    private func hintPressed(_ ch: Character) {
+        _ = store.activateHint(ch)
+        // An app opened and the dock closed: nothing left to pick.
+        if !store.expanded { endHintMode() }
+    }
+
+    private func panelResignedKey() {
+        store.panelIsKey = false
+        endHintMode()
+        if !store.query.isEmpty { store.query = "" }
+        if !mouseInside { scheduleCollapse() }
+    }
+
+    // MARK: Hover expand and collapse
+
+    private func mouseEntered() {
+        mouseInside = true
+        collapseWork?.cancel()
+        if store.mode == .peek && !store.expanded { store.expanded = true }
+    }
+
+    private func mouseExited() {
+        mouseInside = false
+        scheduleCollapse()
+    }
+
+    private func scheduleCollapse() {
+        collapseWork?.cancel()
+        guard store.mode == .peek, store.expanded else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.collapseIfIdle() }
+        }
+        collapseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func collapseIfIdle() {
+        // Ask where the pointer really is: hover events don't arrive during drags.
+        mouseInside = panel.frame.contains(NSEvent.mouseLocation)
+        if mouseInside || menuOpen { return }
+        // A drag in progress (mouse still down): check again shortly.
+        if NSEvent.pressedMouseButtons != 0 {
+            scheduleCollapse()
+            return
+        }
+        store.cancelDrag()
+        // Stay open while you're typing a search or a folder name.
+        if store.renamingID != nil || (panel.isKeyWindow && !store.query.isEmpty) { return }
+        returnFocus()
+        store.query = ""
+        store.expanded = false
+    }
+
+    private func relayout(animated: Bool) {
+        layout(expanded: store.expanded, animated: animated)
+    }
+
+    private func layout(expanded: Bool, animated: Bool) {
+        guard let screen = NSScreen.screens.first else { return }
+        let v = screen.visibleFrame
+        let w = (expanded || store.mode == .full) ? Self.width : Self.peekWidth
+
+        // Fit: as tall as the rows, centered. The collapsed strip gets the same
+        // height, so the dock always opens under the pointer that opened it.
+        var y = v.minY
+        var h = v.height
+        if Preferences.shared.height == .fit {
+            let margin: CGFloat = 8
+            var want = store.fitHeight
+            if !store.query.isEmpty { want = max(want, 320) } // room for search results
+            h = min(max(want.rounded(.up), 120), v.height - margin * 2)
+            y = v.minY + ((v.height - h) / 2).rounded()
+        }
+
+        // x from the full frame: a hidden left-edge system Dock insets visibleFrame by
+        // a few points, and the hover strip must still touch the screen edge.
+        let f = NSRect(x: screen.frame.minX, y: y, width: w, height: h)
+        if f == panel.frame { return }
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.14
+                panel.animator().setFrame(f, display: true)
+            }
+        } else {
+            panel.setFrame(f, display: true)
+        }
+        panel.invalidateShadow()
+        mouseInside = f.contains(NSEvent.mouseLocation)
+    }
+}

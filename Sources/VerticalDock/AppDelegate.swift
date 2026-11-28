@@ -1,0 +1,72 @@
+import AppKit
+import Carbon.HIToolbox
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var store: DockStore!
+    private var controller: DockPanelController!
+    private var statusItem: NSStatusItem!
+    private let setup = SetupWindowController()
+    private let settings = PreferencesWindowController()
+    private var termSource: DispatchSourceSignal?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        store = DockStore()
+        controller = DockPanelController(store: store)
+        HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { [weak self] in
+            self?.controller.toggleSearch()
+        }
+        settings.showSetup = { [weak self] in self?.setup.show() }
+
+        // `pkill` and logout send SIGTERM. Quit normally then, so the Dock gets restored.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { NSApp.terminate(nil) }
+        source.resume()
+        termSource = source
+
+        SystemDock.shared.applyPreferenceAtLaunch()
+        if !SetupWindowController.isDone { setup.show() }
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Vertical Dock")
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+    }
+
+    /// Kept short: quick actions here, every option in Settings.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let search = add(menu, "Search apps", #selector(search))
+        search.keyEquivalent = " "
+        search.keyEquivalentModifierMask = [.option]
+        add(menu, "New folder", #selector(newFolder))
+        add(menu, Preferences.shared.hideSystemDock ? "Show macOS Dock" : "Hide macOS Dock", #selector(toggleSystemDock))
+        menu.addItem(.separator())
+        add(menu, "Settings…", #selector(showSettings)).keyEquivalent = ","
+        menu.addItem(.separator())
+        add(menu, "Quit Vertical Dock", #selector(quit)).keyEquivalent = "q"
+    }
+
+    @discardableResult
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return item
+    }
+
+    @objc private func search() { controller.toggleSearch() }
+    @objc private func newFolder() {
+        store.expanded = true
+        store.newFolder()
+    }
+    @objc private func toggleSystemDock() { Preferences.shared.hideSystemDock.toggle() }
+    @objc private func showSettings() { settings.show() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SystemDock.shared.restore()
+    }
+}

@@ -1,0 +1,185 @@
+import AppKit
+import Combine
+import ServiceManagement
+import SwiftUI
+
+/// Whether the dock hides until hovered or stays on screen.
+enum DockMode: String, CaseIterable { case peek, full }
+
+/// How tall the dock is.
+enum DockHeight: String, CaseIterable { case fit, full }
+
+/// Text size, with row height and icon size scaled to match.
+enum TextSize: String, CaseIterable {
+    case small, regular, large
+
+    var font: CGFloat {
+        switch self {
+        case .small: 12
+        case .regular: 13
+        case .large: 15
+        }
+    }
+
+    var row: CGFloat {
+        switch self {
+        case .small: 25
+        case .regular: 28
+        case .large: 32
+        }
+    }
+
+    /// A little larger than the text: icon art has empty margins built in, so
+    /// at the text's own size the visible icon looks smaller than the letters.
+    var icon: CGFloat {
+        switch self {
+        case .small: 16
+        case .regular: 19
+        case .large: 22
+        }
+    }
+}
+
+/// Every user setting in one place, saved to UserDefaults.
+///
+/// To add a setting: add a property here (stored and saved in `didSet`, or
+/// computed when another part of the system owns it), then a row in
+/// `PreferencesView`. Anything that must react observes `Preferences.shared`.
+@MainActor
+final class Preferences: ObservableObject {
+    static let shared = Preferences()
+
+    private enum Key {
+        static let visibility = "mode"
+        static let height = "dockHeight"
+        static let showIcons = "showIcons"
+        static let textSize = "textSize"
+    }
+
+    @Published var textSize: TextSize {
+        didSet { UserDefaults.standard.set(textSize.rawValue, forKey: Key.textSize) }
+    }
+
+    /// Small app icons before each name, sized to the text.
+    @Published var showIcons: Bool {
+        didSet { UserDefaults.standard.set(showIcons, forKey: Key.showIcons) }
+    }
+
+    @Published var visibility: DockMode {
+        didSet { UserDefaults.standard.set(visibility.rawValue, forKey: Key.visibility) }
+    }
+
+    @Published var height: DockHeight {
+        didSet { UserDefaults.standard.set(height.rawValue, forKey: Key.height) }
+    }
+
+    /// Owned by `SystemDock`, which also saves and restores the Dock's settings.
+    var hideSystemDock: Bool {
+        get { SystemDock.shared.wantsHidden }
+        set {
+            objectWillChange.send()
+            SystemDock.shared.setHidden(newValue)
+        }
+    }
+
+    /// Owned by macOS (Login Items).
+    var openAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            objectWillChange.send()
+            do {
+                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Couldn't change Open at login"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+    }
+
+    private init() {
+        let d = UserDefaults.standard
+        visibility = DockMode(rawValue: d.string(forKey: Key.visibility) ?? "") ?? .peek
+        height = DockHeight(rawValue: d.string(forKey: Key.height) ?? "") ?? .fit
+        showIcons = d.bool(forKey: Key.showIcons)
+        textSize = TextSize(rawValue: d.string(forKey: Key.textSize) ?? "") ?? .regular
+    }
+}
+
+// MARK: Settings window
+
+@MainActor
+final class PreferencesWindowController {
+    private var window: NSWindow?
+    var showSetup: () -> Void = {}
+
+    func show() {
+        if window == nil {
+            let host = NSHostingController(rootView: PreferencesView(showSetup: { [weak self] in self?.showSetup() }))
+            let w = NSWindow(contentViewController: host)
+            w.title = "Vertical Dock Settings"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+        }
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+struct PreferencesView: View {
+    @ObservedObject private var prefs = Preferences.shared
+    let showSetup: () -> Void
+
+    var body: some View {
+        Form {
+            Section("Dock") {
+                Picker("Height", selection: $prefs.height) {
+                    Text("Fit to your apps").tag(DockHeight.fit)
+                    Text("Full height of the screen").tag(DockHeight.full)
+                }
+                .pickerStyle(.radioGroup)
+
+                Picker("When not in use", selection: $prefs.visibility) {
+                    Text("Hide until hovered").tag(DockMode.peek)
+                    Text("Always visible").tag(DockMode.full)
+                }
+                .pickerStyle(.radioGroup)
+
+                Picker("Text size", selection: $prefs.textSize) {
+                    Text("Small").tag(TextSize.small)
+                    Text("Default").tag(TextSize.regular)
+                    Text("Large").tag(TextSize.large)
+                }
+                .pickerStyle(.segmented)
+
+                Toggle(isOn: $prefs.showIcons) {
+                    Text("Show app icons")
+                    Text("Small icons before each name, the same size as the text.")
+                }
+            }
+
+            Section {
+                Toggle("Hide the macOS Dock while Vertical Dock runs", isOn: $prefs.hideSystemDock)
+            } header: {
+                Text("macOS Dock")
+            } footer: {
+                Text("Quitting Vertical Dock always brings the macOS Dock back.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("General") {
+                Toggle("Open at login", isOn: $prefs.openAtLogin)
+                LabeledContent("Setup and permissions") {
+                    Button("Run setup again…", action: showSetup)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
