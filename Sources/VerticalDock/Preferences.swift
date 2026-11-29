@@ -9,6 +9,19 @@ enum DockMode: String, CaseIterable { case peek, full }
 /// How tall the dock is.
 enum DockHeight: String, CaseIterable { case fit, full }
 
+/// Which keys open the app switcher, if any.
+enum SwitcherShortcut: String, CaseIterable {
+    case off, optionTab, commandTab
+
+    var label: String {
+        switch self {
+        case .off: "Off"
+        case .optionTab: "⌥Tab"
+        case .commandTab: "⌘Tab"
+        }
+    }
+}
+
 /// Text size, with row height and icon size scaled to match.
 enum TextSize: String, CaseIterable {
     case small, regular, large
@@ -54,7 +67,18 @@ final class Preferences: ObservableObject {
         static let height = "dockHeight"
         static let showIcons = "showIcons"
         static let textSize = "textSize"
+        static let switcher = "switcherShortcut"
     }
+
+    /// Off by default. ⌘Tab also turns off the macOS switcher while Vertical Dock runs.
+    @Published var switcherShortcut: SwitcherShortcut {
+        didSet { UserDefaults.standard.set(switcherShortcut.rawValue, forKey: Key.switcher) }
+    }
+
+    /// Why the chosen switcher shortcut isn't working, if it isn't. Not saved.
+    @Published var switcherProblem: String?
+    /// A softer warning: the shortcut works, but another app may be answering it first.
+    @Published var switcherNote: String?
 
     @Published var textSize: TextSize {
         didSet { UserDefaults.standard.set(textSize.rawValue, forKey: Key.textSize) }
@@ -104,6 +128,7 @@ final class Preferences: ObservableObject {
         height = DockHeight(rawValue: d.string(forKey: Key.height) ?? "") ?? .fit
         showIcons = d.bool(forKey: Key.showIcons)
         textSize = TextSize(rawValue: d.string(forKey: Key.textSize) ?? "") ?? .regular
+        switcherShortcut = SwitcherShortcut(rawValue: d.string(forKey: Key.switcher) ?? "") ?? .off
     }
 }
 
@@ -159,6 +184,32 @@ struct PreferencesView: View {
                     Text("Show app icons")
                     Text("Small icons before each name, the same size as the text.")
                 }
+            }
+
+            Section {
+                Picker("Shortcut", selection: $prefs.switcherShortcut) {
+                    Text("Off").tag(SwitcherShortcut.off)
+                    Text("⌥Tab").tag(SwitcherShortcut.optionTab)
+                    Text("⌘Tab, instead of the macOS switcher").tag(SwitcherShortcut.commandTab)
+                }
+                .pickerStyle(.radioGroup)
+            } header: {
+                Text("App switcher")
+            } footer: {
+                Group {
+                    if let problem = prefs.switcherProblem {
+                        Text(problem).foregroundStyle(.red)
+                    } else if let note = prefs.switcherNote {
+                        Text(note).foregroundStyle(.orange)
+                    } else if prefs.switcherShortcut == .commandTab {
+                        Text("Turns off the macOS ⌘Tab switcher while Vertical Dock runs, using a setting Apple doesn't document. It comes back when you quit, switch this off, or if Vertical Dock crashes.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Hold the keys and tap Tab to move down your open apps, ⇧Tab to move up, or a letter to jump. Let go to switch, or press Esc to cancel.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption)
             }
 
             Section {

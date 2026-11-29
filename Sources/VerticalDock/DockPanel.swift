@@ -89,6 +89,9 @@ final class DockPanelController {
         let hover = HoverView()
         let host = NSHostingView(rootView: DockView().environmentObject(store))
         host.autoresizingMask = [.width, .height]
+        // The card is always full width, even while collapsed. Don't let its
+        // size set the window's minimum, or the window couldn't collapse.
+        host.sizingOptions = []
         hover.addSubview(host)
         panel.contentView = hover
         host.frame = hover.bounds
@@ -98,7 +101,10 @@ final class DockPanelController {
         store.requestKey = { [weak self] in self?.panel.makeKeyAndOrderFront(nil) }
 
         store.$expanded.removeDuplicates().dropFirst()
-            .sink { [weak self] e in self?.layout(expanded: e, animated: true) }
+            .sink { [weak self] e in
+                guard let self else { return }
+                self.layout(expanded: e, animated: !self.instantLayout)
+            }
             .store(in: &bag)
         // Settings and content changes. `receive(on:)` runs these after the new
         // value is stored (@Published publishes before it sets).
@@ -155,6 +161,35 @@ final class DockPanelController {
 
         layout(expanded: store.expanded, animated: false)
         panel.orderFrontRegardless()
+    }
+
+    // MARK: App switcher
+
+    /// Pops the dock out for the switcher, without taking the keyboard: the
+    /// switcher's keys are system shortcuts, and the app you switch to should
+    /// get the keyboard straight back.
+    func showForSwitcher() {
+        collapseWork?.cancel()
+        // No slide for a keyboard switcher: open at full size right away.
+        instantLayout = true
+        if !store.expanded { store.expanded = true }
+        instantLayout = false
+        layout(expanded: true, animated: false)
+        panel.orderFrontRegardless()
+        // Backup: one more update right away, in case drawing still waits
+        // for one. No delay, so it can't hold the popup back.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.store.isSwitching else { return }
+                self.store.objectWillChange.send()
+            }
+        }
+    }
+
+    /// Set while the switcher opens the dock, so the expand isn't animated.
+    private var instantLayout = false
+    func hideAfterSwitcher() {
+        if store.mode == .peek && !panel.frame.contains(NSEvent.mouseLocation) { store.expanded = false }
     }
 
     // MARK: Search hotkey
@@ -296,7 +331,7 @@ final class DockPanelController {
     private func collapseIfIdle() {
         // Ask where the pointer really is: hover events don't arrive during drags.
         mouseInside = panel.frame.contains(NSEvent.mouseLocation)
-        if mouseInside || menuOpen { return }
+        if mouseInside || menuOpen || store.isSwitching { return }
         // A drag in progress (mouse still down): check again shortly.
         if NSEvent.pressedMouseButtons != 0 {
             scheduleCollapse()

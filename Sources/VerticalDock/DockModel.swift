@@ -128,6 +128,13 @@ final class DockStore: ObservableObject {
     /// How tall the dock wants to be when sized to fit: search bar plus every row.
     /// Uses the measured list once there is one, an estimate before that.
     var fitHeight: CGFloat {
+        // The switcher's list is known before it's drawn: one row per open app,
+        // 1pt apart, 6pt below. So it opens at its final size, without waiting
+        // to be measured.
+        if let apps = switcherApps {
+            let n = CGFloat(apps.count)
+            return DockView.headerHeight + n * Preferences.shared.textSize.row + max(n - 1, 0) + 6
+        }
         if contentHeight > 0 { return DockView.headerHeight + contentHeight }
         return DockView.headerHeight + CGFloat(allEntries.count + openNotInDock.count + 2) * 25 + 30
     }
@@ -200,6 +207,49 @@ final class DockStore: ObservableObject {
         }
         running = map
         frontKey = NSWorkspace.shared.frontmostApplication?.bundleURL.map { pathKey($0.path) }
+        recentKeys = DockLayout.updatedRecent(recentKeys, front: frontKey, running: Array(map.keys))
+    }
+
+    // MARK: App switcher
+
+    /// Running apps' keys, most recently in front first. Kept in memory only.
+    private(set) var recentKeys: [String] = []
+    /// The switcher's list while it's showing, nil otherwise.
+    @Published private(set) var switcherApps: [AppRef]?
+    @Published var switcherIndex = 0
+    var isSwitching: Bool { switcherApps != nil }
+    /// Set by `AppSwitcher`: a click on a switcher row picks it.
+    var pickSwitcherRow: ((Int) -> Void)?
+
+    /// Shows running apps, most recent first, with the previous app selected
+    /// (the one a single tap of Tab switches back to). False if nothing is open.
+    func beginSwitcher(backwards: Bool) -> Bool {
+        let open = running.map { key, app in
+            AppRef(path: app.bundleURL?.path ?? key, name: app.localizedName ?? AppRef.displayName(key))
+        }
+        let apps = DockLayout.switcherOrder(open, recent: recentKeys)
+        guard !apps.isEmpty else { return false }
+        switcherApps = apps
+        switcherIndex = backwards ? apps.count - 1 : min(1, apps.count - 1)
+        return true
+    }
+
+    func moveSwitcher(_ delta: Int) {
+        guard let n = switcherApps?.count, n > 0 else { return }
+        switcherIndex = (switcherIndex + delta + n) % n
+    }
+
+    /// Hides the switcher, switching to the selected app if `confirm`.
+    func endSwitcher(confirm: Bool) {
+        guard let apps = switcherApps else { return }
+        let index = switcherIndex
+        switcherApps = nil
+        if confirm, apps.indices.contains(index) { open(apps[index]) }
+    }
+
+    /// Letters for the switcher's rows, the same way the dock assigns them.
+    var switcherHints: [HintTarget: Character] {
+        DockLayout.hints(entries: [], open: switcherApps ?? [])
     }
 
     // MARK: Letter keys

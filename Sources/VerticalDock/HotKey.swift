@@ -22,7 +22,13 @@ final class HotKeys {
             )
             guard status == noErr else { return status }
             let id = hotKeyID.id
-            MainActor.assumeIsolated { HotKeys.shared.fire(id) }
+            // Do the work on the next pass of the main queue, not inside this
+            // callback. macOS calls it in a special event mode in which SwiftUI
+            // holds back drawing until some later event, which is why the
+            // switcher used to appear only on the second Tab.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { HotKeys.shared.fire(id) }
+            }
             return noErr
         }, 1, &spec, nil, nil)
     }

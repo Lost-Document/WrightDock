@@ -26,13 +26,18 @@ struct DockView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if store.expanded {
-                card
-                    .padding(.leading, Self.edgeGap)
-                    .padding(.trailing, Self.outerTrailing)
-                    .padding(.vertical, prefs.height == .full ? 6 : 0)
-                    .transition(.opacity)
-            } else {
+            // The card is always built, and only hidden while collapsed. Built
+            // fresh on every open, its scrolling list could wait for a later
+            // update to draw, so a keyboard-opened dock (the switcher) showed
+            // nothing until the next Tab. It keeps its full width even while
+            // the window is only a sliver wide, so nothing reflows on open.
+            card
+                .frame(width: Self.cardWidth)
+                .padding(.leading, Self.edgeGap)
+                .padding(.vertical, prefs.height == .full ? 6 : 0)
+                .opacity(store.expanded ? 1 : 0)
+                .allowsHitTesting(store.expanded)
+            if !store.expanded {
                 Capsule()
                     .fill(Color.primary.opacity(0.28))
                     .frame(width: 3, height: 36)
@@ -40,7 +45,7 @@ struct DockView: View {
                     .frame(maxHeight: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .onChange(of: store.searchFocusRequest) {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(50))
@@ -53,8 +58,30 @@ struct DockView: View {
         let results = store.results
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
         return VStack(spacing: 0) {
-            searchField
-            ScrollView(.vertical, showsIndicators: false) {
+            if store.isSwitching { switcherHeader } else { searchField }
+            ZStack(alignment: .top) {
+                dockScroll(results)
+                    .opacity(store.isSwitching ? 0 : 1)
+                    .allowsHitTesting(!store.isSwitching)
+                // The switcher is a plain list drawn over the dock, not inside
+                // its scrolling list: a list that scrolls can hold back its
+                // first drawing, and the switcher must show the moment ⌘Tab is
+                // pressed. The dock list stays underneath, so nothing is
+                // rebuilt when the switcher closes. You move through the
+                // switcher with keys, so it doesn't need to scroll.
+                if let apps = store.switcherApps {
+                    VStack(alignment: .leading, spacing: 1) { switcherList(apps) }
+                        .padding(.bottom, 6)
+                }
+            }
+        }
+        .background(VisualEffectBackground(cornerRadius: Self.cornerRadius))
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
+        .clipShape(shape)
+    }
+
+    private func dockScroll(_ results: [AppRef]) -> some View {
+        ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 1) {
                     if store.query.isEmpty {
                         dockList
@@ -75,10 +102,46 @@ struct DockView: View {
             // Scroll only when there are more rows than the screen can show.
             .scrollDisabled(store.contentFits)
             .scrollBounceBehavior(.basedOnSize)
+    }
+
+    // MARK: App switcher
+
+    /// Same size as the search field, so the dock doesn't jump when it switches.
+    private var switcherHeader: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text("Switch to")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Keycap(text: prefs.switcherShortcut.label)
         }
-        .background(VisualEffectBackground(cornerRadius: Self.cornerRadius))
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
-        .clipShape(shape)
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+    }
+
+    /// Open apps, most recent first. Letters always show here, since the
+    /// switcher's key is held the whole time.
+    @ViewBuilder private func switcherList(_ apps: [AppRef]) -> some View {
+        let hints = store.switcherHints
+        ForEach(Array(apps.enumerated()), id: \.element.key) { i, r in
+            RowLabel(
+                name: r.name,
+                running: true,
+                front: store.isFront(r),
+                icon: prefs.showIcons ? store.icon(for: r) : nil,
+                showsIcon: prefs.showIcons,
+                highlighted: i == store.switcherIndex,
+                hoverable: false,
+                hint: hints[.app(r.key)]
+            )
+            .onTapGesture { store.pickSwitcherRow?(i) }
+        }
     }
 
     private var searchField: some View {

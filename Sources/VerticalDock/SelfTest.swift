@@ -14,6 +14,7 @@ enum SelfTest {
         spotRules(&c)
         letterKeys(&c)
         search(&c)
+        switcher(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -173,6 +174,35 @@ enum SelfTest {
         c.equal(names("vsc"), ["Visual Studio Code"], "initials match")
         c.equal(names("sa"), ["Safari", "Sanity"], "apps in the dock come before other matches")
         c.equal(names("  "), [], "a blank search shows nothing")
+    }
+
+    // MARK: App switcher
+
+    private static func switcher(_ c: inout Checker) {
+        let mail = app("Mail").key, notes = app("Notes").key, zoom = app("Zoom").key
+        var recent = DockLayout.updatedRecent([], front: mail, running: [zoom, notes, mail])
+        c.equal(recent, [mail, notes, zoom], "the app in front comes first, the rest A to Z to start")
+
+        recent = DockLayout.updatedRecent(recent, front: zoom, running: [zoom, notes, mail])
+        c.equal(recent, [zoom, mail, notes], "bringing an app to the front moves it to the top")
+
+        recent = DockLayout.updatedRecent(recent, front: zoom, running: [zoom, mail])
+        c.equal(recent, [zoom, mail], "an app that quits leaves the list")
+
+        let order = DockLayout.switcherOrder([app("Notes"), app("Zoom"), app("Mail"), app("Books")], recent: recent)
+        c.equal(order.map(\.name), ["Zoom", "Mail", "Books", "Notes"], "the switcher lists recent apps first, then the rest A to Z")
+
+        // Taking over macOS's ⌘Tab (1) and ⌘⇧Tab (2).
+        var step = SystemSwitcher.takeover(owned: [], onNow: [1, 2])
+        c.expect(step.turnOff == [1, 2] && step.owned == [1, 2], "shortcuts that are on get turned off and become ours")
+
+        step = SystemSwitcher.takeover(owned: [], onNow: [])
+        c.expect(step.turnOff.isEmpty && step.owned.isEmpty,
+                 "shortcuts another app already turned off are left alone and never become ours")
+
+        step = SystemSwitcher.takeover(owned: [1, 2], onNow: [1])
+        c.expect(step.turnOff == [1] && step.owned == [1, 2],
+                 "after waking, only what macOS turned back on gets turned off again, and ownership is kept")
     }
 
     // MARK: Putting the macOS Dock back

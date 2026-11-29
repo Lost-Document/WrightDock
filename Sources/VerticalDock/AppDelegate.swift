@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var store: DockStore!
     private var controller: DockPanelController!
+    private var switcher: AppSwitcher!
     private var statusItem: NSStatusItem!
     private let setup = SetupWindowController()
     private let settings = PreferencesWindowController()
@@ -26,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         termSource = source
 
         SystemDock.shared.applyPreferenceAtLaunch()
+        // Registers the switcher shortcut, and turns the macOS ⌘Tab switcher off
+        // (⌘Tab chosen) or back on (left over from a run that didn't clean up).
+        switcher = AppSwitcher(store: store, panel: controller)
+        switcher.apply()
         if !SetupWindowController.isDone { setup.show() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -68,5 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         SystemDock.shared.restore()
+        SystemSwitcher.restore()
     }
 }

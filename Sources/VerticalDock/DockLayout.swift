@@ -213,6 +213,35 @@ enum DockLayout {
         return out
     }
 
+    // MARK: App switcher
+
+    /// Moves the app now in front to the top of the recent list, adds newly
+    /// opened apps at the end, and drops apps that quit.
+    static func updatedRecent(_ recent: [String], front: String?, running: [String]) -> [String] {
+        let open = Set(running)
+        var out = recent.filter { open.contains($0) }
+        if let front, open.contains(front) {
+            out.removeAll { $0 == front }
+            out.insert(front, at: 0)
+        }
+        for key in running.sorted() where !out.contains(key) { out.append(key) }
+        return out
+    }
+
+    /// Running apps in switcher order: most recently used first, then any the
+    /// recent list doesn't know yet, A to Z.
+    static func switcherOrder(_ running: [AppRef], recent: [String]) -> [AppRef] {
+        let position = Dictionary(recent.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return running.sorted { a, b in
+            switch (position[a.key], position[b.key]) {
+            case let (x?, y?): return x < y
+            case (.some, nil): return true
+            case (nil, .some): return false
+            case (nil, nil): return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+        }
+    }
+
     // MARK: Search
 
     /// Apps matching the query, best first: name starts with it, then a word
