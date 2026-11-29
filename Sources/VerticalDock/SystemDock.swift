@@ -3,7 +3,8 @@ import AppKit
 /// Hides the macOS Dock while Vertical Dock runs, and always puts it back.
 ///
 /// The Dock is never disabled. Its settings are changed so it stays out of sight
-/// (auto-hide with a very long delay), after the user's own values are saved
+/// (auto-hide with a very long delay, on the right edge, at its smallest
+/// size), after the user's own values are saved
 /// to a restore script. That script runs when Vertical Dock quits, from a
 /// watchdog process if Vertical Dock crashes, or by hand from Terminal.
 @MainActor
@@ -13,15 +14,21 @@ final class SystemDock {
     private let domain = "com.apple.dock" as CFString
     private let managedKeys = [
         "orientation", "autohide", "autohide-delay", "autohide-time-modifier", "no-bouncing", "launchanim",
+        "tilesize", "magnification",
     ]
     private let hiddenValues: [(String, CFPropertyList)] = [
-        // Same edge as Vertical Dock: maximized windows then stop at the left edge.
-        ("orientation", "left" as CFString),
+        // Away from Vertical Dock: dragging a file to the left edge would pop
+        // the Dock out there (drags ignore the delay), and Mission Control,
+        // which always shows the Dock, would cover Vertical Dock.
+        ("orientation", "right" as CFString),
         ("autohide", true as CFBoolean),
         ("autohide-delay", 1000.0 as CFNumber),
         ("autohide-time-modifier", 0.0 as CFNumber),
         ("no-bouncing", true as CFBoolean),
         ("launchanim", false as CFBoolean),
+        // Smallest size, so the strip Mission Control shows is thin.
+        ("tilesize", 16 as CFNumber),
+        ("magnification", false as CFBoolean),
     ]
 
     let restoreScript: URL
@@ -60,7 +67,7 @@ final class SystemDock {
 
     func hide() {
         // Save the user's values only once: if the script exists, it already holds them.
-        if !isHidden { writeRestoreScript() }
+        if !isHidden { writeRestoreScript() } else { addMissingRestoreLines() }
         for (key, value) in hiddenValues {
             CFPreferencesSetAppValue(key as CFString, value, domain)
         }
@@ -99,6 +106,26 @@ final class SystemDock {
         } catch {
             NSLog("VerticalDock: couldn't save the Dock restore script: \(error.localizedDescription)")
         }
+    }
+
+    /// A restore script saved by an older version lacks keys added since. Their
+    /// values haven't been changed yet, so the user's own ones are saved now.
+    private func addMissingRestoreLines() {
+        guard let script = try? String(contentsOf: restoreScript, encoding: .utf8) else { return }
+        let missing = managedKeys.map { ($0, CFPreferencesCopyAppValue($0 as CFString, domain) as Any?) }
+        let updated = Self.addingRestoreLines(to: script, values: missing)
+        if updated != script { try? updated.write(to: restoreScript, atomically: true, encoding: .utf8) }
+    }
+
+    /// Adds a restore line, before "killall Dock", for each key the script doesn't mention.
+    nonisolated static func addingRestoreLines(to script: String, values: [(String, Any?)]) -> String {
+        var lines = script.components(separatedBy: "\n")
+        let mentioned = { (key: String) in lines.contains { $0.hasPrefix("defaults ") && $0.split(separator: " ").contains(Substring(key)) } }
+        let new = values.filter { !mentioned($0.0) }.map { restoreLine($0.0, $0.1) }
+        guard !new.isEmpty else { return script }
+        let at = lines.firstIndex(of: "killall Dock") ?? lines.count
+        lines.insert(contentsOf: new, at: at)
+        return lines.joined(separator: "\n")
     }
 
     nonisolated static func restoreLine(_ key: String, _ value: Any?) -> String {

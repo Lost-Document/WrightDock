@@ -290,6 +290,15 @@ enum SelfTest {
                 "defaults delete com.apple.dock autohide-delay 2>/dev/null", "a setting that wasn't set gets removed again")
         c.equal(SystemDock.restoreLine("orientation", "it's"),
                 "defaults delete com.apple.dock orientation 2>/dev/null", "text that would break the script is never written into it")
+
+        let old = "#!/bin/sh\ndefaults write com.apple.dock autohide -bool true\ndefaults delete com.apple.dock autohide-delay 2>/dev/null\nkillall Dock\nrm -f \"$0\"\n"
+        let merged = SystemDock.addingRestoreLines(to: old, values: [
+            ("autohide", NSNumber(value: false)), ("tilesize", NSNumber(value: 54)),
+        ])
+        c.equal(merged, "#!/bin/sh\ndefaults write com.apple.dock autohide -bool true\ndefaults delete com.apple.dock autohide-delay 2>/dev/null\ndefaults write com.apple.dock tilesize -float 54.0\nkillall Dock\nrm -f \"$0\"\n",
+                "an older restore script gains only the settings it was missing, before the Dock restarts")
+        c.equal(SystemDock.addingRestoreLines(to: old, values: [("autohide", nil)]), old,
+                "a restore script that already has every setting is left alone")
     }
 
     // MARK: Dock files from older builds
