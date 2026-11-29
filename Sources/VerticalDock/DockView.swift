@@ -188,7 +188,35 @@ struct DockView: View {
 
     // MARK: Dock list
 
+    /// "Desktop 1 2 3" with the one you're on highlighted, when there's more
+    /// than one. It labels whose pinned apps are listed below.
+    @ViewBuilder private var spacesRow: some View {
+        if store.desktops.count > 1 {
+            HStack(spacing: 4) {
+                Text("Desktop")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .padding(.trailing, 2)
+                ForEach(Array(store.desktops.enumerated()), id: \.element) { i, key in
+                    let current = key == store.currentDesktop
+                    Text("\(i + 1)")
+                        .font(.system(size: 11, weight: current ? .semibold : .regular).monospacedDigit())
+                        .foregroundStyle(current ? HierarchicalShapeStyle.primary : .tertiary)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(Circle().fill(current ? Color.primary.opacity(0.1) : .clear))
+                        .help(current ? "Desktop \(i + 1), the one you're on" : "Desktop \(i + 1)")
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 12)
+            .frame(height: 24)
+            .padding(.bottom, 2)
+        }
+    }
+
     @ViewBuilder private var dockList: some View {
+        spacesRow
         ForEach(store.entries) { entry in
             if entry.isFolder {
                 FolderRow(folder: entry)

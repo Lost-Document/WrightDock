@@ -102,7 +102,11 @@ final class DockStore: ObservableObject {
     @Published private(set) var installed: [AppRef] = []
     var mode: DockMode { Preferences.shared.visibility }
     @Published var expanded = false {
-        didSet { if expanded && !oldValue { refreshOnSpace() } }
+        didSet {
+            guard expanded && !oldValue else { return }
+            refreshOnSpace()
+            refreshSpaces() // desktops may have been added or removed in Mission Control
+        }
     }
     /// Measured height of the dock list, used to size the dock in "fit" mode.
     @Published var contentHeight: CGFloat = 0
@@ -180,6 +184,7 @@ final class DockStore: ObservableObject {
         }
         layoutKey = currentLayoutKey()
         entries = layouts[layoutKey] ?? []
+        refreshSpaces()
 
         observeWorkspace()
         refreshRunning()
@@ -196,8 +201,21 @@ final class DockStore: ObservableObject {
 
     /// Shows the pinned list for the Space in front. A Space never seen
     /// before gets an empty list.
+    /// Desktops in Mission Control order, and the one in front, for the
+    /// Spaces row. Empty when macOS won't say.
+    @Published private(set) var desktops: [String] = []
+    @Published private(set) var currentDesktop: String?
+
+    private func refreshSpaces() {
+        let keys = Spaces.desktopKeys()
+        if keys != desktops { desktops = keys }
+        let current = Spaces.currentKey()
+        if current != currentDesktop { currentDesktop = current }
+    }
+
     func reloadLayout() {
         refreshOnSpace()
+        refreshSpaces()
         let key = currentLayoutKey()
         guard key != layoutKey else { return }
         cancelDrag()
