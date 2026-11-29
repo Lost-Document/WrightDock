@@ -600,7 +600,7 @@ struct AppRow: View {
             name: ref.name,
             running: running,
             front: store.isFront(ref),
-            dimmed: !running,
+            dimmed: !running || store.allMinimizedKeys.contains(ref.key),
             icon: prefs.showIcons ? store.icon(for: ref) : nil,
             showsIcon: prefs.showIcons,
             indent: parentID != nil,

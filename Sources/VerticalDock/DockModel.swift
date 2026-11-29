@@ -296,6 +296,8 @@ final class DockStore: ObservableObject {
     /// Apps whose only sign on this Space may be a minimized window (they
     /// still belong in Open). Needs window titles on, like `windowsByApp`.
     @Published private(set) var minimizedPIDs: Set<pid_t> = []
+    /// Apps whose windows on this Space are all minimized: their row is greyed out.
+    @Published private(set) var allMinimizedKeys: Set<String> = []
     private var windowsGeneration = 0
     /// Set by AppDelegate: opens Settings (the Desktop row uses it when
     /// switching Spaces isn't turned on yet).
@@ -305,11 +307,16 @@ final class DockStore: ObservableObject {
         guard Preferences.shared.windowTitles, Windows.isAllowed else {
             if !windowsByApp.isEmpty { windowsByApp = [:] }
             if !minimizedPIDs.isEmpty { minimizedPIDs = [] }
+            if !allMinimizedKeys.isEmpty { allMinimizedKeys = [] }
             return
         }
         windowsGeneration += 1
         let generation = windowsGeneration
-        let apps = running.map { (key: $0.key, pid: $0.value.processIdentifier, name: $0.value.localizedName ?? "") }
+        let now = Date()
+        // An app that's still starting can show a window for a moment (a splash
+        // or a restored window that closes again): wait until it has settled.
+        let apps = running.filter { now.timeIntervalSince($0.value.launchDate ?? .distantPast) > 3 }
+            .map { (key: $0.key, pid: $0.value.processIdentifier, name: $0.value.localizedName ?? "") }
         let onScreen = Spaces.windowIDsOnScreen()
         let here = Spaces.activeSpaceID()
         let seen = Spaces.lastSeenSpace
@@ -317,17 +324,19 @@ final class DockStore: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             var found: [String: [WindowItem]] = [:]
             var minimizedHere: Set<pid_t> = []
+            var allMinimized: Set<String> = []
             for a in apps {
                 let w = Windows.windows(pid: a.pid, appName: a.name, onScreen: onScreen, here: here, seen: seen)
-                let anyMinimized = w.contains(where: \.minimized)
-                if anyMinimized { minimizedHere.insert(a.pid) }
-                // One window needs no list, unless it's minimized: then the
-                // list is the only way to see it's there.
-                if w.count >= 2 || anyMinimized { found[a.key] = w }
+                if w.contains(where: \.minimized) { minimizedHere.insert(a.pid) }
+                if !w.isEmpty, w.allSatisfy(\.minimized) { allMinimized.insert(a.key) }
+                // One window needs no list: the app row is enough, greyed
+                // out while that window is minimized.
+                if w.count >= 2 { found[a.key] = w }
             }
             Task { @MainActor [weak self] in
                 guard let self, generation == self.windowsGeneration else { return }
                 if minimizedHere != self.minimizedPIDs { self.minimizedPIDs = minimizedHere }
+                if allMinimized != self.allMinimizedKeys { self.allMinimizedKeys = allMinimized }
                 if found != self.windowsByApp { self.windowsByApp = found }
             }
         }
