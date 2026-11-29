@@ -178,6 +178,13 @@ enum SelfTest {
         c.equal(names("vsc"), ["Visual Studio Code"], "initials match")
         c.equal(names("sa"), ["Safari", "Sanity"], "apps in the dock come before other matches")
         c.equal(names("  "), [], "a blank search shows nothing")
+
+        let used = [app("Sanity").key: 500.0, app("Safari").key: 100.0]
+        let recentFirst = DockLayout.rank(query: "sa", pool: pool, inDock: docked, lastUsed: used).map(\.name)
+        c.equal(recentFirst, ["Sanity", "Safari"], "the app used most recently comes first, even over a pinned one")
+        let strongerMatch = DockLayout.rank(query: "fi", pool: pool, inDock: docked,
+                                            lastUsed: [app("Visual Studio Code").key: 900]).map(\.name)
+        c.equal(strongerMatch, ["Finder", "Firefox"], "recent use never beats a better match")
     }
 
     // MARK: App switcher

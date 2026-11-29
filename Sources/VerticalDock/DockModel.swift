@@ -209,6 +209,21 @@ final class DockStore: ObservableObject {
         running = map
         frontKey = NSWorkspace.shared.frontmostApplication?.bundleURL.map { pathKey($0.path) }
         recentKeys = DockLayout.updatedRecent(recentKeys, front: frontKey, running: Array(map.keys))
+        if let front = frontKey { noteUsed(front) }
+    }
+
+    // MARK: Recently used
+
+    /// When each app was last in front, for search ranking. Saved on this Mac only.
+    private(set) var lastUsed: [String: Double] =
+        UserDefaults.standard.dictionary(forKey: "lastUsed") as? [String: Double] ?? [:]
+
+    private func noteUsed(_ key: String) {
+        let now = Date().timeIntervalSinceReferenceDate
+        // Skip the write when it's the same app again within a minute.
+        if let last = lastUsed[key], now - last < 60 { return }
+        lastUsed[key] = now
+        UserDefaults.standard.set(lastUsed, forKey: "lastUsed")
     }
 
     // MARK: App switcher
@@ -370,7 +385,8 @@ final class DockStore: ObservableObject {
 
     var results: [AppRef] {
         let dock = allDockApps
-        return DockLayout.rank(query: query, pool: dock + openNotInDock + installed, inDock: Set(dock.map(\.key)))
+        return DockLayout.rank(query: query, pool: dock + openNotInDock + installed,
+                               inDock: Set(dock.map(\.key)), lastUsed: lastUsed)
     }
 
     func moveSelection(_ delta: Int) {

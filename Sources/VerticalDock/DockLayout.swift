@@ -246,8 +246,10 @@ enum DockLayout {
 
     /// Apps matching the query, best first: name starts with it, then a word
     /// starts with it, then initials ("vsc"), then anywhere in the name. Within
-    /// each, apps in the dock come first, then A to Z. `pool` may repeat apps.
-    static func rank(query: String, pool: [AppRef], inDock: Set<String>, limit: Int = 14) -> [AppRef] {
+    /// each: the most recently used first (`lastUsed`, seconds since 2001), then
+    /// apps in the dock, then A to Z. `pool` may repeat apps.
+    static func rank(query: String, pool: [AppRef], inDock: Set<String>,
+                     lastUsed: [String: Double] = [:], limit: Int = 14) -> [AppRef] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return [] }
         var unique: [String: AppRef] = [:]
@@ -263,13 +265,15 @@ enum DockLayout {
             return nil
         }
 
-        var ranked: [(app: AppRef, rank: Int)] = []
+        var ranked: [(app: AppRef, score: Int, used: Double, docked: Bool)] = []
         for r in unique.values {
             guard let s = score(r) else { continue }
-            ranked.append((r, s * 2 + (inDock.contains(r.key) ? 0 : 1)))
+            ranked.append((r, s, lastUsed[r.key] ?? -.infinity, inDock.contains(r.key)))
         }
         ranked.sort { a, b in
-            if a.rank != b.rank { return a.rank < b.rank }
+            if a.score != b.score { return a.score < b.score }
+            if a.used != b.used { return a.used > b.used }
+            if a.docked != b.docked { return a.docked }
             return a.app.name.localizedCaseInsensitiveCompare(b.app.name) == .orderedAscending
         }
         return ranked.prefix(limit).map { $0.app }
