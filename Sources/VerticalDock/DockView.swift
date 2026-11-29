@@ -11,6 +11,8 @@ struct DockView: View {
     static let headerHeight: CGFloat = 42
     /// The key hint line under the switcher's list.
     static let switcherLegendHeight: CGFloat = 22
+    /// The Show desktop strip at the bottom of the card.
+    static let footerHeight: CGFloat = 30
     static let cardWidth: CGFloat = 184
     /// Gap between the screen edge and the card. The window still reaches the
     /// edge, so the pointer at x = 0 counts as inside.
@@ -84,6 +86,7 @@ struct DockView: View {
                     }
                 }
             }
+            if !store.isSwitching { DesktopFooter() }
         }
         .background(VisualEffectBackground(cornerRadius: Self.cornerRadius))
         .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
@@ -348,6 +351,44 @@ struct DockView: View {
         ForEach(Array(results.enumerated()), id: \.element.key) { i, r in
             ResultRow(ref: r, selected: i == store.selection)
         }
+    }
+}
+
+/// A quiet strip at the bottom of the card: one click minimizes every window
+/// on this desktop, the next brings them back. Always in the same place, and
+/// the whole strip is the target.
+struct DesktopFooter: View {
+    @EnvironmentObject var store: DockStore
+    @State private var hovering = false
+
+    var body: some View {
+        let cleared = store.desktopCleared
+        HStack(spacing: 6) {
+            Image(systemName: cleared ? "macwindow.on.rectangle" : "menubar.dock.rectangle")
+                .font(.system(size: 10, weight: .medium))
+            Text(cleared ? "Bring windows back" : "Show desktop")
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(hovering || cleared ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+        .padding(.leading, 10)
+        .frame(height: 24)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(Color.primary.opacity(hovering ? 0.07 : 0)))
+        .contentShape(Rectangle())
+        .padding(.horizontal, 8)
+        .frame(height: DockView.footerHeight - 4, alignment: .center)
+        .padding(.bottom, 4)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.horizontal, 12)
+        }
+        .onHover { hovering = $0 }
+        .onTapGesture { store.toggleDesktop() }
+        .help(cleared ? "Un-minimize the windows Show desktop put away" : "Minimize every window on this desktop")
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 

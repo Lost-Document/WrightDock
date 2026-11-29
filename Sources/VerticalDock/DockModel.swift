@@ -155,8 +155,9 @@ final class DockStore: ObservableObject {
             return DockView.headerHeight + n * Preferences.shared.textSize.row + max(n - 1, 0) + 6
                 + DockView.switcherLegendHeight
         }
-        if contentHeight > 0 { return DockView.headerHeight + contentHeight }
-        return DockView.headerHeight + CGFloat(allEntries.count + openNotInDock.count + 2) * 25 + 30
+        let chrome = DockView.headerHeight + DockView.footerHeight
+        if contentHeight > 0 { return chrome + contentHeight }
+        return chrome + CGFloat(allEntries.count + openNotInDock.count + 2) * 25 + 30
     }
     /// Dock row frames in the list's coordinate space, updated by the view.
     var rowFrames: [RowKey: CGRect] = [:]
@@ -337,6 +338,48 @@ final class DockStore: ObservableObject {
         Spaces.go(to: target, from: current)
     }
 
+    // MARK: Show desktop
+
+    /// True after Show desktop cleared this desktop, until its windows come back
+    /// or you bring an app forward yourself.
+    @Published private(set) var desktopCleared = false
+    private var bringBack: (() -> Void)?
+    private var clearedAt = Date.distantPast
+
+    /// The footer button: minimizes every window on this desktop (or, without
+    /// Accessibility, hides the apps that have them), then puts them back on
+    /// the next click.
+    func toggleDesktop() {
+        if desktopCleared, let bringBack {
+            bringBack()
+            forgetClearedDesktop()
+            return
+        }
+        let windows = Spaces.windowsOnThisSpace()
+        let own = ProcessInfo.processInfo.processIdentifier
+        // Front to back, as the window server lists them.
+        var pids: [pid_t] = []
+        for w in windows where w.pid != own && !pids.contains(w.pid) { pids.append(w.pid) }
+        guard !pids.isEmpty else { return }
+        if Windows.isAllowed {
+            let minimized = Windows.minimizeAll(onScreen: Set(windows.map(\.id)), pids: pids)
+            guard !minimized.isEmpty else { return }
+            bringBack = { Windows.unminimize(minimized) }
+        } else {
+            let apps = pids.compactMap { NSRunningApplication(processIdentifier: $0) }.filter { !$0.isHidden }
+            apps.forEach { $0.hide() }
+            bringBack = { apps.reversed().forEach { $0.unhide() } }
+        }
+        desktopCleared = true
+        clearedAt = Date()
+        if mode == .peek { expanded = false }
+    }
+
+    private func forgetClearedDesktop() {
+        bringBack = nil
+        desktopCleared = false
+    }
+
     // MARK: Running apps
 
     private func observeWorkspace() {
@@ -347,14 +390,26 @@ final class DockStore: ObservableObject {
             NSWorkspace.didActivateApplicationNotification,
         ]
         for name in names {
-            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshRunning() }
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // Bringing an app forward yourself (not the shuffle right
+                    // after clearing) means the desktop is in use again.
+                    if note.name == NSWorkspace.didActivateApplicationNotification, self.desktopCleared,
+                       Date().timeIntervalSince(self.clearedAt) > 1.5,
+                       let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                       app.bundleIdentifier != "com.apple.finder" {
+                        self.forgetClearedDesktop()
+                    }
+                    self.refreshRunning()
+                }
             }
         }
         // macOS can still report the old Space, or windows mid-animation, right
         // when it says the Space changed. Check now, then twice more as it settles.
         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.forgetClearedDesktop()
                 self?.reloadLayout()
                 for delay in [0.25, 0.8] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
