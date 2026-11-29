@@ -147,9 +147,24 @@ final class AppSwitcher {
             HotKeys.shared.register(keyCode: UInt32(kVK_Escape), modifiers: modifier) { [weak self] in self?.finish(confirm: false) },
             HotKeys.shared.register(keyCode: UInt32(kVK_DownArrow), modifiers: modifier) { [weak self] in self?.store.moveSwitcher(1) },
             HotKeys.shared.register(keyCode: UInt32(kVK_UpArrow), modifiers: modifier) { [weak self] in self?.store.moveSwitcher(-1) },
+            HotKeys.shared.register(keyCode: UInt32(kVK_RightArrow), modifiers: modifier) { [weak self] in self?.store.moveSwitcher(1) },
+            HotKeys.shared.register(keyCode: UInt32(kVK_LeftArrow), modifiers: modifier) { [weak self] in self?.store.moveSwitcher(-1) },
         ]
+        let codes = KeyboardLayout.latinKeyCodes()
+        if let q = codes["q"] {
+            ids.append(HotKeys.shared.register(keyCode: q, modifiers: modifier) { [weak self] in
+                guard let self else { return }
+                self.store.quitSwitcherSelection()
+                if !self.store.isSwitching { self.finish(confirm: false) } // quit the last one
+            })
+        }
+        if let h = codes["h"] {
+            ids.append(HotKeys.shared.register(keyCode: h, modifiers: modifier) { [weak self] in
+                self?.store.hideSwitcherSelection()
+            })
+        }
         let hints = store.switcherHints
-        for (ch, code) in KeyboardLayout.latinKeyCodes() {
+        for (ch, code) in codes {
             guard let target = hints.first(where: { $0.value == ch })?.key, case .app(let key) = target else { continue }
             ids.append(HotKeys.shared.register(keyCode: code, modifiers: modifier) { [weak self] in
                 guard let self, let index = self.store.switcherApps?.firstIndex(where: { $0.key == key }) else { return }

@@ -134,6 +134,7 @@ final class DockStore: ObservableObject {
         if let apps = switcherApps {
             let n = CGFloat(apps.count)
             return DockView.headerHeight + n * Preferences.shared.textSize.row + max(n - 1, 0) + 6
+                + DockView.switcherLegendHeight
         }
         if contentHeight > 0 { return DockView.headerHeight + contentHeight }
         return DockView.headerHeight + CGFloat(allEntries.count + openNotInDock.count + 2) * 25 + 30
@@ -247,9 +248,30 @@ final class DockStore: ObservableObject {
         if confirm, apps.indices.contains(index) { open(apps[index]) }
     }
 
-    /// Letters for the switcher's rows, the same way the dock assigns them.
+    /// Letters for the switcher's rows, the same way the dock assigns them,
+    /// except Q and H, which quit and hide.
     var switcherHints: [HintTarget: Character] {
-        DockLayout.hints(entries: [], open: switcherApps ?? [])
+        DockLayout.hints(entries: [], open: switcherApps ?? [], reserved: ["q", "h"])
+    }
+
+    /// Q in the switcher: quits the selected app and takes it off the list.
+    /// The switcher stays open, like macOS's.
+    func quitSwitcherSelection() {
+        guard var apps = switcherApps, apps.indices.contains(switcherIndex) else { return }
+        running[apps[switcherIndex].key]?.terminate()
+        apps.remove(at: switcherIndex)
+        if apps.isEmpty {
+            switcherApps = nil
+            return
+        }
+        switcherApps = apps
+        switcherIndex = min(switcherIndex, apps.count - 1)
+    }
+
+    /// H in the switcher: hides the selected app. It stays on the list.
+    func hideSwitcherSelection() {
+        guard let apps = switcherApps, apps.indices.contains(switcherIndex) else { return }
+        running[apps[switcherIndex].key]?.hide()
     }
 
     // MARK: Letter keys

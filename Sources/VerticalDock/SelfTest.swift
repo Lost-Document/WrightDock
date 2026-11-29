@@ -160,6 +160,10 @@ enum SelfTest {
         c.equal(hints[.app(app("Music").key)], "u", "open apps get letters after the dock's (M is taken by Mail)")
         c.equal(hints.count, 6, "dividers get no letter")
         c.equal(Set(hints.values).count, hints.count, "no two rows share a letter")
+
+        let switcher = DockLayout.hints(entries: [], open: [app("Hammerspoon"), app("QuickTime Player")], reserved: ["q", "h"])
+        c.equal(switcher[.app(app("Hammerspoon").key)], "a", "in the switcher, H is kept for Hide, so Hammerspoon gets its next letter")
+        c.equal(switcher[.app(app("QuickTime Player").key)], "u", "and Q is kept for Quit")
     }
 
     // MARK: Search

@@ -188,8 +188,8 @@ enum DockLayout {
     /// letter of its own name, so letters stay the same as long as the dock
     /// order does: Finder is F, then Firefox takes I, and so on. Dividers and
     /// apps inside closed folders get none.
-    static func hints(entries: [DockEntry], open: [AppRef]) -> [HintTarget: Character] {
-        var used = Set<Character>()
+    static func hints(entries: [DockEntry], open: [AppRef], reserved: Set<Character> = []) -> [HintTarget: Character] {
+        var used = reserved // letters kept for actions (Q and H in the switcher)
         var out: [HintTarget: Character] = [:]
         let fallback = "etaoinshrdlucmfwypvbgkjqxz123456789"
         func assign(_ target: HintTarget, _ name: String) {

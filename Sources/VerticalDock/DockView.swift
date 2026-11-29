@@ -9,6 +9,8 @@ struct DockView: View {
     static let space = "dockList"
     /// Search field area. Fixed, so fit mode can add it to the measured list height.
     static let headerHeight: CGFloat = 42
+    /// The key hint line under the switcher's list.
+    static let switcherLegendHeight: CGFloat = 22
     static let cardWidth: CGFloat = 184
     /// Gap between the screen edge and the card. The window still reaches the
     /// edge, so the pointer at x = 0 counts as inside.
@@ -70,8 +72,16 @@ struct DockView: View {
                 // rebuilt when the switcher closes. You move through the
                 // switcher with keys, so it doesn't need to scroll.
                 if let apps = store.switcherApps {
-                    VStack(alignment: .leading, spacing: 1) { switcherList(apps) }
-                        .padding(.bottom, 6)
+                    VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 1) { switcherList(apps) }
+                            .padding(.bottom, 6)
+                        Text("Q quit · H hide · Esc cancel")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .frame(height: Self.switcherLegendHeight, alignment: .top)
+                    }
                 }
             }
         }
