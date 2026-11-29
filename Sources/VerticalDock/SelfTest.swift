@@ -298,6 +298,10 @@ enum SelfTest {
         c.equal(merged, "#!/bin/sh\ndefaults write com.apple.dock autohide -bool true\ndefaults delete com.apple.dock autohide-delay 2>/dev/null\ndefaults write com.apple.dock tilesize -float 54.0\nkillall Dock\nrm -f \"$0\"\n",
                 "an older restore script gains only the settings it was missing, before the Dock restarts")
 
+        c.equal(Spaces.minimizedWindow(7, belongsTo: 1, seen: [7: 1]), true, "a minimized window shows on the desktop it was minimized from")
+        c.equal(Spaces.minimizedWindow(7, belongsTo: 2, seen: [7: 1]), false, "and not on other desktops")
+        c.equal(Spaces.minimizedWindow(7, belongsTo: 2, seen: [:]), true, "one minimized before Vertical Dock started shows everywhere")
+
         // A watchdog only acts on a file its own process claimed.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vd-selftest-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

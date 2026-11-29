@@ -42,7 +42,8 @@ enum Windows {
 
     /// The app's normal windows that are on this Space, plus minimized ones,
     /// with tidied titles. Gives up on an app that takes over a quarter second.
-    static func windows(pid: pid_t, appName: String, onScreen: Set<CGWindowID>) -> [WindowItem] {
+    static func windows(pid: pid_t, appName: String, onScreen: Set<CGWindowID>,
+                        here: UInt64? = nil, seen: [CGWindowID: UInt64] = [:]) -> [WindowItem] {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
         var value: CFTypeRef?
@@ -54,9 +55,10 @@ enum Windows {
             let minimized = bool(w, kAXMinimizedAttribute) ?? false
             var id: CGWindowID = 0
             let known = getWindowID?(w, &id) == .success
-            // Belongs to another Space. (Minimized windows are kept even if the
-            // window server can't place them.)
+            // Belongs to another Space. A minimized window is on no Space, so
+            // it's placed by where it was last seen.
             if known && !minimized && !onScreen.contains(id) { continue }
+            if known && minimized && !Spaces.minimizedWindow(id, belongsTo: here, seen: seen) { continue }
             out.append(WindowItem(
                 id: known ? id : CGWindowID(UInt32.max) - CGWindowID(i),
                 title: cleanTitle(string(w, kAXTitleAttribute) ?? "", appName: appName),

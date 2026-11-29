@@ -96,11 +96,34 @@ enum Spaces {
         }
         let cid = connection()
         let here = active(cid)
-        return realWindows(screenWindows(onScreenOnly: false)).filter { w in
+        var seen = lastSeenSpace
+        let found = realWindows(screenWindows(onScreenOnly: false)).filter { w in
             let ids = [NSNumber(value: w.id)] as CFArray
             let spaces = (spacesFor(cid, 7, ids)?.takeRetainedValue() as? [NSNumber]) ?? [] // 7: every kind of Space
+            if let first = spaces.first { seen[w.id] = spaces.contains { $0.uint64Value == here } ? here : first.uint64Value }
             return spaces.contains { $0.uint64Value == here }
         }
+        lastSeenSpace = seen
+        return found
+    }
+
+    /// The Space each window was last seen on. A minimized window belongs to
+    /// no Space as far as the window server says, so this is how it stays
+    /// listed on the desktop it was minimized from. In memory only.
+    private(set) static var lastSeenSpace: [CGWindowID: UInt64] = [:]
+
+    /// The Space in front, as the window server numbers it.
+    static func activeSpaceID() -> UInt64? {
+        guard let connection = mainConnection, let active = activeSpace else { return nil }
+        return active(connection())
+    }
+
+    /// Whether a minimized window is listed on the Space `here`: the one it was
+    /// last seen on, or every Space if it was minimized before Vertical Dock
+    /// started (there's no telling where it came from).
+    static func minimizedWindow(_ id: CGWindowID, belongsTo here: UInt64?, seen: [CGWindowID: UInt64]) -> Bool {
+        guard let here, let last = seen[id] else { return true }
+        return last == here
     }
 
     /// Apps with a window on this Space.

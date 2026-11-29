@@ -709,7 +709,8 @@ struct WindowRow: View {
         HStack(spacing: 6) {
             Text(window.title)
                 .font(.system(size: prefs.textSize.font - 1))
-                .foregroundStyle(hovering ? HierarchicalShapeStyle.primary : .secondary)
+                // Minimized windows are greyed out, like apps that aren't running.
+                .foregroundStyle(hovering ? HierarchicalShapeStyle.primary : window.minimized ? .tertiary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
@@ -717,7 +718,7 @@ struct WindowRow: View {
                 Image(systemName: "minus")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                    .help("Minimized")
+                    .help("Minimized: click to bring it back")
             }
         }
         .padding(.leading, leading)

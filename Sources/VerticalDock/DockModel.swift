@@ -293,6 +293,9 @@ final class DockStore: ObservableObject {
     /// Windows of running apps that have two or more on this Space. Empty
     /// unless Show window titles is on and macOS allows Accessibility.
     @Published private(set) var windowsByApp: [String: [WindowItem]] = [:]
+    /// Apps whose only sign on this Space may be a minimized window (they
+    /// still belong in Open). Needs window titles on, like `windowsByApp`.
+    @Published private(set) var minimizedPIDs: Set<pid_t> = []
     private var windowsGeneration = 0
     /// Set by AppDelegate: opens Settings (the Desktop row uses it when
     /// switching Spaces isn't turned on yet).
@@ -301,22 +304,31 @@ final class DockStore: ObservableObject {
     func refreshWindows() {
         guard Preferences.shared.windowTitles, Windows.isAllowed else {
             if !windowsByApp.isEmpty { windowsByApp = [:] }
+            if !minimizedPIDs.isEmpty { minimizedPIDs = [] }
             return
         }
         windowsGeneration += 1
         let generation = windowsGeneration
         let apps = running.map { (key: $0.key, pid: $0.value.processIdentifier, name: $0.value.localizedName ?? "") }
         let onScreen = Spaces.windowIDsOnScreen()
+        let here = Spaces.activeSpaceID()
+        let seen = Spaces.lastSeenSpace
         // Asking each app for its windows can be slow if one is busy, so off the main thread.
         DispatchQueue.global(qos: .userInitiated).async {
             var found: [String: [WindowItem]] = [:]
+            var minimizedHere: Set<pid_t> = []
             for a in apps {
-                let w = Windows.windows(pid: a.pid, appName: a.name, onScreen: onScreen)
-                if w.count >= 2 { found[a.key] = w }
+                let w = Windows.windows(pid: a.pid, appName: a.name, onScreen: onScreen, here: here, seen: seen)
+                let anyMinimized = w.contains(where: \.minimized)
+                if anyMinimized { minimizedHere.insert(a.pid) }
+                // One window needs no list, unless it's minimized: then the
+                // list is the only way to see it's there.
+                if w.count >= 2 || anyMinimized { found[a.key] = w }
             }
             Task { @MainActor [weak self] in
-                guard let self, generation == self.windowsGeneration, found != self.windowsByApp else { return }
-                self.windowsByApp = found
+                guard let self, generation == self.windowsGeneration else { return }
+                if minimizedHere != self.minimizedPIDs { self.minimizedPIDs = minimizedHere }
+                if found != self.windowsByApp { self.windowsByApp = found }
             }
         }
     }
@@ -629,7 +641,7 @@ final class DockStore: ObservableObject {
         let all = allOpenNotInDock
         guard layoutKey != "shared" else { return all }
         let withPIDs = all.compactMap { r in running[r.key].map { (app: r, pid: $0.processIdentifier) } }
-        return DockLayout.onThisSpace(withPIDs, onScreen: onSpacePIDs)
+        return DockLayout.onThisSpace(withPIDs, onScreen: onSpacePIDs.union(minimizedPIDs))
     }
 
     // MARK: Installed apps and search
