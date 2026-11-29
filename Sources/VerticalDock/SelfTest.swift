@@ -231,15 +231,37 @@ enum SelfTest {
 
     private static func spaces(_ c: inout Checker) {
         let dock = [pin("Finder"), pin("Mail")]
-        let seeded = DockLayout.seedLayouts(from: dock, desktops: ["main", "37C88E05"])
-        c.equal(seeded["main"].map(names), ["Finder", "Mail"], "every desktop that exists keeps the dock you had")
+        let seeded = DockLayout.seedLayouts(from: dock)
+        c.equal(seeded["main"].map(names), ["Finder", "Mail"], "Desktop 1 keeps the dock you had")
         c.equal(seeded["shared"].map(names), ["Finder", "Mail"], "…and so does the shared list")
-        c.equal(seeded["NEW-SPACE"].map(names), nil, "a Space made later has no list, so it starts empty")
+        c.equal(seeded["37C88E05"].map(names), nil, "every other desktop starts empty, even one that already exists")
         c.equal(Spaces.key(forID: ""), "main", "the first desktop, which macOS gives an empty id, is \"main\"")
 
-        let open: [(app: AppRef, pid: pid_t)] = [(app("Notes"), 10), (app("Zoom"), 20), (app("Books"), 30)]
-        let shown = DockLayout.onThisSpace(open, onScreen: [10], front: app("Books").key).map(\.name)
-        c.equal(shown, ["Notes", "Books"], "Open shows apps with a window on this Space, plus the app in front")
+        // The one-time fix for docks the first Spaces build copied everywhere.
+        let changed = [pin("Zoom")]
+        let copied = ["shared": dock, "main": dock, "copy": dock, "edited": changed]
+        let fixed = DockLayout.removingUntouchedCopies(copied)
+        c.equal(fixed["copy"].map(names), nil, "an untouched copy on another desktop is emptied")
+        c.equal(fixed["edited"].map(names), ["Zoom"], "a desktop list you changed is kept")
+        c.equal(fixed["main"].map(names), ["Finder", "Mail"], "Desktop 1 keeps its list")
+
+        let open: [(app: AppRef, pid: pid_t)] = [(app("Notes"), 10), (app("Zoom"), 20), (app("Finder"), 30)]
+        let shown = DockLayout.onThisSpace(open, onScreen: [10]).map(\.name)
+        c.equal(shown, ["Notes"], "Open shows only apps with a window on this Space, not the app in front")
+
+        // Stage Manager: the thumbnail under its tile doesn't count, the real window does.
+        func w(_ id: CGWindowID, _ pid: pid_t, _ owner: String, _ r: CGRect, alpha: Double = 1) -> Spaces.ScreenWindow {
+            Spaces.ScreenWindow(id: id, pid: pid, owner: owner, bounds: r, alpha: alpha)
+        }
+        let tile = CGRect(x: 2464, y: 916, width: 81, height: 105)
+        let screen = [
+            w(1, 99, "WindowManager", tile),
+            w(2, 30, "Finder", tile),                                       // Stage Manager's copy
+            w(3, 10, "Notes", CGRect(x: 100, y: 100, width: 900, height: 700)), // a real window
+            w(4, 40, "BetterDisplay", CGRect(x: 0, y: 1439, width: 1, height: 1), alpha: 0),
+        ]
+        c.equal(Spaces.realWindows(screen).map(\.pid), [10],
+                "Stage Manager thumbnails and invisible helper windows don't count as windows on this Space")
     }
 
     // MARK: Window titles

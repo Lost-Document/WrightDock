@@ -149,12 +149,8 @@ extension Spaces {
         return true
     }
 
-    /// Ids of windows on screen now, so on this Space.
+    /// Ids of real windows on this Space (see `realWindows`).
     static func windowIDsOnScreen() -> Set<CGWindowID> {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] ?? []
-        return Set(windows.compactMap { w in
-            (w[kCGWindowLayer as String] as? Int) == 0 ? (w[kCGWindowNumber as String] as? CGWindowID) : nil
-        })
+        Set(realWindows(screenWindows()).map(\.id))
     }
 }

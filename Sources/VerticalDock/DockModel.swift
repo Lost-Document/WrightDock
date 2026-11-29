@@ -103,11 +103,23 @@ final class DockStore: ObservableObject {
     var mode: DockMode { Preferences.shared.visibility }
     @Published var expanded = false {
         didSet {
-            guard expanded && !oldValue else { return }
-            refreshOnSpace()
-            refreshSpaces() // desktops may have been added or removed in Mission Control
+            guard expanded != oldValue else { return }
+            if expanded {
+                // Check everything fresh on open: which Space this is (and its
+                // pinned list), its windows, and Mission Control's desktops.
+                reloadLayout()
+                // Windows move, open, and close without telling anyone, so keep
+                // checking while the dock is showing. Cheap: no app is asked.
+                liveRefresh = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reloadLayout() }
+                }
+            } else {
+                liveRefresh?.invalidate()
+                liveRefresh = nil
+            }
         }
     }
+    private var liveRefresh: Timer?
     /// Measured height of the dock list, used to size the dock in "fit" mode.
     @Published var contentHeight: CGFloat = 0
     /// Set by the panel: true when every row fits on screen, so the list
@@ -173,13 +185,18 @@ final class DockStore: ObservableObject {
         if let data = try? Data(contentsOf: layoutsURL),
            let saved = try? JSONDecoder().decode([String: [DockEntry]].self, from: data) {
             layouts = saved
+            if !UserDefaults.standard.bool(forKey: "spacesCopiesRemoved") {
+                layouts = DockLayout.removingUntouchedCopies(layouts)
+                UserDefaults.standard.set(true, forKey: "spacesCopiesRemoved")
+                writeLayouts()
+            }
         } else {
             // First run with Spaces: the dock you had (dock.json, kept as it
-            // was) becomes the shared list and every desktop that exists now.
-            // Spaces made later start empty.
+            // was) becomes the shared list and Desktop 1's. Others start empty.
             let old = (try? Data(contentsOf: dir.appendingPathComponent("dock.json")))
                 .flatMap { try? JSONDecoder().decode([DockEntry].self, from: $0) } ?? Self.defaults()
-            layouts = DockLayout.seedLayouts(from: old, desktops: Spaces.desktopKeys())
+            layouts = DockLayout.seedLayouts(from: old)
+            UserDefaults.standard.set(true, forKey: "spacesCopiesRemoved")
             writeLayouts()
         }
         layoutKey = currentLayoutKey()
@@ -334,8 +351,17 @@ final class DockStore: ObservableObject {
                 MainActor.assumeIsolated { self?.refreshRunning() }
             }
         }
+        // macOS can still report the old Space, or windows mid-animation, right
+        // when it says the Space changed. Check now, then twice more as it settles.
         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reloadLayout() }
+            MainActor.assumeIsolated {
+                self?.reloadLayout()
+                for delay in [0.25, 0.8] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        MainActor.assumeIsolated { self?.reloadLayout() }
+                    }
+                }
+            }
         }
     }
 
@@ -348,7 +374,8 @@ final class DockStore: ObservableObject {
         frontKey = NSWorkspace.shared.frontmostApplication?.bundleURL.map { pathKey($0.path) }
         recentKeys = DockLayout.updatedRecent(recentKeys, front: frontKey, running: Array(map.keys))
         if let front = frontKey { noteUsed(front) }
-        refreshOnSpace()
+        // Bringing an app forward can move you to its Space: recheck it all.
+        reloadLayout()
     }
 
     // MARK: Recently used
@@ -527,7 +554,7 @@ final class DockStore: ObservableObject {
         let all = allOpenNotInDock
         guard layoutKey != "shared" else { return all }
         let withPIDs = all.compactMap { r in running[r.key].map { (app: r, pid: $0.processIdentifier) } }
-        return DockLayout.onThisSpace(withPIDs, onScreen: onSpacePIDs, front: frontKey)
+        return DockLayout.onThisSpace(withPIDs, onScreen: onSpacePIDs)
     }
 
     // MARK: Installed apps and search

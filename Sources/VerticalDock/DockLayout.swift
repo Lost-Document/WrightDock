@@ -227,18 +227,24 @@ enum DockLayout {
     // MARK: Spaces
 
     /// The pinned lists on first run with Spaces: the dock you had becomes the
-    /// shared list and every desktop's list. Spaces made later aren't listed,
-    /// so they start empty.
-    static func seedLayouts(from dock: [DockEntry], desktops: [String]) -> [String: [DockEntry]] {
-        var out = ["shared": dock]
-        for key in desktops { out[key] = dock }
-        return out
+    /// shared list and Desktop 1's ("main"). Every other Space starts empty.
+    static func seedLayouts(from dock: [DockEntry]) -> [String: [DockEntry]] {
+        ["shared": dock, "main": dock]
     }
 
-    /// Of these open apps, the ones with a window on screen (so on this Space),
-    /// plus the app in front even if it has no window.
-    static func onThisSpace(_ apps: [(app: AppRef, pid: pid_t)], onScreen: Set<pid_t>, front: String?) -> [AppRef] {
-        apps.filter { onScreen.contains($0.pid) || $0.app.key == front }.map(\.app)
+    /// One-time fix for docks set up by the first Spaces build, which copied
+    /// the dock to every existing desktop. Empties those copies, but only ones
+    /// still exactly as copied (equal to "shared"): anything you changed stays.
+    static func removingUntouchedCopies(_ layouts: [String: [DockEntry]]) -> [String: [DockEntry]] {
+        guard let shared = layouts["shared"] else { return layouts }
+        return layouts.filter { key, list in key == "shared" || key == "main" || list != shared }
+    }
+
+    /// Of these open apps, the ones with a real window on this Space. Being in
+    /// front isn't enough: clicking the desktop puts Finder in front, and that
+    /// shouldn't list it.
+    static func onThisSpace(_ apps: [(app: AppRef, pid: pid_t)], onScreen: Set<pid_t>) -> [AppRef] {
+        apps.filter { onScreen.contains($0.pid) }.map(\.app)
     }
 
     // MARK: App switcher

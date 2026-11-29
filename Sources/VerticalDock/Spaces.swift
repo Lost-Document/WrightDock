@@ -49,13 +49,47 @@ enum Spaces {
             .map { key(forID: $0["uuid"] as? String ?? "") }
     }
 
-    /// Apps with a window on screen right now, so on the Space in front.
-    /// Hidden and minimized windows aren't on screen, so they don't count.
-    static func pidsWithWindowsOnScreen() -> Set<pid_t> {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    /// A window as the window server reports it: enough to decide if it's real.
+    struct ScreenWindow: Equatable {
+        let id: CGWindowID
+        let pid: pid_t
+        let owner: String
+        let bounds: CGRect
+        let alpha: Double
+    }
+
+    /// Normal windows on screen now. Hidden and minimized windows aren't on
+    /// screen, so they never count.
+    static func screenWindows() -> [ScreenWindow] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
-        return Set(windows.compactMap { w in
-            (w[kCGWindowLayer as String] as? Int) == 0 ? (w[kCGWindowOwnerPID as String] as? pid_t) : nil
-        })
+        return list.compactMap { w in
+            guard (w[kCGWindowLayer as String] as? Int) == 0,
+                  let id = w[kCGWindowNumber as String] as? CGWindowID,
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            return ScreenWindow(id: id, pid: pid, owner: w[kCGWindowOwnerName as String] as? String ?? "",
+                                bounds: CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0),
+                                alpha: (w[kCGWindowAlpha as String] as? Double) ?? 1)
+        }
+    }
+
+    /// The windows you'd call windows on this Space. Leaves out invisible and
+    /// tiny helper windows, and Stage Manager's thumbnails: those are drawn as
+    /// small copies of each app's window, and each sits exactly under one of
+    /// Stage Manager's (WindowManager's) own tiles.
+    static func realWindows(_ windows: [ScreenWindow]) -> [ScreenWindow] {
+        let stageTiles = windows.filter { $0.owner == "WindowManager" }.map(\.bounds)
+        return windows.filter { w in
+            w.owner != "WindowManager"
+                && w.alpha > 0.01
+                && w.bounds.width >= 60 && w.bounds.height >= 40
+                && !stageTiles.contains(w.bounds)
+        }
+    }
+
+    /// Apps with a real window on this Space.
+    static func pidsWithWindowsOnScreen() -> Set<pid_t> {
+        Set(realWindows(screenWindows()).map(\.pid))
     }
 }
