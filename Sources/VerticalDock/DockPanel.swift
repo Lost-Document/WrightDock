@@ -323,13 +323,20 @@ final class DockPanelController {
         // height, so the dock always opens under the pointer that opened it.
         var y = v.minY
         var h = v.height
+        var fits: Bool
         if Preferences.shared.height == .fit {
             let margin: CGFloat = 8
+            let room = v.height - margin * 2
             var want = store.fitHeight
             if !store.query.isEmpty { want = max(want, 320) } // room for search results
-            h = min(max(want.rounded(.up), 120), v.height - margin * 2)
+            fits = store.fitHeight <= room
+            h = min(max(want.rounded(.up), 120), room)
             y = v.minY + ((v.height - h) / 2).rounded()
+        } else {
+            // Full height: the card sits 6pt in from the top and bottom.
+            fits = store.fitHeight <= v.height - 12
         }
+        if store.contentFits != fits { store.contentFits = fits }
 
         // x from the full frame: a hidden left-edge system Dock insets visibleFrame by
         // a few points, and the hover strip must still touch the screen edge.

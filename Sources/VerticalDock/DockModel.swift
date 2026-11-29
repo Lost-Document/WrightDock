@@ -103,6 +103,9 @@ final class DockStore: ObservableObject {
     @Published var expanded = false
     /// Measured height of the dock list, used to size the dock in "fit" mode.
     @Published var contentHeight: CGFloat = 0
+    /// Set by the panel: true when every row fits on screen, so the list
+    /// doesn't need to scroll.
+    @Published var contentFits = true
     @Published var query = "" { didSet { selection = 0 } }
     @Published var selection = 0
     @Published var renamingID: UUID?

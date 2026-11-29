@@ -9,7 +9,7 @@ struct DockView: View {
     static let space = "dockList"
     /// Search field area. Fixed, so fit mode can add it to the measured list height.
     static let headerHeight: CGFloat = 42
-    static let cardWidth: CGFloat = 210
+    static let cardWidth: CGFloat = 184
     /// Gap between the screen edge and the card. The window still reaches the
     /// edge, so the pointer at x = 0 counts as inside.
     static let edgeGap: CGFloat = 6
@@ -72,6 +72,9 @@ struct DockView: View {
                 }
                 .overlay(alignment: .topLeading) { dragGhost }
             }
+            // Scroll only when there are more rows than the screen can show.
+            .scrollDisabled(store.contentFits)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .background(VisualEffectBackground(cornerRadius: Self.cornerRadius))
         .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
@@ -89,7 +92,9 @@ struct DockView: View {
                 .focused($searchFocused)
                 .onSubmit { store.openSelection() }
             if store.query.isEmpty {
-                Keycap(text: "⌥Space")
+                // Once search has the keyboard the shortcut is moot, and the
+                // narrow card needs the room for "Search, or hold ⌥".
+                if !store.panelIsKey { Keycap(text: "⌥Space") }
             } else {
                 Button { store.query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
