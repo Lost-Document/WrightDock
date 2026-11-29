@@ -188,28 +188,39 @@ enum DockLayout {
     /// letter of its own name, so letters stay the same as long as the dock
     /// order does: Finder is F, then Firefox takes I, and so on. Dividers and
     /// apps inside closed folders get none.
-    static func hints(entries: [DockEntry], open: [AppRef], reserved: Set<Character> = []) -> [HintTarget: Character] {
-        var used = reserved // letters kept for actions (Q and H in the switcher)
-        var out: [HintTarget: Character] = [:]
-        let fallback = "etaoinshrdlucmfwypvbgkjqxz123456789"
-        func assign(_ target: HintTarget, _ name: String) {
-            let own = name.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
-            if let c = (own + fallback).first(where: { !used.contains($0) }) {
-                used.insert(c)
-                out[target] = c
-            }
-        }
+    /// `keeping` holds letters already on screen: rows still listed keep theirs,
+    /// so a folder opening or an app quitting never moves anyone else's letter.
+    static func hints(entries: [DockEntry], open: [AppRef], reserved: Set<Character> = [],
+                      keeping: [HintTarget: Character] = [:]) -> [HintTarget: Character] {
+        var rows: [(target: HintTarget, name: String)] = []
         for e in entries {
             if e.isFolder {
-                assign(.folder(e.id), e.title)
+                rows.append((.folder(e.id), e.title))
                 if e.isOpen {
-                    for c in e.children { if let a = c.app { assign(.app(a.key), a.name) } }
+                    for c in e.children { if let a = c.app { rows.append((.app(a.key), a.name)) } }
                 }
             } else if let a = e.app {
-                assign(.app(a.key), a.name)
+                rows.append((.app(a.key), a.name))
             }
         }
-        for a in open { assign(.app(a.key), a.name) }
+        for a in open { rows.append((.app(a.key), a.name)) }
+
+        var used = reserved // letters kept for actions (Q and H in the switcher)
+        var out: [HintTarget: Character] = [:]
+        for row in rows {
+            if let kept = keeping[row.target], !used.contains(kept) {
+                used.insert(kept)
+                out[row.target] = kept
+            }
+        }
+        let fallback = "etaoinshrdlucmfwypvbgkjqxz123456789"
+        for row in rows where out[row.target] == nil {
+            let own = row.name.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+            if let c = (own + fallback).first(where: { !used.contains($0) }) {
+                used.insert(c)
+                out[row.target] = c
+            }
+        }
         return out
     }
 

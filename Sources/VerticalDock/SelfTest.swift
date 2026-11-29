@@ -163,6 +163,15 @@ enum SelfTest {
         c.equal(hints.count, 6, "dividers get no letter")
         c.equal(Set(hints.values).count, hints.count, "no two rows share a letter")
 
+        // Letters stay put while the list changes under them.
+        let before = DockLayout.hints(entries: [], open: [app("Mail"), app("Maps"), app("Music")])
+        let afterQuit = DockLayout.hints(entries: [], open: [app("Maps"), app("Music")], keeping: before)
+        c.equal(afterQuit[.app(app("Maps").key)], before[.app(app("Maps").key)], "after an app quits, the next app keeps its letter")
+        c.equal(afterQuit[.app(app("Music").key)], before[.app(app("Music").key)], "…and so does the one after it")
+        let fresh = DockLayout.hints(entries: [], open: [app("Maps"), app("Music")])
+        c.expect(fresh[.app(app("Maps").key)] != before[.app(app("Maps").key)],
+                 "without keeping, Maps would have taken Mail's M: the shift that caused wrong apps to open")
+
         let switcher = DockLayout.hints(entries: [], open: [app("Hammerspoon"), app("QuickTime Player")], reserved: ["q", "h"])
         c.equal(switcher[.app(app("Hammerspoon").key)], "a", "in the switcher, H is kept for Hide, so Hammerspoon gets its next letter")
         c.equal(switcher[.app(app("QuickTime Player").key)], "u", "and Q is kept for Quit")

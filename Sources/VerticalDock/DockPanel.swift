@@ -275,6 +275,7 @@ final class DockPanelController {
     /// typing symbols in other apps the moment you let go.
     private func beginHintMode() {
         guard hintHotKeys.isEmpty, store.renamingID == nil else { return }
+        store.freezeHints() // what's drawn is exactly what the keys open
         store.showHints = true
         for (ch, code) in KeyboardLayout.latinKeyCodes() {
             if let id = HotKeys.shared.register(keyCode: code, modifiers: UInt32(optionKey), { [weak self] in
@@ -298,6 +299,7 @@ final class DockPanelController {
         hintPoll?.invalidate()
         hintPoll = nil
         store.showHints = false
+        store.unfreezeHints()
     }
 
     private func hintPressed(_ ch: Character) {

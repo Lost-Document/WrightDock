@@ -385,6 +385,7 @@ final class DockStore: ObservableObject {
         let apps = DockLayout.switcherOrder(open, recent: recentKeys)
         guard !apps.isEmpty else { return false }
         switcherApps = apps
+        switcherHints = DockLayout.hints(entries: [], open: apps, reserved: Self.switcherActionKeys)
         switcherIndex = backwards ? apps.count - 1 : min(1, apps.count - 1)
         return true
     }
@@ -399,14 +400,17 @@ final class DockStore: ObservableObject {
         guard let apps = switcherApps else { return }
         let index = switcherIndex
         switcherApps = nil
+        switcherHints = [:]
         if confirm, apps.indices.contains(index) { open(apps[index]) }
     }
 
-    /// Letters for the switcher's rows, the same way the dock assigns them,
-    /// except Q and H, which quit and hide.
-    var switcherHints: [HintTarget: Character] {
-        DockLayout.hints(entries: [], open: switcherApps ?? [], reserved: ["q", "h"])
-    }
+    /// Q and H quit and hide in the switcher, so no row gets them.
+    static let switcherActionKeys: Set<Character> = ["q", "h"]
+
+    /// The switcher's letters, worked out once when it opens, so the letter on
+    /// screen is always the key that works. The switcher's keys are registered
+    /// from this same map.
+    @Published private(set) var switcherHints: [HintTarget: Character] = [:]
 
     /// Q in the switcher: quits the selected app and takes it off the list.
     /// The switcher stays open, like macOS's.
@@ -416,9 +420,12 @@ final class DockStore: ObservableObject {
         apps.remove(at: switcherIndex)
         if apps.isEmpty {
             switcherApps = nil
+            switcherHints = [:]
             return
         }
         switcherApps = apps
+        // Everyone else keeps their letter: the keys already registered still match.
+        switcherHints = DockLayout.hints(entries: [], open: apps, reserved: Self.switcherActionKeys, keeping: switcherHints)
         switcherIndex = min(switcherIndex, apps.count - 1)
     }
 
@@ -435,8 +442,22 @@ final class DockStore: ObservableObject {
     /// True while the dock panel takes keyboard input (after ⌥Space or a click in search).
     @Published var panelIsKey = false
 
-    /// One letter per visible row. See `DockLayout.hints`.
-    var hints: [HintTarget: Character] { DockLayout.hints(entries: entries, open: openNotInDock) }
+    /// The letters on screen while ⌥ is held, frozen when they appear. Pressing
+    /// a key uses this same map, so it can't land on a different app because
+    /// something changed in between (an app opened, Open updated).
+    @Published private(set) var frozenHints: [HintTarget: Character]?
+
+    /// One letter per visible row: the frozen ones while showing, else fresh.
+    var hints: [HintTarget: Character] {
+        frozenHints ?? DockLayout.hints(entries: entries, open: openNotInDock)
+    }
+
+    /// Freezes the letters, keeping any already on screen.
+    func freezeHints() {
+        frozenHints = DockLayout.hints(entries: entries, open: openNotInDock, keeping: frozenHints ?? [:])
+    }
+
+    func unfreezeHints() { frozenHints = nil }
 
     /// Opens the app (or toggles the folder) that has this letter. False if none has it.
     func activateHint(_ ch: Character) -> Bool {
@@ -444,6 +465,8 @@ final class DockStore: ObservableObject {
         switch target {
         case .folder(let id):
             toggle(id)
+            // The folder's apps appear and get letters; every letter already showing stays.
+            if frozenHints != nil { freezeHints() }
         case .app(let key):
             guard let r = (allDockApps + openNotInDock).first(where: { $0.key == key }) else { return false }
             showHints = false
