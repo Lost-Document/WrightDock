@@ -58,11 +58,11 @@ enum Spaces {
         let alpha: Double
     }
 
-    /// Normal windows on screen now. Hidden and minimized windows aren't on
-    /// screen, so they never count.
-    static func screenWindows() -> [ScreenWindow] {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] ?? []
+    /// Normal windows. With `onScreenOnly`, only those showing now; without
+    /// it, also hidden, minimized, and other Spaces' windows.
+    static func screenWindows(onScreenOnly: Bool = true) -> [ScreenWindow] {
+        let options: CGWindowListOption = onScreenOnly ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionAll, .excludeDesktopElements]
+        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { w in
             guard (w[kCGWindowLayer as String] as? Int) == 0,
                   let id = w[kCGWindowNumber as String] as? CGWindowID,
@@ -74,22 +74,37 @@ enum Spaces {
         }
     }
 
-    /// The windows you'd call windows on this Space. Leaves out invisible and
-    /// tiny helper windows, and Stage Manager's thumbnails: those are drawn as
-    /// small copies of each app's window, and each sits exactly under one of
-    /// Stage Manager's (WindowManager's) own tiles.
+    /// Leaves out tiny helper windows (like a 1×1 one some utilities keep) and
+    /// Stage Manager's own tiles. Stage Manager's side column shows your real
+    /// windows, shrunk, so those count.
     static func realWindows(_ windows: [ScreenWindow]) -> [ScreenWindow] {
-        let stageTiles = windows.filter { $0.owner == "WindowManager" }.map(\.bounds)
-        return windows.filter { w in
-            w.owner != "WindowManager"
-                && w.alpha > 0.01
-                && w.bounds.width >= 60 && w.bounds.height >= 40
-                && !stageTiles.contains(w.bounds)
+        windows.filter { w in
+            w.owner != "WindowManager" && w.bounds.width >= 60 && w.bounds.height >= 40
         }
     }
 
-    /// Apps with a real window on this Space.
+    private typealias SpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private static let spacesForWindows = function("CGSCopySpacesForWindows", as: SpacesForWindows.self)
+
+    /// Every real window that belongs to the Space in front: showing, in
+    /// Stage Manager's column, minimized, or in a hidden app. Asks the window
+    /// server which Space each window is on (a few milliseconds for all of
+    /// them). Without that private call, falls back to windows showing now.
+    static func windowsOnThisSpace() -> [ScreenWindow] {
+        guard let connection = mainConnection, let active = activeSpace, let spacesFor = spacesForWindows else {
+            return realWindows(screenWindows()).filter { $0.alpha > 0.01 }
+        }
+        let cid = connection()
+        let here = active(cid)
+        return realWindows(screenWindows(onScreenOnly: false)).filter { w in
+            let ids = [NSNumber(value: w.id)] as CFArray
+            let spaces = (spacesFor(cid, 7, ids)?.takeRetainedValue() as? [NSNumber]) ?? [] // 7: every kind of Space
+            return spaces.contains { $0.uint64Value == here }
+        }
+    }
+
+    /// Apps with a window on this Space.
     static func pidsWithWindowsOnScreen() -> Set<pid_t> {
-        Set(realWindows(screenWindows()).map(\.pid))
+        Set(windowsOnThisSpace().map(\.pid))
     }
 }

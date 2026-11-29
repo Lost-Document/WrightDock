@@ -54,7 +54,8 @@ enum Windows {
             let minimized = bool(w, kAXMinimizedAttribute) ?? false
             var id: CGWindowID = 0
             let known = getWindowID?(w, &id) == .success
-            // Not minimized and not on screen: it's on another Space.
+            // Belongs to another Space. (Minimized windows are kept even if the
+            // window server can't place them.)
             if known && !minimized && !onScreen.contains(id) { continue }
             out.append(WindowItem(
                 id: known ? id : CGWindowID(UInt32.max) - CGWindowID(i),
@@ -149,8 +150,8 @@ extension Spaces {
         return true
     }
 
-    /// Ids of real windows on this Space (see `realWindows`).
+    /// Ids of windows that belong to this Space (see `windowsOnThisSpace`).
     static func windowIDsOnScreen() -> Set<CGWindowID> {
-        Set(realWindows(screenWindows()).map(\.id))
+        Set(windowsOnThisSpace().map(\.id))
     }
 }

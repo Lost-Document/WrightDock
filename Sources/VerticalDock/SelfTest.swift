@@ -249,19 +249,20 @@ enum SelfTest {
         let shown = DockLayout.onThisSpace(open, onScreen: [10]).map(\.name)
         c.equal(shown, ["Notes"], "Open shows only apps with a window on this Space, not the app in front")
 
-        // Stage Manager: the thumbnail under its tile doesn't count, the real window does.
+        // Stage Manager: its own tile doesn't count; the app's window shrunk into
+        // its side column does (it's a real window on this Space).
         func w(_ id: CGWindowID, _ pid: pid_t, _ owner: String, _ r: CGRect, alpha: Double = 1) -> Spaces.ScreenWindow {
             Spaces.ScreenWindow(id: id, pid: pid, owner: owner, bounds: r, alpha: alpha)
         }
         let tile = CGRect(x: 2464, y: 916, width: 81, height: 105)
         let screen = [
             w(1, 99, "WindowManager", tile),
-            w(2, 30, "Finder", tile),                                       // Stage Manager's copy
-            w(3, 10, "Notes", CGRect(x: 100, y: 100, width: 900, height: 700)), // a real window
+            w(2, 30, "Finder", tile),                                         // in Stage Manager's column
+            w(3, 10, "Notes", CGRect(x: 100, y: 100, width: 900, height: 700)), // on stage
             w(4, 40, "BetterDisplay", CGRect(x: 0, y: 1439, width: 1, height: 1), alpha: 0),
         ]
-        c.equal(Spaces.realWindows(screen).map(\.pid), [10],
-                "Stage Manager thumbnails and invisible helper windows don't count as windows on this Space")
+        c.equal(Spaces.realWindows(screen).map(\.pid), [30, 10],
+                "apps in Stage Manager's column count; its tiles and tiny helper windows don't")
     }
 
     // MARK: Window titles
