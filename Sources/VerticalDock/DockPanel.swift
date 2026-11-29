@@ -188,8 +188,16 @@ final class DockPanelController {
 
     /// Set while the switcher opens the dock, so the expand isn't animated.
     private var instantLayout = false
-    func hideAfterSwitcher() {
+    /// Closes the switcher (`end` switches apps or cancels) and puts the dock
+    /// back at its usual size in one step. The switcher list isn't as tall as
+    /// the dock list, so a slide back would carry the collapsed dock's handle
+    /// up or down with it.
+    func closeSwitcher(_ end: () -> Void) {
+        instantLayout = true
+        end() // Switching to an app can also collapse the dock.
         if store.mode == .peek && !panel.frame.contains(NSEvent.mouseLocation) { store.expanded = false }
+        instantLayout = false
+        layout(expanded: store.expanded, animated: false)
     }
 
     // MARK: Search hotkey

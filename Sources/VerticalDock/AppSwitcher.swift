@@ -166,8 +166,7 @@ final class AppSwitcher {
         sessionIDs.forEach { HotKeys.shared.unregister($0) }
         sessionIDs = []
         guard store.isSwitching else { return }
-        store.endSwitcher(confirm: confirm)
-        panel.hideAfterSwitcher()
+        panel.closeSwitcher { store.endSwitcher(confirm: confirm) }
     }
 }
 
