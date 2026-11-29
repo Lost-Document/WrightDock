@@ -335,7 +335,62 @@ final class DockStore: ObservableObject {
 
     func focus(_ w: WindowItem) {
         Windows.focus(w)
-        if mode == .peek { expanded = false }
+        collapseAfterChoice()
+    }
+
+    /// Set by the panel controller: whether the pointer is over the dock.
+    var pointerIsInside: (() -> Bool)?
+
+    /// After opening something, the dock stays open while the pointer is
+    /// still on it (you clicked). Chosen by keyboard, it gets out of the way.
+    func collapseAfterChoice() {
+        if mode == .peek && !(pointerIsInside?() ?? false) { expanded = false }
+    }
+
+    // MARK: Clicking again minimizes
+
+    /// A click on an app row. An app that's already in front gets its windows
+    /// on this desktop minimized (hidden, without Accessibility), like a
+    /// taskbar. Otherwise it's brought forward or opened.
+    func clickApp(_ r: AppRef) {
+        guard let app = running[r.key], app.isActive || NSWorkspace.shared.frontmostApplication == app,
+              !app.isHidden else { return open(r) }
+        guard Windows.isAllowed else {
+            app.hide()
+            return
+        }
+        let pid = app.processIdentifier
+        let onScreen = Spaces.windowIDsOnScreen()
+        DispatchQueue.global(qos: .userInteractive).async {
+            let minimized = Windows.minimizeAll(pid: pid, onScreen: onScreen)
+            Task { @MainActor [weak self] in
+                // Nothing showing to minimize (all already minimized): bring it back instead.
+                if minimized.isEmpty { self?.open(r) } else { self?.refreshWindowsSoon() }
+            }
+        }
+    }
+
+    /// A click on a window row: the window you're looking at (its app in
+    /// front, it in front of the app's others) is minimized; any other is
+    /// brought forward.
+    func clickWindow(_ w: WindowItem) {
+        let app = NSRunningApplication(processIdentifier: w.pid)
+        let appInFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == w.pid && app?.isHidden == false
+        if appInFront, !w.minimized, Windows.isFocused(w) {
+            Windows.minimize(w)
+            refreshWindowsSoon()
+        } else {
+            focus(w)
+        }
+    }
+
+    /// Minimizing animates, so the list is checked again once it's done.
+    private func refreshWindowsSoon() {
+        for delay in [0.35, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated { self?.refreshOnSpace() }
+            }
+        }
     }
 
     /// The Desktop row: go to that desktop, or open Settings if switching
@@ -378,7 +433,7 @@ final class DockStore: ObservableObject {
         desktopCleared = true
         clearedAt = Date()
         bringBack = nil
-        if mode == .peek { expanded = false }
+        collapseAfterChoice()
         guard Windows.isAllowed else {
             // Hiding is instant and needs no permission.
             let apps = pids.compactMap { NSRunningApplication(processIdentifier: $0) }.filter { !$0.isHidden }
@@ -694,7 +749,7 @@ final class DockStore: ObservableObject {
         config.activates = true
         NSWorkspace.shared.openApplication(at: r.url, configuration: config) { _, _ in }
         query = ""
-        if mode == .peek { expanded = false }
+        collapseAfterChoice()
     }
 
     func quit(_ r: AppRef) { running[r.key]?.terminate() }

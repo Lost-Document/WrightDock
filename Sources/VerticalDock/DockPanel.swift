@@ -99,6 +99,7 @@ final class DockPanelController {
         hover.onEnter = { [weak self] in self?.mouseEntered() }
         hover.onExit = { [weak self] in self?.mouseExited() }
         store.requestKey = { [weak self] in self?.panel.makeKeyAndOrderFront(nil) }
+        store.pointerIsInside = { [weak self] in self?.panel.frame.contains(NSEvent.mouseLocation) ?? false }
 
         store.$expanded.removeDuplicates().dropFirst()
             .sink { [weak self] e in

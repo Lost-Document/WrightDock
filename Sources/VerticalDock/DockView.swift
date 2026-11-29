@@ -611,7 +611,7 @@ struct AppRow: View {
             hint: store.showHints ? store.hints[.app(ref.key)] : nil
         )
         .modifier(OptionalFrame(key: entryID.map { .row($0) }))
-        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.open(ref) })
+        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.clickApp(ref) })
         .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: entryID.map { .before($0) } ?? .end))
         .contextMenu {
             Button(running ? "Show" : "Open") { store.open(ref) }
@@ -731,7 +731,10 @@ struct WindowRow: View {
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { store.focus(window) }
+        // Press-and-release, so the first click counts (see DesktopFooter).
+        .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.clickWindow(window) }
+        })
         .help(window.title)
     }
 }
@@ -802,7 +805,9 @@ struct ResultRow: View {
             highlighted: selected,
             match: store.query
         )
-        .onTapGesture { store.open(ref) }
+        .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.open(ref) }
+        })
         .contextMenu {
             Button("Open") { store.open(ref) }
             if !inDock { Button("Keep in dock") { store.addToDock(ref) } }

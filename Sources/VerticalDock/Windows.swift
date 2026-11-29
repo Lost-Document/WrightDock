@@ -128,6 +128,20 @@ enum Windows {
         return out.compactMap { $0 }
     }
 
+    /// Whether `w` is its app's focused window.
+    static func isFocused(_ w: WindowItem) -> Bool {
+        let app = AXUIElementCreateApplication(w.pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &v) == .success,
+              let focused = v, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+        return CFEqual(focused, w.element)
+    }
+
+    static func minimize(_ w: WindowItem) {
+        AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+    }
+
     /// Brings a window forward (un-minimizing it first), then its app.
     static func focus(_ w: WindowItem) {
         if w.minimized { AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
