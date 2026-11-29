@@ -204,7 +204,9 @@ struct DockView: View {
                         .foregroundStyle(current ? HierarchicalShapeStyle.primary : .tertiary)
                         .frame(minWidth: 18, minHeight: 18)
                         .background(Circle().fill(current ? Color.primary.opacity(0.1) : .clear))
-                        .help(current ? "Desktop \(i + 1), the one you're on" : "Desktop \(i + 1)")
+                        .help(current ? "Desktop \(i + 1), the one you're on" : "Go to Desktop \(i + 1)")
+                        .contentShape(Circle())
+                        .onTapGesture { if !current { store.goToDesktop(key) } }
                 }
                 Spacer(minLength: 0)
             }
@@ -228,6 +230,7 @@ struct DockView: View {
                         if let app = child.app {
                             AppRow(ref: app, entryID: child.id, parentID: entry.id,
                                    isLastChild: child.id == entry.children.last?.id)
+                            WindowRows(ref: app, indented: true)
                         }
                     }
                 }
@@ -235,6 +238,7 @@ struct DockView: View {
                 DividerRow(divider: entry)
             } else if let app = entry.app {
                 AppRow(ref: app, entryID: entry.id, parentID: nil, isLastChild: false)
+                WindowRows(ref: app, indented: false)
             }
         }
         endZone(height: 14, showsLine: true)
@@ -287,7 +291,10 @@ struct DockView: View {
                     .padding(.leading, 18)
                     .padding(.top, 4)
                     .padding(.bottom, 3)
-                ForEach(open, id: \.key) { AppRow(ref: $0, entryID: nil, parentID: nil, isLastChild: false) }
+                ForEach(open, id: \.key) { r in
+                    AppRow(ref: r, entryID: nil, parentID: nil, isLastChild: false)
+                    WindowRows(ref: r, indented: false)
+                }
                 if open.isEmpty { placeholder("Drop here to unpin", indent: 18) }
                 endZone(height: trailingSpace, showsLine: false)
             }
@@ -622,6 +629,62 @@ struct FolderRow: View {
             Button("New folder") { store.newFolder() }
             Button("Add divider below") { store.addDivider(after: folder.id) }
         }
+    }
+}
+
+/// An app's windows on this Space, listed under it when it has two or more.
+/// Lighter and indented under the app's name; click one to bring it forward.
+struct WindowRows: View {
+    @EnvironmentObject var store: DockStore
+    let ref: AppRef
+    let indented: Bool
+
+    var body: some View {
+        if let windows = store.windowsByApp[ref.key] {
+            ForEach(windows) { WindowRow(window: $0, indented: indented) }
+        }
+    }
+}
+
+struct WindowRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let window: WindowItem
+    let indented: Bool
+    @State private var hovering = false
+
+    /// Lines up with the app's name above, then steps in a little further.
+    private var leading: CGFloat {
+        12 + (indented ? 20 : 0) + (prefs.showIcons ? prefs.textSize.icon + 8 : 0) + 10
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(window.title)
+                .font(.system(size: prefs.textSize.font - 1))
+                .foregroundStyle(hovering ? HierarchicalShapeStyle.primary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if window.minimized {
+                Image(systemName: "minus")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .help("Minimized")
+            }
+        }
+        .padding(.leading, leading)
+        .padding(.trailing, 10)
+        .frame(height: prefs.textSize.row - 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hovering && !store.isDragging ? Color.primary.opacity(0.05) : .clear)
+        )
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture { store.focus(window) }
+        .help(window.title)
     }
 }
 

@@ -192,6 +192,10 @@ final class DockStore: ObservableObject {
         Preferences.shared.$pinnedPerSpace.removeDuplicates().dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.reloadLayout() }
             .store(in: &bag)
+        Preferences.shared.$windowTitles.combineLatest(Preferences.shared.$accessibilityAllowed)
+            .dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshWindows() }
+            .store(in: &bag)
     }
 
     private func currentLayoutKey() -> String {
@@ -263,6 +267,57 @@ final class DockStore: ObservableObject {
     func refreshOnSpace() {
         let pids = Spaces.pidsWithWindowsOnScreen()
         if pids != onSpacePIDs { onSpacePIDs = pids }
+        refreshWindows()
+    }
+
+    // MARK: Window titles
+
+    /// Windows of running apps that have two or more on this Space. Empty
+    /// unless Show window titles is on and macOS allows Accessibility.
+    @Published private(set) var windowsByApp: [String: [WindowItem]] = [:]
+    private var windowsGeneration = 0
+    /// Set by AppDelegate: opens Settings (the Desktop row uses it when
+    /// switching Spaces isn't turned on yet).
+    var openSettings: (() -> Void)?
+
+    func refreshWindows() {
+        guard Preferences.shared.windowTitles, Windows.isAllowed else {
+            if !windowsByApp.isEmpty { windowsByApp = [:] }
+            return
+        }
+        windowsGeneration += 1
+        let generation = windowsGeneration
+        let apps = running.map { (key: $0.key, pid: $0.value.processIdentifier, name: $0.value.localizedName ?? "") }
+        let onScreen = Spaces.windowIDsOnScreen()
+        // Asking each app for its windows can be slow if one is busy, so off the main thread.
+        DispatchQueue.global(qos: .userInitiated).async {
+            var found: [String: [WindowItem]] = [:]
+            for a in apps {
+                let w = Windows.windows(pid: a.pid, appName: a.name, onScreen: onScreen)
+                if w.count >= 2 { found[a.key] = w }
+            }
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.windowsGeneration, found != self.windowsByApp else { return }
+                self.windowsByApp = found
+            }
+        }
+    }
+
+    func focus(_ w: WindowItem) {
+        Windows.focus(w)
+        if mode == .peek { expanded = false }
+    }
+
+    /// The Desktop row: go to that desktop, or open Settings if switching
+    /// isn't allowed yet.
+    func goToDesktop(_ key: String) {
+        guard let target = desktops.firstIndex(of: key),
+              let current = currentDesktop.flatMap({ desktops.firstIndex(of: $0) }) else { return }
+        guard Preferences.shared.windowTitles, Windows.isAllowed else {
+            openSettings?()
+            return
+        }
+        Spaces.go(to: target, from: current)
     }
 
     // MARK: Running apps

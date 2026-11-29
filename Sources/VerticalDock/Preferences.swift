@@ -69,7 +69,21 @@ final class Preferences: ObservableObject {
         static let textSize = "textSize"
         static let switcher = "switcherShortcut"
         static let pinnedPerSpace = "pinnedPerSpace"
+        static let windowTitles = "windowTitles"
     }
+
+    /// List window titles under apps with two or more windows, and switch
+    /// Spaces from the Desktop row. Off by default: needs Accessibility.
+    @Published var windowTitles: Bool {
+        didSet {
+            UserDefaults.standard.set(windowTitles, forKey: Key.windowTitles)
+            if windowTitles && !Windows.isAllowed { Windows.requestPermission() }
+        }
+    }
+
+    /// Whether macOS currently allows Accessibility. Checked every few seconds,
+    /// since it changes in System Settings, not here.
+    @Published var accessibilityAllowed = Windows.isAllowed
 
     /// Each Space (desktop) has its own pinned apps, and Open shows only apps
     /// with windows on the Space in front. On by default.
@@ -137,6 +151,7 @@ final class Preferences: ObservableObject {
         textSize = TextSize(rawValue: d.string(forKey: Key.textSize) ?? "") ?? .regular
         switcherShortcut = SwitcherShortcut(rawValue: d.string(forKey: Key.switcher) ?? "") ?? .off
         pinnedPerSpace = d.object(forKey: Key.pinnedPerSpace) as? Bool ?? true
+        windowTitles = d.bool(forKey: Key.windowTitles)
     }
 }
 
@@ -196,6 +211,30 @@ struct PreferencesView: View {
                 Toggle(isOn: $prefs.showIcons) {
                     Text("Show app icons")
                     Text("Small icons before each name, the same size as the text.")
+                }
+            }
+
+            Section {
+                Toggle(isOn: $prefs.windowTitles) {
+                    Text("Show window titles")
+                    Text("Apps with two or more windows on this Space list them under their name. Click one to bring it forward. Also lets you switch Spaces from the Desktop row.")
+                }
+                if prefs.windowTitles {
+                    LabeledContent("Accessibility") {
+                        if prefs.accessibilityAllowed {
+                            Text("Allowed").foregroundStyle(.secondary)
+                        } else {
+                            Button("Open Privacy Settings…") { Windows.openPermissionSettings() }
+                        }
+                    }
+                }
+            } header: {
+                Text("Windows")
+            } footer: {
+                if prefs.windowTitles && !prefs.accessibilityAllowed {
+                    Text("macOS needs to allow Vertical Dock under Privacy & Security → Accessibility. It reads window titles and presses macOS's Space keys for you, nothing else.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
             }
 

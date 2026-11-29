@@ -1,0 +1,160 @@
+import AppKit
+import ApplicationServices
+
+/// One window, as shown under its app in the dock.
+struct WindowItem: Identifiable, Hashable {
+    let id: CGWindowID
+    let title: String
+    let minimized: Bool
+    let pid: pid_t
+    let element: AXUIElement
+
+    static func == (a: WindowItem, b: WindowItem) -> Bool {
+        a.id == b.id && a.title == b.title && a.minimized == b.minimized
+    }
+    func hash(into h: inout Hasher) { h.combine(id) }
+}
+
+/// Window titles, bringing a window forward, and pressing macOS's Space keys,
+/// all through Accessibility. Opt-in: nothing here runs unless "Show window
+/// titles" is on in Settings and macOS has allowed Vertical Dock.
+enum Windows {
+    static var isAllowed: Bool { AXIsProcessTrusted() }
+
+    /// Asks macOS to allow Vertical Dock (shows macOS's own prompt once).
+    static func requestPermission() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    static func openPermissionSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Ties an Accessibility window to the window server's id for it, so only
+    /// windows on this Space are listed. Private, looked up at run time; without
+    /// it, every window of the app is listed.
+    private typealias GetWindowID = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    private static let getWindowID: GetWindowID? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
+        .map { unsafeBitCast($0, to: GetWindowID.self) }
+
+    /// The app's normal windows that are on this Space, plus minimized ones,
+    /// with tidied titles. Gives up on an app that takes over a quarter second.
+    static func windows(pid: pid_t, appName: String, onScreen: Set<CGWindowID>) -> [WindowItem] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let list = value as? [AXUIElement] else { return [] }
+        var out: [WindowItem] = []
+        for (i, w) in list.enumerated() {
+            guard string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String) else { continue }
+            let minimized = bool(w, kAXMinimizedAttribute) ?? false
+            var id: CGWindowID = 0
+            let known = getWindowID?(w, &id) == .success
+            // Not minimized and not on screen: it's on another Space.
+            if known && !minimized && !onScreen.contains(id) { continue }
+            out.append(WindowItem(
+                id: known ? id : CGWindowID(UInt32.max) - CGWindowID(i),
+                title: cleanTitle(string(w, kAXTitleAttribute) ?? "", appName: appName),
+                minimized: minimized, pid: pid, element: w))
+        }
+        return out
+    }
+
+    /// "README.md — Visual Studio Code" → "README.md". Untitled windows read "Untitled".
+    static func cleanTitle(_ title: String, appName: String) -> String {
+        var t = title.trimmingCharacters(in: .whitespaces)
+        let name = appName.lowercased()
+        for separator in [" — ", " – ", " - ", " | "] where !name.isEmpty {
+            if t.lowercased().hasSuffix(separator + name) {
+                t = String(t.dropLast(separator.count + appName.count)).trimmingCharacters(in: .whitespaces)
+                break
+            }
+        }
+        if t.isEmpty || t.lowercased() == name { return "Untitled" }
+        return t
+    }
+
+    /// Brings a window forward (un-minimizing it first), then its app.
+    static func focus(_ w: WindowItem) {
+        if w.minimized { AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
+        AXUIElementSetAttributeValue(w.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(w.element, kAXRaiseAction as CFString)
+        if let url = NSRunningApplication(processIdentifier: w.pid)?.bundleURL {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in }
+        }
+    }
+
+    private static func string(_ e: AXUIElement, _ attribute: String) -> String? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success else { return nil }
+        return v as? String
+    }
+
+    private static func bool(_ e: AXUIElement, _ attribute: String) -> Bool? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success else { return nil }
+        return (v as? NSNumber)?.boolValue
+    }
+}
+
+// MARK: Switching Spaces
+
+extension Spaces {
+    private typealias HotKeyOn = @convention(c) (Int32) -> Bool
+    private typealias HotKeyValue = @convention(c) (Int32, UnsafeMutablePointer<UInt16>, UnsafeMutablePointer<UInt16>,
+                                                     UnsafeMutablePointer<UInt32>) -> Int32
+
+    /// One of macOS's keyboard shortcuts (System Settings → Keyboard Shortcuts →
+    /// Mission Control), if it's turned on.
+    private static func shortcut(_ id: Int32) -> (key: CGKeyCode, flags: CGEventFlags)? {
+        let any = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let onPtr = dlsym(any, "CGSIsSymbolicHotKeyEnabled"),
+              let valuePtr = dlsym(any, "CGSGetSymbolicHotKeyValue") else { return nil }
+        guard unsafeBitCast(onPtr, to: HotKeyOn.self)(id) else { return nil }
+        var ch: UInt16 = 0, key: UInt16 = 0
+        var flags: UInt32 = 0
+        guard unsafeBitCast(valuePtr, to: HotKeyValue.self)(id, &ch, &key, &flags) == 0, key != 0xFFFF else { return nil }
+        return (CGKeyCode(key), CGEventFlags(rawValue: UInt64(flags)))
+    }
+
+    private static func press(_ s: (key: CGKeyCode, flags: CGEventFlags)) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: s.key, keyDown: down)
+            e?.flags = s.flags
+            e?.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// Goes to the desktop at `target` (0-based) by pressing macOS's own
+    /// "Switch to Desktop N" shortcut if it's on, or "Move right/left a space"
+    /// as many times as needed. Needs Accessibility. False if it couldn't.
+    @discardableResult
+    static func go(to target: Int, from current: Int) -> Bool {
+        guard Windows.isAllowed, target != current else { return false }
+        if target < 9, let direct = shortcut(118 + Int32(target)) {
+            press(direct)
+            return true
+        }
+        guard let step = shortcut(target > current ? 81 : 79) else { return false }
+        for i in 0..<abs(target - current) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.12) { press(step) }
+        }
+        return true
+    }
+
+    /// Ids of windows on screen now, so on this Space.
+    static func windowIDsOnScreen() -> Set<CGWindowID> {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        return Set(windows.compactMap { w in
+            (w[kCGWindowLayer as String] as? Int) == 0 ? (w[kCGWindowNumber as String] as? CGWindowID) : nil
+        })
+    }
+}

@@ -18,6 +18,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.controller.toggleSearch()
         }
         settings.showSetup = { [weak self] in self?.setup.show() }
+        store.openSettings = { [weak self] in self?.settings.show() }
+        // Accessibility is granted in System Settings, so check for it now and then.
+        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let allowed = Windows.isAllowed
+                if Preferences.shared.accessibilityAllowed != allowed { Preferences.shared.accessibilityAllowed = allowed }
+            }
+        }
 
         // `pkill` and logout send SIGTERM. Quit normally then, so the Dock gets restored.
         signal(SIGTERM, SIG_IGN)

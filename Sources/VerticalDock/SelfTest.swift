@@ -16,6 +16,7 @@ enum SelfTest {
         search(&c)
         switcher(&c)
         spaces(&c)
+        windowTitles(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -230,6 +231,18 @@ enum SelfTest {
         let open: [(app: AppRef, pid: pid_t)] = [(app("Notes"), 10), (app("Zoom"), 20), (app("Books"), 30)]
         let shown = DockLayout.onThisSpace(open, onScreen: [10], front: app("Books").key).map(\.name)
         c.equal(shown, ["Notes", "Books"], "Open shows apps with a window on this Space, plus the app in front")
+    }
+
+    // MARK: Window titles
+
+    private static func windowTitles(_ c: inout Checker) {
+        c.equal(Windows.cleanTitle("README.md — Visual Studio Code", appName: "Visual Studio Code"), "README.md",
+                "the app's name is dropped from the end of a title")
+        c.equal(Windows.cleanTitle("Inbox - Gmail - Zen", appName: "Zen"), "Inbox - Gmail",
+                "only the last part is dropped when it's the app's name")
+        c.equal(Windows.cleanTitle("Notes", appName: "Notes"), "Untitled", "a title that's only the app's name reads Untitled")
+        c.equal(Windows.cleanTitle("   ", appName: "Finder"), "Untitled", "an empty title reads Untitled")
+        c.equal(Windows.cleanTitle("Downloads", appName: "Finder"), "Downloads", "other titles stay as they are")
     }
 
     // MARK: Putting the macOS Dock back
