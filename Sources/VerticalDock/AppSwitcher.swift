@@ -280,13 +280,14 @@ final class SystemSwitcher {
 
     /// Like the Dock's watchdog: a tiny shell process that outlives a crash.
     private func startWatchdog() {
+        SystemDock.claim(Self.markerURL)
         if let w = watchdog, w.isRunning { return }
         guard let exe = Bundle.main.executablePath else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = [
             "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; if [ -f \"$2\" ]; then \"$3\" --restore-switcher; fi",
+            "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; \(SystemDock.ownedTest) && \"$3\" --restore-switcher",
             "verticaldock-switcher-watchdog",
             String(ProcessInfo.processInfo.processIdentifier),
             Self.markerURL.path,

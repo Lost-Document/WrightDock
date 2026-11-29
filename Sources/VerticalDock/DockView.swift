@@ -209,7 +209,9 @@ struct DockView: View {
                         .background(Circle().fill(current ? Color.primary.opacity(0.1) : .clear))
                         .help(current ? "Desktop \(i + 1), the one you're on" : "Go to Desktop \(i + 1)")
                         .contentShape(Circle())
-                        .onTapGesture { if !current { store.goToDesktop(key) } }
+                        .gesture(DragGesture(minimumDistance: 0).onEnded { _ in
+                            if !current { store.goToDesktop(key) }
+                        })
                 }
                 Spacer(minLength: 0)
             }
@@ -385,7 +387,11 @@ struct DesktopFooter: View {
             Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.horizontal, 12)
         }
         .onHover { hovering = $0 }
-        .onTapGesture { store.toggleDesktop() }
+        // A press-and-release gesture, like the app rows: in this panel a tap
+        // gesture can miss the first click.
+        .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.toggleDesktop() }
+        })
         .help(cleared ? "Un-minimize the windows Show desktop put away" : "Minimize every window on this desktop")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

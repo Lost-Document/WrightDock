@@ -297,6 +297,25 @@ enum SelfTest {
         ])
         c.equal(merged, "#!/bin/sh\ndefaults write com.apple.dock autohide -bool true\ndefaults delete com.apple.dock autohide-delay 2>/dev/null\ndefaults write com.apple.dock tilesize -float 54.0\nkillall Dock\nrm -f \"$0\"\n",
                 "an older restore script gains only the settings it was missing, before the Dock restarts")
+
+        // A watchdog only acts on a file its own process claimed.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vd-selftest-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("restore.sh")
+        try? "x".write(to: file, atomically: true, encoding: .utf8)
+        SystemDock.claim(file)
+        func owned(by pid: String) -> Bool {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", SystemDock.ownedTest, "test", pid, file.path]
+            guard (try? p.run()) != nil else { return false }
+            p.waitUntilExit()
+            return p.terminationStatus == 0
+        }
+        let me = String(ProcessInfo.processInfo.processIdentifier)
+        c.equal(owned(by: me), true, "a watchdog acts on the file its own process claimed")
+        c.equal(owned(by: "1"), false, "an older copy's watchdog leaves a newer copy's file alone")
         c.equal(SystemDock.addingRestoreLines(to: old, values: [("autohide", nil)]), old,
                 "a restore script that already has every setting is left alone")
     }

@@ -128,6 +128,21 @@ final class SystemDock {
         return lines.joined(separator: "\n")
     }
 
+    /// Marks `file` as this process's, in a file next to it. A watchdog acts
+    /// only on a file its own process claimed: when Vertical Dock is relaunched,
+    /// the old copy's watchdog wakes a moment after the new copy has written its
+    /// own file, and must leave that alone.
+    nonisolated static func claim(_ file: URL) {
+        try? String(ProcessInfo.processInfo.processIdentifier)
+            .write(to: ownerFile(for: file), atomically: true, encoding: .utf8)
+    }
+
+    nonisolated static func ownerFile(for file: URL) -> URL { file.appendingPathExtension("owner") }
+
+    /// Shell test, with the process id as $1 and the file as $2: the file
+    /// exists and that process claimed it.
+    nonisolated static let ownedTest = "[ -f \"$2\" ] && [ \"$(cat \"$2.owner\" 2>/dev/null)\" = \"$1\" ]"
+
     nonisolated static func restoreLine(_ key: String, _ value: Any?) -> String {
         let base = "defaults write com.apple.dock \(key)"
         if let n = value as? NSNumber {
@@ -151,12 +166,13 @@ final class SystemDock {
     /// gone and the restore script is still there, it runs the script. After a
     /// normal quit the script is already gone, so it does nothing.
     private func startWatchdog() {
+        Self.claim(restoreScript)
         if let w = watchdog, w.isRunning { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = [
             "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; if [ -f \"$2\" ]; then /bin/sh \"$2\"; fi",
+            "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; \(Self.ownedTest) && /bin/sh \"$2\"",
             "verticaldock-watchdog",
             String(ProcessInfo.processInfo.processIdentifier),
             restoreScript.path,

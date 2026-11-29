@@ -350,7 +350,9 @@ final class DockStore: ObservableObject {
     /// Accessibility, hides the apps that have them), then puts them back on
     /// the next click.
     func toggleDesktop() {
-        if desktopCleared, let bringBack {
+        if desktopCleared {
+            // Still putting windows away: the second click waits for that.
+            guard let bringBack else { return }
             bringBack()
             forgetClearedDesktop()
             return
@@ -361,18 +363,36 @@ final class DockStore: ObservableObject {
         var pids: [pid_t] = []
         for w in windows where w.pid != own && !pids.contains(w.pid) { pids.append(w.pid) }
         guard !pids.isEmpty else { return }
-        if Windows.isAllowed {
-            let minimized = Windows.minimizeAll(onScreen: Set(windows.map(\.id)), pids: pids)
-            guard !minimized.isEmpty else { return }
-            bringBack = { Windows.unminimize(minimized) }
-        } else {
+        desktopCleared = true
+        clearedAt = Date()
+        bringBack = nil
+        if mode == .peek { expanded = false }
+        guard Windows.isAllowed else {
+            // Hiding is instant and needs no permission.
             let apps = pids.compactMap { NSRunningApplication(processIdentifier: $0) }.filter { !$0.isHidden }
             apps.forEach { $0.hide() }
             bringBack = { apps.reversed().forEach { $0.unhide() } }
+            return
         }
-        desktopCleared = true
-        clearedAt = Date()
-        if mode == .peek { expanded = false }
+        let onScreen = Set(windows.map(\.id))
+        DispatchQueue.global(qos: .userInteractive).async {
+            // One list per app, front app first.
+            let perApp = Windows.eachAtOnce(pids) { Windows.minimizeAll(pid: $0, onScreen: onScreen) }
+            Task { @MainActor [weak self] in
+                guard let self, self.desktopCleared, self.bringBack == nil else { return }
+                guard perApp.contains(where: { !$0.isEmpty }) else { return self.forgetClearedDesktop() }
+                self.bringBack = {
+                    // Everything but the front app at once, then the front app,
+                    // so it lands on top again.
+                    let rest = Array(perApp.dropFirst())
+                    let front = perApp.first ?? []
+                    DispatchQueue.global(qos: .userInteractive).async {
+                        DispatchQueue.concurrentPerform(iterations: rest.count) { Windows.unminimize(rest[$0]) }
+                        Windows.unminimize(front)
+                    }
+                }
+            }
+        }
     }
 
     private func forgetClearedDesktop() {

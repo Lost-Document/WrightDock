@@ -79,37 +79,43 @@ enum Windows {
         return t
     }
 
-    /// Minimizes every normal window on this Space, except Vertical Dock's own,
-    /// and returns them in the order they were stacked (front first), so they
-    /// can be brought back. Needs Accessibility.
-    static func minimizeAll(onScreen: Set<CGWindowID>, pids: [pid_t]) -> [AXUIElement] {
+    /// Minimizes one app's normal windows on this Space and returns them.
+    /// Needs Accessibility.
+    static func minimizeAll(pid: pid_t, onScreen: Set<CGWindowID>) -> [AXUIElement] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let list = value as? [AXUIElement] else { return [] }
         var done: [AXUIElement] = []
-        let own = ProcessInfo.processInfo.processIdentifier
-        for pid in pids where pid != own {
-            let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.25)
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-                  let list = value as? [AXUIElement] else { continue }
-            for w in list {
-                guard string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
-                      bool(w, kAXMinimizedAttribute) != true else { continue }
-                var id: CGWindowID = 0
-                if getWindowID?(w, &id) == .success, !onScreen.contains(id) { continue }
-                if AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success {
-                    done.append(w)
-                }
+        for w in list {
+            guard string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
+                  bool(w, kAXMinimizedAttribute) != true else { continue }
+            var id: CGWindowID = 0
+            if getWindowID?(w, &id) == .success, !onScreen.contains(id) { continue }
+            if AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success {
+                done.append(w)
             }
         }
         return done
     }
 
-    /// Un-minimizes windows from `minimizeAll`, back to front, so the one that
-    /// was in front ends up in front again.
     static func unminimize(_ windows: [AXUIElement]) {
         for w in windows.reversed() {
             AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
+    }
+
+    /// Runs `work` for every app at once: each app answers on its own, so a
+    /// slow one doesn't hold up the rest.
+    static func eachAtOnce<T>(_ pids: [pid_t], _ work: (pid_t) -> T) -> [T] {
+        var out = [T?](repeating: nil, count: pids.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: pids.count) { i in
+            let r = work(pids[i])
+            lock.lock(); out[i] = r; lock.unlock()
+        }
+        return out.compactMap { $0 }
     }
 
     /// Brings a window forward (un-minimizing it first), then its app.
