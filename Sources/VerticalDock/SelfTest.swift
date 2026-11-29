@@ -305,6 +305,9 @@ enum SelfTest {
         c.equal(Windows.isListed(subrole: "AXDialog", minimized: true), true, "a minimized window an app calls a dialog (Zen) is listed")
         c.equal(Windows.isListed(subrole: "AXDialog", minimized: false), false, "a real dialog isn't")
 
+        c.equal(DockLayout.stableOrder([3, 1, 2], known: [1, 2, 3]), [1, 2, 3], "bringing a window forward doesn't reorder the list")
+        c.equal(DockLayout.stableOrder([4, 2, 1], known: [1, 2, 3]), [1, 2, 4], "a closed window drops out and a new one goes last")
+
         // A watchdog only acts on a file its own process claimed.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vd-selftest-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

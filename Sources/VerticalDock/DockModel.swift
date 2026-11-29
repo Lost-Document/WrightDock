@@ -299,6 +299,8 @@ final class DockStore: ObservableObject {
     /// Apps whose windows on this Space are all minimized: their row is greyed out.
     @Published private(set) var allMinimizedKeys: Set<String> = []
     private var windowsGeneration = 0
+    /// Each app's windows in the order they first appeared (in memory only).
+    private var windowOrder: [String: [CGWindowID]] = [:]
     /// Set by AppDelegate: opens Settings (the Desktop row uses it when
     /// switching Spaces isn't turned on yet).
     var openSettings: (() -> Void)?
@@ -335,6 +337,13 @@ final class DockStore: ObservableObject {
             }
             Task { @MainActor [weak self] in
                 guard let self, generation == self.windowsGeneration else { return }
+                // Same order every time: the order windows first appeared in.
+                for (key, list) in found {
+                    let order = DockLayout.stableOrder(list.map(\.id), known: self.windowOrder[key] ?? [])
+                    self.windowOrder[key] = order
+                    let index = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+                    found[key] = list.sorted { (index[$0.id] ?? 0) < (index[$1.id] ?? 0) }
+                }
                 if minimizedHere != self.minimizedPIDs { self.minimizedPIDs = minimizedHere }
                 if allMinimized != self.allMinimizedKeys { self.allMinimizedKeys = allMinimized }
                 if found != self.windowsByApp { self.windowsByApp = found }

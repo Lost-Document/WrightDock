@@ -312,4 +312,14 @@ enum DockLayout {
         }
         return ranked.prefix(limit).map { $0.app }
     }
+
+    /// Keeps a window list in the order windows first appeared, so bringing
+    /// one forward doesn't reshuffle it. `known` is the order so far; new
+    /// windows go at the end, closed ones drop out. Returns the ids in order.
+    static func stableOrder(_ ids: [UInt32], known: [UInt32]) -> [UInt32] {
+        let now = Set(ids)
+        let kept = known.filter { now.contains($0) }
+        let keptSet = Set(kept)
+        return kept + ids.filter { !keptSet.contains($0) }
+    }
 }
