@@ -51,10 +51,10 @@ enum Windows {
               let list = value as? [AXUIElement] else { return [] }
         var out: [WindowItem] = []
         for (i, w) in list.enumerated() {
-            guard string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String) else { continue }
             let minimized = bool(w, kAXMinimizedAttribute) ?? false
             var id: CGWindowID = 0
             let known = getWindowID?(w, &id) == .success
+            guard isListed(subrole: string(w, kAXSubroleAttribute), minimized: minimized) else { continue }
             // Belongs to another Space. A minimized window is on no Space, so
             // it's placed by where it was last seen.
             if known && !minimized && !onScreen.contains(id) { continue }
@@ -65,6 +65,14 @@ enum Windows {
                 minimized: minimized, pid: pid, element: w))
         }
         return out
+    }
+
+    /// Normal windows. Some apps (Zen and other Firefox-based browsers) call a
+    /// window a dialog while it's minimized, so a minimized dialog counts too:
+    /// real dialogs can't be minimized.
+    static func isListed(subrole: String?, minimized: Bool) -> Bool {
+        if subrole == (kAXStandardWindowSubrole as String) { return true }
+        return minimized && subrole == (kAXDialogSubrole as String)
     }
 
     /// "README.md — Visual Studio Code" → "README.md". Untitled windows read "Untitled".
@@ -196,3 +204,4 @@ extension Spaces {
         Set(windowsOnThisSpace().map(\.id))
     }
 }
+

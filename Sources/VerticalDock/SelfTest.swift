@@ -302,6 +302,9 @@ enum SelfTest {
         c.equal(Spaces.minimizedWindow(7, belongsTo: 2, seen: [7: 1]), false, "and not on other desktops")
         c.equal(Spaces.minimizedWindow(7, belongsTo: 2, seen: [:]), true, "one minimized before Vertical Dock started shows everywhere")
 
+        c.equal(Windows.isListed(subrole: "AXDialog", minimized: true), true, "a minimized window an app calls a dialog (Zen) is listed")
+        c.equal(Windows.isListed(subrole: "AXDialog", minimized: false), false, "a real dialog isn't")
+
         // A watchdog only acts on a file its own process claimed.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vd-selftest-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
