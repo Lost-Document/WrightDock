@@ -15,6 +15,7 @@ enum SelfTest {
         letterKeys(&c)
         search(&c)
         switcher(&c)
+        spaces(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -214,6 +215,21 @@ enum SelfTest {
         step = SystemSwitcher.takeover(owned: [1, 2], onNow: [1])
         c.expect(step.turnOff == [1] && step.owned == [1, 2],
                  "after waking, only what macOS turned back on gets turned off again, and ownership is kept")
+    }
+
+    // MARK: Spaces
+
+    private static func spaces(_ c: inout Checker) {
+        let dock = [pin("Finder"), pin("Mail")]
+        let seeded = DockLayout.seedLayouts(from: dock, desktops: ["main", "37C88E05"])
+        c.equal(seeded["main"].map(names), ["Finder", "Mail"], "every desktop that exists keeps the dock you had")
+        c.equal(seeded["shared"].map(names), ["Finder", "Mail"], "…and so does the shared list")
+        c.equal(seeded["NEW-SPACE"].map(names), nil, "a Space made later has no list, so it starts empty")
+        c.equal(Spaces.key(forID: ""), "main", "the first desktop, which macOS gives an empty id, is \"main\"")
+
+        let open: [(app: AppRef, pid: pid_t)] = [(app("Notes"), 10), (app("Zoom"), 20), (app("Books"), 30)]
+        let shown = DockLayout.onThisSpace(open, onScreen: [10], front: app("Books").key).map(\.name)
+        c.equal(shown, ["Notes", "Books"], "Open shows apps with a window on this Space, plus the app in front")
     }
 
     // MARK: Putting the macOS Dock back

@@ -68,6 +68,13 @@ final class Preferences: ObservableObject {
         static let showIcons = "showIcons"
         static let textSize = "textSize"
         static let switcher = "switcherShortcut"
+        static let pinnedPerSpace = "pinnedPerSpace"
+    }
+
+    /// Each Space (desktop) has its own pinned apps, and Open shows only apps
+    /// with windows on the Space in front. On by default.
+    @Published var pinnedPerSpace: Bool {
+        didSet { UserDefaults.standard.set(pinnedPerSpace, forKey: Key.pinnedPerSpace) }
     }
 
     /// Off by default. ⌘Tab also turns off the macOS switcher while Vertical Dock runs.
@@ -129,6 +136,7 @@ final class Preferences: ObservableObject {
         showIcons = d.bool(forKey: Key.showIcons)
         textSize = TextSize(rawValue: d.string(forKey: Key.textSize) ?? "") ?? .regular
         switcherShortcut = SwitcherShortcut(rawValue: d.string(forKey: Key.switcher) ?? "") ?? .off
+        pinnedPerSpace = d.object(forKey: Key.pinnedPerSpace) as? Bool ?? true
     }
 }
 
@@ -179,6 +187,11 @@ struct PreferencesView: View {
                     Text("Large").tag(TextSize.large)
                 }
                 .pickerStyle(.segmented)
+
+                Toggle(isOn: $prefs.pinnedPerSpace) {
+                    Text("Separate pinned apps for each Space")
+                    Text("New Spaces start empty, and Open lists only apps with windows on the Space you're on.")
+                }
 
                 Toggle(isOn: $prefs.showIcons) {
                     Text("Show app icons")

@@ -95,12 +95,15 @@ enum RowKey: Hashable {
 
 @MainActor
 final class DockStore: ObservableObject {
-    @Published var entries: [DockEntry] = [] { didSet { save() } }
+    /// The pinned list in use: the current Space's, or the shared one.
+    @Published var entries: [DockEntry] = [] { didSet { if !switchingLayout { save() } } }
     @Published private(set) var running: [String: NSRunningApplication] = [:]
     @Published private(set) var frontKey: String?
     @Published private(set) var installed: [AppRef] = []
     var mode: DockMode { Preferences.shared.visibility }
-    @Published var expanded = false
+    @Published var expanded = false {
+        didSet { if expanded && !oldValue { refreshOnSpace() } }
+    }
     /// Measured height of the dock list, used to size the dock in "fit" mode.
     @Published var contentHeight: CGFloat = 0
     /// Set by the panel: true when every row fits on screen, so the list
@@ -144,23 +147,66 @@ final class DockStore: ObservableObject {
     /// Set by the panel controller: makes the panel key so text fields can take typing.
     var requestKey: (() -> Void)?
 
-    private let fileURL: URL
+    // MARK: Pinned lists per Space
+
+    /// Every pinned list: one per Space (keyed as in `Spaces`), plus "shared",
+    /// used when Separate pinned apps for each Space is off. Saved together
+    /// in dock-spaces.json.
+    private var layouts: [String: [DockEntry]] = [:]
+    /// Which list `entries` is.
+    @Published private(set) var layoutKey = "shared"
+    private var switchingLayout = false
+    private let layoutsURL: URL
+    private var bag = Set<AnyCancellable>()
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VerticalDock", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        fileURL = dir.appendingPathComponent("dock.json")
+        layoutsURL = dir.appendingPathComponent("dock-spaces.json")
         expanded = Preferences.shared.visibility == .full
-        if let data = try? Data(contentsOf: fileURL),
-           let saved = try? JSONDecoder().decode([DockEntry].self, from: data) {
-            entries = saved
+
+        if let data = try? Data(contentsOf: layoutsURL),
+           let saved = try? JSONDecoder().decode([String: [DockEntry]].self, from: data) {
+            layouts = saved
         } else {
-            entries = Self.defaults()
+            // First run with Spaces: the dock you had (dock.json, kept as it
+            // was) becomes the shared list and every desktop that exists now.
+            // Spaces made later start empty.
+            let old = (try? Data(contentsOf: dir.appendingPathComponent("dock.json")))
+                .flatMap { try? JSONDecoder().decode([DockEntry].self, from: $0) } ?? Self.defaults()
+            layouts = DockLayout.seedLayouts(from: old, desktops: Spaces.desktopKeys())
+            writeLayouts()
         }
+        layoutKey = currentLayoutKey()
+        entries = layouts[layoutKey] ?? []
+
         observeWorkspace()
         refreshRunning()
         scanInstalled()
+        Preferences.shared.$pinnedPerSpace.removeDuplicates().dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.reloadLayout() }
+            .store(in: &bag)
+    }
+
+    private func currentLayoutKey() -> String {
+        guard Preferences.shared.pinnedPerSpace, let key = Spaces.currentKey() else { return "shared" }
+        return key
+    }
+
+    /// Shows the pinned list for the Space in front. A Space never seen
+    /// before gets an empty list.
+    func reloadLayout() {
+        refreshOnSpace()
+        let key = currentLayoutKey()
+        guard key != layoutKey else { return }
+        cancelDrag()
+        renamingID = nil
+        query = ""
+        layoutKey = key
+        switchingLayout = true
+        entries = layouts[key] ?? []
+        switchingLayout = false
     }
 
     static func defaults() -> [DockEntry] {
@@ -181,8 +227,24 @@ final class DockStore: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        layouts[layoutKey] = entries
+        writeLayouts()
+    }
+
+    private func writeLayouts() {
+        guard let data = try? JSONEncoder().encode(layouts) else { return }
+        try? data.write(to: layoutsURL, options: .atomic)
+    }
+
+    // MARK: Apps on this Space
+
+    /// Apps with a window on the Space in front. Updated when the Space,
+    /// the app in front, or the running apps change, and when the dock opens.
+    @Published private(set) var onSpacePIDs: Set<pid_t> = []
+
+    func refreshOnSpace() {
+        let pids = Spaces.pidsWithWindowsOnScreen()
+        if pids != onSpacePIDs { onSpacePIDs = pids }
     }
 
     // MARK: Running apps
@@ -199,6 +261,9 @@ final class DockStore: ObservableObject {
                 MainActor.assumeIsolated { self?.refreshRunning() }
             }
         }
+        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadLayout() }
+        }
     }
 
     func refreshRunning() {
@@ -210,6 +275,7 @@ final class DockStore: ObservableObject {
         frontKey = NSWorkspace.shared.frontmostApplication?.bundleURL.map { pathKey($0.path) }
         recentKeys = DockLayout.updatedRecent(recentKeys, front: frontKey, running: Array(map.keys))
         if let front = frontKey { noteUsed(front) }
+        refreshOnSpace()
     }
 
     // MARK: Recently used
@@ -349,13 +415,23 @@ final class DockStore: ObservableObject {
         entries.first { $0.isFolder && $0.children.contains { $0.app?.key == r.key } }?.title
     }
 
-    var openNotInDock: [AppRef] {
+    /// Running apps that aren't pinned, on any Space. Search uses these.
+    var allOpenNotInDock: [AppRef] {
         let inDock = Set(allDockApps.map(\.key))
         return running.compactMap { key, app -> AppRef? in
             guard !inDock.contains(key) else { return nil }
             return AppRef(path: app.bundleURL?.path ?? key, name: app.localizedName ?? AppRef.displayName(key))
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The Open section: running apps that aren't pinned and have a window on
+    /// this Space, plus the app in front. With one shared pinned list, all of them.
+    var openNotInDock: [AppRef] {
+        let all = allOpenNotInDock
+        guard layoutKey != "shared" else { return all }
+        let withPIDs = all.compactMap { r in running[r.key].map { (app: r, pid: $0.processIdentifier) } }
+        return DockLayout.onThisSpace(withPIDs, onScreen: onSpacePIDs, front: frontKey)
     }
 
     // MARK: Installed apps and search
@@ -385,7 +461,7 @@ final class DockStore: ObservableObject {
 
     var results: [AppRef] {
         let dock = allDockApps
-        return DockLayout.rank(query: query, pool: dock + openNotInDock + installed,
+        return DockLayout.rank(query: query, pool: dock + allOpenNotInDock + installed,
                                inDock: Set(dock.map(\.key)), lastUsed: lastUsed)
     }
 

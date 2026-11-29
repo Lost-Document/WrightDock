@@ -213,6 +213,23 @@ enum DockLayout {
         return out
     }
 
+    // MARK: Spaces
+
+    /// The pinned lists on first run with Spaces: the dock you had becomes the
+    /// shared list and every desktop's list. Spaces made later aren't listed,
+    /// so they start empty.
+    static func seedLayouts(from dock: [DockEntry], desktops: [String]) -> [String: [DockEntry]] {
+        var out = ["shared": dock]
+        for key in desktops { out[key] = dock }
+        return out
+    }
+
+    /// Of these open apps, the ones with a window on screen (so on this Space),
+    /// plus the app in front even if it has no window.
+    static func onThisSpace(_ apps: [(app: AppRef, pid: pid_t)], onScreen: Set<pid_t>, front: String?) -> [AppRef] {
+        apps.filter { onScreen.contains($0.pid) || $0.app.key == front }.map(\.app)
+    }
+
     // MARK: App switcher
 
     /// Moves the app now in front to the top of the recent list, adds newly
