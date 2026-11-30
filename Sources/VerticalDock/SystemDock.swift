@@ -3,7 +3,7 @@ import AppKit
 /// Hides the macOS Dock while Vertical Dock runs, and always puts it back.
 ///
 /// The Dock is never disabled. Its settings are changed so it stays out of sight
-/// (auto-hide with a very long delay, on the right edge, at its smallest
+/// (auto-hide with a very long delay, on Vertical Dock's edge, at its smallest
 /// size), after the user's own values are saved
 /// to a restore script. That script runs when Vertical Dock quits, from a
 /// watchdog process if Vertical Dock crashes, or by hand from Terminal.
@@ -17,12 +17,11 @@ final class SystemDock {
         "tilesize", "magnification",
     ]
     private let hiddenValues: [(String, CFPropertyList)] = [
-        // Away from Vertical Dock: dragging a file to the left edge would pop
-        // the Dock out there (drags ignore the delay), and Mission Control,
-        // which always shows the Dock, would cover Vertical Dock.
-        ("orientation", "right" as CFString),
+        // Same edge as Vertical Dock, so windows minimize toward it. (Dragging
+        // a file to that edge can still pop the Dock out: drags skip the delay.)
+        ("orientation", "left" as CFString),
         ("autohide", true as CFBoolean),
-        ("autohide-delay", 1000.0 as CFNumber),
+        ("autohide-delay", 1_000_000.0 as CFNumber), // about 11 days
         ("autohide-time-modifier", 0.0 as CFNumber),
         ("no-bouncing", true as CFBoolean),
         ("launchanim", false as CFBoolean),

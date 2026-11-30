@@ -146,7 +146,7 @@ struct SetupView: View {
 
             if hideDock {
                 section("What changes") {
-                    bodyText("Dock auto-hide turns on with a very long delay, so the Dock stays out of sight. It also moves to the right edge at its smallest size, away from Vertical Dock. Mission Control always shows the Dock, so you'll see a thin strip there. Your current Dock settings are saved first.")
+                    bodyText("Dock auto-hide turns on with a very long delay, so the Dock stays out of sight. It also moves to the left edge at its smallest size, behind Vertical Dock, so windows minimize toward it. Mission Control always shows the Dock, so you'll see a thin strip there. Your current Dock settings are saved first.")
                 }
                 section("Getting it back") {
                     VStack(alignment: .leading, spacing: 4) {
