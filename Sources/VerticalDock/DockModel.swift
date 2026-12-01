@@ -365,41 +365,19 @@ final class DockStore: ObservableObject {
         if mode == .peek && !(pointerIsInside?() ?? false) { expanded = false }
     }
 
-    // MARK: Clicking again minimizes
+    // MARK: Window buttons
 
-    /// A click on an app row. An app that's already in front gets its windows
-    /// on this desktop minimized (hidden, without Accessibility), like a
-    /// taskbar. Otherwise it's brought forward or opened.
-    func clickApp(_ r: AppRef) {
-        guard let app = running[r.key], app.isActive || NSWorkspace.shared.frontmostApplication == app,
-              !app.isHidden else { return open(r) }
-        guard Windows.isAllowed else {
-            app.hide()
-            return
-        }
-        let pid = app.processIdentifier
-        let onScreen = Spaces.windowIDsOnScreen()
-        DispatchQueue.global(qos: .userInteractive).async {
-            let minimized = Windows.minimizeAll(pid: pid, onScreen: onScreen)
-            Task { @MainActor [weak self] in
-                // Nothing showing to minimize (all already minimized): bring it back instead.
-                if minimized.isEmpty { self?.open(r) } else { self?.refreshWindowsSoon() }
-            }
-        }
+    /// The minimize button on a window row.
+    func minimize(_ w: WindowItem) {
+        Windows.minimize(w)
+        refreshWindowsSoon()
     }
 
-    /// A click on a window row: the window you're looking at (its app in
-    /// front, it in front of the app's others) is minimized; any other is
-    /// brought forward.
-    func clickWindow(_ w: WindowItem) {
-        let app = NSRunningApplication(processIdentifier: w.pid)
-        let appInFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == w.pid && app?.isHidden == false
-        if appInFront, !w.minimized, Windows.isFocused(w) {
-            Windows.minimize(w)
-            refreshWindowsSoon()
-        } else {
-            focus(w)
-        }
+    /// The close button on a window row: presses the window's own close
+    /// button, so the app can still ask to save first.
+    func close(_ w: WindowItem) {
+        Windows.close(w)
+        refreshWindowsSoon()
     }
 
     /// Minimizing animates, so the list is checked again once it's done.

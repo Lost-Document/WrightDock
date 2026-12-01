@@ -611,7 +611,7 @@ struct AppRow: View {
             hint: store.showHints ? store.hints[.app(ref.key)] : nil
         )
         .modifier(OptionalFrame(key: entryID.map { .row($0) }))
-        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.clickApp(ref) })
+        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.open(ref) })
         .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: entryID.map { .before($0) } ?? .end))
         .contextMenu {
             Button(running ? "Show" : "Open") { store.open(ref) }
@@ -714,7 +714,13 @@ struct WindowRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
-            if window.minimized {
+            if hovering && !store.isDragging {
+                // Shown only under the pointer, so the list stays quiet.
+                if !window.minimized {
+                    WindowButton(symbol: "minus", label: "Minimize") { store.minimize(window) }
+                }
+                WindowButton(symbol: "xmark", label: "Close") { store.close(window) }
+            } else if window.minimized {
                 Image(systemName: "minus")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
@@ -722,7 +728,7 @@ struct WindowRow: View {
             }
         }
         .padding(.leading, leading)
-        .padding(.trailing, 10)
+        .padding(.trailing, hovering ? 4 : 10)
         .frame(height: prefs.textSize.row - 6)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -733,9 +739,35 @@ struct WindowRow: View {
         .onHover { hovering = $0 }
         // Press-and-release, so the first click counts (see DesktopFooter).
         .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.clickWindow(window) }
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.focus(window) }
         })
         .help(window.title)
+    }
+}
+
+/// A small round button on a window row (minimize, close).
+struct WindowButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(hovering ? HierarchicalShapeStyle.primary : .secondary)
+            .frame(width: 16, height: 16)
+            .background(Circle().fill(Color.primary.opacity(hovering ? 0.14 : 0.07)))
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            // Its own press-and-release, which wins over the row's: a click
+            // here never also brings the window forward.
+            .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { action() }
+            })
+            .help(label)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isButton)
     }
 }
 
