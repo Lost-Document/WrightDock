@@ -500,6 +500,8 @@ struct RowLabel: View {
     var hint: Character? = nil
     /// Search text to show in bold inside the name.
     var match: String? = nil
+    /// Small buttons shown at the end of the row while the pointer is on it.
+    var hoverButtons: AnyView? = nil
     @ObservedObject private var prefs = Preferences.shared
     @State private var hovering = false
 
@@ -544,6 +546,8 @@ struct RowLabel: View {
             Spacer(minLength: 4)
             if let hint {
                 Keycap(text: String(hint).uppercased(), prominent: true)
+            } else if hovering && hoverable, let hoverButtons {
+                hoverButtons
             }
             if let trailing {
                 Text(trailing)
@@ -589,6 +593,18 @@ struct AppRow: View {
     let parentID: UUID?
     let isLastChild: Bool
 
+    /// An app with one window on this desktop has no window row, so its
+    /// minimize and close buttons sit on the app's row instead.
+    private var soleWindowButtons: AnyView? {
+        guard let w = store.soleWindow[ref.key] else { return nil }
+        return AnyView(HStack(spacing: 4) {
+            if !w.minimized {
+                WindowButton(symbol: "minus", label: "Minimize window") { store.minimize(w) }
+            }
+            WindowButton(symbol: "xmark", label: "Close window") { store.close(w) }
+        })
+    }
+
     private var payload: DragPayload { entryID.map { .entry($0) } ?? .app(ref) }
 
     var body: some View {
@@ -608,7 +624,8 @@ struct AppRow: View {
             lineBelow: below || belowFolder,
             isBeingDragged: store.dragPayload == payload,
             hoverable: !store.isDragging,
-            hint: store.showHints ? store.hints[.app(ref.key)] : nil
+            hint: store.showHints ? store.hints[.app(ref.key)] : nil,
+            hoverButtons: soleWindowButtons
         )
         .modifier(OptionalFrame(key: entryID.map { .row($0) }))
         .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.open(ref) })

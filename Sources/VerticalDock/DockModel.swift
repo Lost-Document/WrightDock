@@ -298,6 +298,8 @@ final class DockStore: ObservableObject {
     @Published private(set) var minimizedPIDs: Set<pid_t> = []
     /// Apps whose windows on this Space are all minimized: their row is greyed out.
     @Published private(set) var allMinimizedKeys: Set<String> = []
+    /// Apps with exactly one window on this Space, and that window.
+    @Published private(set) var soleWindow: [String: WindowItem] = [:]
     private var windowsGeneration = 0
     /// Each app's windows in the order they first appeared (in memory only).
     private var windowOrder: [String: [CGWindowID]] = [:]
@@ -310,6 +312,7 @@ final class DockStore: ObservableObject {
             if !windowsByApp.isEmpty { windowsByApp = [:] }
             if !minimizedPIDs.isEmpty { minimizedPIDs = [] }
             if !allMinimizedKeys.isEmpty { allMinimizedKeys = [] }
+            if !soleWindow.isEmpty { soleWindow = [:] }
             return
         }
         windowsGeneration += 1
@@ -327,6 +330,7 @@ final class DockStore: ObservableObject {
             var found: [String: [WindowItem]] = [:]
             var minimizedHere: Set<pid_t> = []
             var allMinimized: Set<String> = []
+            var sole: [String: WindowItem] = [:]
             for a in apps {
                 let w = Windows.windows(pid: a.pid, appName: a.name, onScreen: onScreen, here: here, seen: seen)
                 if w.contains(where: \.minimized) { minimizedHere.insert(a.pid) }
@@ -334,6 +338,7 @@ final class DockStore: ObservableObject {
                 // One window needs no list: the app row is enough, greyed
                 // out while that window is minimized.
                 if w.count >= 2 { found[a.key] = w }
+                if w.count == 1 { sole[a.key] = w[0] }
             }
             Task { @MainActor [weak self] in
                 guard let self, generation == self.windowsGeneration else { return }
@@ -346,6 +351,7 @@ final class DockStore: ObservableObject {
                 }
                 if minimizedHere != self.minimizedPIDs { self.minimizedPIDs = minimizedHere }
                 if allMinimized != self.allMinimizedKeys { self.allMinimizedKeys = allMinimized }
+                if sole != self.soleWindow { self.soleWindow = sole }
                 if found != self.windowsByApp { self.windowsByApp = found }
             }
         }
