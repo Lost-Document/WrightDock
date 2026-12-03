@@ -85,6 +85,7 @@ final class DockPanelController {
         panel.isMovable = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.animationBehavior = .none
+        panel.acceptsMouseMovedEvents = true
 
         let hover = HoverView()
         let host = NSHostingView(rootView: DockView().environmentObject(store))
@@ -105,6 +106,7 @@ final class DockPanelController {
             .sink { [weak self] e in
                 guard let self else { return }
                 self.layout(expanded: e, animated: !self.instantLayout)
+                if e { self.startWatchingPointer() } else { self.stopWatchingPointer() }
             }
             .store(in: &bag)
         // Settings and content changes. `receive(on:)` runs these after the new
@@ -170,10 +172,10 @@ final class DockPanelController {
     /// switcher's keys are system shortcuts, and the app you switch to should
     /// get the keyboard straight back.
     func showForSwitcher() {
-        collapseWork?.cancel()
+        cancelCollapse()
         // No slide for a keyboard switcher: open at full size right away.
         instantLayout = true
-        if !store.expanded { store.expanded = true }
+        if !store.expanded { withoutAnimation { store.expanded = true } }
         instantLayout = false
         layout(expanded: true, animated: false)
         panel.orderFrontRegardless()
@@ -193,12 +195,27 @@ final class DockPanelController {
     /// back at its usual size in one step. The switcher list isn't as tall as
     /// the dock list, so a slide back would carry the collapsed dock's handle
     /// up or down with it.
-    func closeSwitcher(_ end: () -> Void) {
+    ///
+    /// The dock stays open afterwards only if you moved the pointer onto it
+    /// while switching (you mean to use it). A pointer that just happened to
+    /// be where the dock popped up doesn't count.
+    func closeSwitcher(pointerMovedIn: Bool, _ end: () -> Void) {
         instantLayout = true
-        end() // Switching to an app can also collapse the dock.
-        if store.mode == .peek && !panel.frame.contains(NSEvent.mouseLocation) { store.expanded = false }
+        withoutAnimation {
+            end() // Switching to an app can also collapse the dock.
+            let keep = pointerMovedIn && panel.frame.contains(NSEvent.mouseLocation)
+            if store.mode == .peek && !keep { store.expanded = false }
+        }
         instantLayout = false
         layout(expanded: store.expanded, animated: false)
+        mouseInside = store.expanded && panel.frame.contains(NSEvent.mouseLocation)
+    }
+
+    /// Changes made here skip the dock's slide and fade.
+    private func withoutAnimation(_ change: () -> Void) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t, change)
     }
 
     // MARK: Search hotkey
@@ -208,7 +225,7 @@ final class DockPanelController {
             endSearch()
             return
         }
-        collapseWork?.cancel()
+        cancelCollapse()
         store.scanInstalled()
         store.expanded = true
         panel.makeKeyAndOrderFront(nil)
@@ -317,26 +334,88 @@ final class DockPanelController {
     }
 
     // MARK: Hover expand and collapse
+    //
+    // Opening uses the tracking area (the pointer touching the edge strip).
+    // Closing doesn't trust a single "pointer left" event, which macOS drops
+    // when the window changes size under the pointer: while the dock is open,
+    // every pointer movement anywhere is checked against the dock's frame,
+    // and a slow timer catches anything that still slips through.
+
+    private var pointerMonitors: [Any] = []
+    private var pointerCheck: Timer?
+    /// When the pending collapse fires, so a sharper exit can bring it forward.
+    private var collapseAt: Date?
 
     private func mouseEntered() {
         mouseInside = true
-        collapseWork?.cancel()
+        cancelCollapse()
         if store.mode == .peek && !store.expanded { store.expanded = true }
     }
 
     private func mouseExited() {
-        mouseInside = false
-        scheduleCollapse()
+        pointerMoved()
     }
 
-    private func scheduleCollapse() {
+    private func startWatchingPointer() {
+        guard store.mode == .peek, pointerMonitors.isEmpty else { return }
+        let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+        }) { pointerMonitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: kinds, handler: { [weak self] e in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+            return e
+        }) { pointerMonitors.append(m) }
+        pointerCheck = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+        }
+    }
+
+    private func stopWatchingPointer() {
+        pointerMonitors.forEach(NSEvent.removeMonitor)
+        pointerMonitors = []
+        pointerCheck?.invalidate()
+        pointerCheck = nil
+    }
+
+    /// Where the pointer is now decides: on the dock, stay; just off it, close
+    /// after a short grace period (a slip of the hand); well away, close now.
+    private func pointerMoved() {
+        guard store.mode == .peek, store.expanded, !store.isSwitching else { return }
+        let p = NSEvent.mouseLocation
+        let f = panel.frame
+        if f.contains(p) {
+            mouseInside = true
+            cancelCollapse()
+            return
+        }
+        mouseInside = false
+        let wellAway = p.x > f.maxX + 40 || p.y > f.maxY + 40 || p.y < f.minY - 40
+        scheduleCollapse(after: wellAway ? 0.05 : 0.22)
+    }
+
+    private func cancelCollapse() {
         collapseWork?.cancel()
+        collapseWork = nil
+        collapseAt = nil
+    }
+
+    private func scheduleCollapse(after delay: TimeInterval = 0.22) {
         guard store.mode == .peek, store.expanded else { return }
+        let due = Date().addingTimeInterval(delay)
+        // Already due sooner: leave it.
+        if let at = collapseAt, at <= due, collapseWork != nil { return }
+        collapseWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.collapseIfIdle() }
+            MainActor.assumeIsolated {
+                self?.collapseWork = nil
+                self?.collapseAt = nil
+                self?.collapseIfIdle()
+            }
         }
         collapseWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        collapseAt = due
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func collapseIfIdle() {
@@ -387,16 +466,28 @@ final class DockPanelController {
         // x from the full frame: a hidden left-edge system Dock insets visibleFrame by
         // a few points, and the hover strip must still touch the screen edge.
         let f = NSRect(x: screen.frame.minX, y: y, width: w, height: h)
+        shrinkWork?.cancel()
+        shrinkWork = nil
         if f == panel.frame { return }
-        if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.14
-                panel.animator().setFrame(f, display: true)
+        // The window itself never animates (resizing a window redraws it on
+        // every frame, which stutters). The card slides and fades in SwiftUI
+        // instead. Collapsing waits for the fade, then narrows the window.
+        if animated && !expanded && f.width < panel.frame.width {
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, !self.store.expanded else { return }
+                    self.shrinkWork = nil
+                    self.panel.setFrame(f, display: true)
+                    self.panel.invalidateShadow()
+                }
             }
-        } else {
-            panel.setFrame(f, display: true)
+            shrinkWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + DockView.fadeDuration, execute: work)
+            return
         }
+        panel.setFrame(f, display: true)
         panel.invalidateShadow()
-        mouseInside = f.contains(NSEvent.mouseLocation)
     }
+
+    private var shrinkWork: DispatchWorkItem?
 }

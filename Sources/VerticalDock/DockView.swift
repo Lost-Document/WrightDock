@@ -19,6 +19,8 @@ struct DockView: View {
     static let edgeGap: CGFloat = 6
     static let outerTrailing: CGFloat = 2
     static let cornerRadius: CGFloat = 12
+    /// How long the card takes to slide in or fade out.
+    static let fadeDuration: TimeInterval = 0.16
 
     @EnvironmentObject var store: DockStore
     @ObservedObject private var prefs = Preferences.shared
@@ -40,15 +42,18 @@ struct DockView: View {
                 .padding(.leading, Self.edgeGap)
                 .padding(.vertical, prefs.height == .full ? 6 : 0)
                 .opacity(store.expanded ? 1 : 0)
+                .offset(x: store.expanded ? 0 : -10)
                 .allowsHitTesting(store.expanded)
-            if !store.expanded {
-                Capsule()
-                    .fill(Color.primary.opacity(0.28))
-                    .frame(width: 3, height: 36)
-                    .padding(.leading, 2.5)
-                    .frame(maxHeight: .infinity)
-            }
+            Capsule()
+                .fill(Color.primary.opacity(0.28))
+                .frame(width: 3, height: 36)
+                .padding(.leading, 2.5)
+                .frame(maxHeight: .infinity)
+                .opacity(store.expanded ? 0 : 1)
         }
+        // A quick ease out: in fast, settles gently. Keyboard-opened (the
+        // switcher) skips it and appears at once.
+        .animation(.easeOut(duration: Self.fadeDuration), value: store.expanded)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .onChange(of: store.searchFocusRequest) {
             Task { @MainActor in

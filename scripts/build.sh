@@ -6,10 +6,13 @@ cd "$(dirname "$0")/.."
 export CLANG_MODULE_CACHE_PATH="$PWD/.cache/clang"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.cache/swift"
 mkdir -p "$CLANG_MODULE_CACHE_PATH" "$SWIFTPM_MODULECACHE_OVERRIDE"
+# Build products live outside the project: inside it, something kept a second
+# link to SwiftPM's build database and every build failed with a disk I/O error.
+SCRATCH="$HOME/Library/Caches/VerticalDockBuild"
 swift build --disable-sandbox -c release \
-    --cache-path "$PWD/.cache/swiftpm" --config-path "$PWD/.cache/config" --security-path "$PWD/.cache/security"
+    --scratch-path "$SCRATCH" --cache-path "$PWD/.cache/swiftpm" --config-path "$PWD/.cache/config" --security-path "$PWD/.cache/security"
 
-BIN="$(swift build -c release --show-bin-path --disable-sandbox --cache-path "$PWD/.cache/swiftpm" --config-path "$PWD/.cache/config" --security-path "$PWD/.cache/security")/VerticalDock"
+BIN="$(swift build -c release --show-bin-path --disable-sandbox --scratch-path "$SCRATCH" --cache-path "$PWD/.cache/swiftpm" --config-path "$PWD/.cache/config" --security-path "$PWD/.cache/security")/VerticalDock"
 APP="$PWD/dist/VerticalDock.app"
 
 # Signing. Vertical Dock asks for no privacy permissions (no Accessibility, no Screen

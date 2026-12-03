@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 export CLANG_MODULE_CACHE_PATH="$PWD/.cache/clang"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.cache/swift"
 mkdir -p "$CLANG_MODULE_CACHE_PATH" "$SWIFTPM_MODULECACHE_OVERRIDE"
-FLAGS=(--disable-sandbox -c debug --cache-path "$PWD/.cache/swiftpm" --config-path "$PWD/.cache/config" --security-path "$PWD/.cache/security")
+# Build products live outside the project: inside it, something kept a second
+# link to SwiftPM's build database and every build failed with a disk I/O error.
+SCRATCH="$HOME/Library/Caches/VerticalDockBuild"
+FLAGS=(--disable-sandbox -c debug --scratch-path "$SCRATCH" --cache-path "$PWD/.cache/swiftpm" --config-path "$PWD/.cache/config" --security-path "$PWD/.cache/security")
 swift build "${FLAGS[@]}" 2>&1 | grep -E "error|warning: " || true
 "$(swift build "${FLAGS[@]}" --show-bin-path)/VerticalDock" --self-test

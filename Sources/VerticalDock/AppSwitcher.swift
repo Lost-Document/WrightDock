@@ -114,14 +114,15 @@ final class AppSwitcher {
             return
         }
         guard store.beginSwitcher(backwards: backwards) else { return }
+        pointerAtStart = NSEvent.mouseLocation
         panel.showForSwitcher()
         registerSessionKeys()
         // Letting go usually happens while another app has the keyboard, so
-        // check the real key state rather than waiting for an event. The first
-        // reading can be stale, so letting go counts only when two readings in
-        // a row (about 60ms) both say the key is up.
+        // check the real key state rather than waiting for an event. Letting go
+        // counts when two readings in a row (about 30ms) say the key is up, so
+        // one stale reading can't end the switcher early.
         releasedReadings = 0
-        releasePoll = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+        releasePoll = Timer.scheduledTimer(withTimeInterval: 0.015, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.releasedReadings = self.isHeld ? 0 : self.releasedReadings + 1
@@ -131,13 +132,12 @@ final class AppSwitcher {
     }
 
     private var releasedReadings = 0
+    private var pointerAtStart: NSPoint = .zero
 
-    /// Held if either of macOS's two readings says so: the window server's
-    /// session state and AppKit's.
+    /// The keyboard hardware's own state. (The session state used before can
+    /// lag behind it, which kept the switcher up after letting go.)
     private var isHeld: Bool {
-        let appKitFlag: NSEvent.ModifierFlags = heldFlag == .maskCommand ? .command : .option
-        return CGEventSource.flagsState(.combinedSessionState).contains(heldFlag)
-            || NSEvent.modifierFlags.contains(appKitFlag)
+        CGEventSource.flagsState(.hidSystemState).contains(heldFlag)
     }
 
     /// While the switcher shows: Esc, arrows, and a letter for each row.
@@ -181,7 +181,9 @@ final class AppSwitcher {
         sessionIDs.forEach { HotKeys.shared.unregister($0) }
         sessionIDs = []
         guard store.isSwitching else { return }
-        panel.closeSwitcher { store.endSwitcher(confirm: confirm) }
+        let p = NSEvent.mouseLocation
+        let moved = hypot(p.x - pointerAtStart.x, p.y - pointerAtStart.y) > 4
+        panel.closeSwitcher(pointerMovedIn: moved) { store.endSwitcher(confirm: confirm) }
     }
 }
 
