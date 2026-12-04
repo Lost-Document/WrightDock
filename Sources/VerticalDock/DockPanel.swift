@@ -227,6 +227,7 @@ final class DockPanelController {
         }
         cancelCollapse()
         store.scanInstalled()
+        openedByKeyboard = true
         store.expanded = true
         panel.makeKeyAndOrderFront(nil)
         store.searchFocusRequest += 1
@@ -342,6 +343,8 @@ final class DockPanelController {
     // and a slow timer catches anything that still slips through.
 
     private var pointerMonitors: [Any] = []
+    /// Opened by ⌥Space rather than by the pointer.
+    private var openedByKeyboard = false
     private var pointerCheck: Timer?
     /// When the pending collapse fires, so a sharper exit can bring it forward.
     private var collapseAt: Date?
@@ -372,6 +375,7 @@ final class DockPanelController {
     }
 
     private func stopWatchingPointer() {
+        openedByKeyboard = false
         pointerMonitors.forEach(NSEvent.removeMonitor)
         pointerMonitors = []
         pointerCheck?.invalidate()
@@ -386,10 +390,15 @@ final class DockPanelController {
         let f = panel.frame
         if f.contains(p) {
             mouseInside = true
+            // Once the pointer has been on it, it's a hovered dock like any other.
+            openedByKeyboard = false
             cancelCollapse()
             return
         }
         mouseInside = false
+        // Opened with ⌥Space and the pointer never came over: it's yours to
+        // type in until Esc, a pick, or a click elsewhere.
+        if openedByKeyboard && panel.isKeyWindow { return }
         let wellAway = p.x > f.maxX + 40 || p.y > f.maxY + 40 || p.y < f.minY - 40
         scheduleCollapse(after: wellAway ? 0.05 : 0.22)
     }
