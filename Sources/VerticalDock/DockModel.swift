@@ -86,6 +86,7 @@ enum DragPayload: Equatable {
 enum HintTarget: Hashable {
     case app(String)
     case folder(UUID)
+    case layout(UUID)
 }
 
 /// Rows report their frames under these keys, so a drag can work out where it is.
@@ -752,6 +753,10 @@ final class DockStore: ObservableObject {
             toggle(id)
             // The folder's apps appear and get letters; every letter already showing stays.
             if frozenHints != nil { freezeHints() }
+        case .layout(let id):
+            guard let entry = entries.first(where: { $0.id == id }) else { return false }
+            showHints = false
+            openLayout(entry)
         case .app(let key):
             guard let r = (allDockApps + openNotInDock).first(where: { $0.key == key }) else { return false }
             showHints = false
@@ -918,13 +923,44 @@ final class DockStore: ObservableObject {
     /// Saves a group's windows as a layout at the top of the dock, and opens
     /// its name for editing.
     func saveLayout(_ g: SnapGroup) {
-        let area = Layouts.usableArea()
-        let slots = g.members.map { m in
-            SavedLayout.Slot(app: m.app, frame: Layouts.fraction(m.frame, in: area), title: windowTitle(m.windowID))
-        }
-        let entry = DockEntry(folderName: Layouts.suggestedName(g.members.map(\.app)), layout: SavedLayout(slots: slots))
+        let entry = DockEntry(folderName: Layouts.suggestedName(g.members.map(\.app)), layout: layout(of: g))
         entries.insert(entry, at: 0)
         beginRename(entry.id)
+    }
+
+    /// Makes a layout hold where a group's windows are now, keeping its name and place.
+    func updateLayout(_ id: UUID, from g: SnapGroup) {
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[i].layout = layout(of: g)
+    }
+
+    private func layout(of g: SnapGroup) -> SavedLayout {
+        let area = Layouts.usableArea()
+        return SavedLayout(slots: g.members.map { m in
+            SavedLayout.Slot(app: m.app, frame: Layouts.fraction(m.frame, in: area), title: windowTitle(m.windowID))
+        })
+    }
+
+    var layoutEntries: [DockEntry] { entries.filter { $0.layout != nil } }
+
+    /// The saved layout this group is arranged as, if any: the card then
+    /// goes by its name.
+    func layoutShown(by g: SnapGroup) -> DockEntry? {
+        let area = Layouts.usableArea()
+        let windows = g.members.map { (app: $0.app, frame: $0.frame) }
+        return layoutEntries.first { Layouts.matches($0.layout!, windows: windows, area: area) }
+    }
+
+    /// A saved layout with the same apps as this group, arranged differently:
+    /// the group can update it.
+    func layoutWithSameApps(as g: SnapGroup) -> DockEntry? {
+        layoutEntries.first { Layouts.sameApps($0.layout!.slots.map(\.app), g.members.map(\.app)) }
+    }
+
+    /// A group showing now with the same apps as this layout.
+    func groupWithSameApps(as entry: DockEntry) -> SnapGroup? {
+        guard let slots = entry.layout?.slots else { return nil }
+        return snapGroups.first { Layouts.sameApps(slots.map(\.app), $0.members.map(\.app)) }
     }
 
     /// Puts each of the layout's windows where the layout says, then brings
@@ -1129,6 +1165,12 @@ final class DockStore: ObservableObject {
         }
     }
 
+    /// Layouts whose name (or one of whose apps) fits the search, shown
+    /// above the apps.
+    var layoutResults: [DockEntry] {
+        DockLayout.rankLayouts(query: query, layouts: layoutEntries)
+    }
+
     var results: [AppRef] {
         let dock = allDockApps
         return DockLayout.rank(query: query, pool: dock + allOpenNotInDock + installed,
@@ -1136,15 +1178,17 @@ final class DockStore: ObservableObject {
     }
 
     func moveSelection(_ delta: Int) {
-        let n = results.count
+        let n = layoutResults.count + results.count
         guard n > 0 else { return }
         selection = (selection + delta + n) % n
     }
 
     func openSelection() {
+        let l = layoutResults
+        if l.indices.contains(selection) { openLayout(l[selection]); query = ""; return }
         let r = results
-        guard r.indices.contains(selection) else { return }
-        open(r[selection])
+        guard r.indices.contains(selection - l.count) else { return }
+        open(r[selection - l.count])
     }
 
     // MARK: App actions

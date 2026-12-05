@@ -303,6 +303,29 @@ enum SelfTest {
         c.equal(names(e), ["Finder", "Writing"], "nothing can be dropped into a layout")
         let saved = try? JSONDecoder().decode([DockEntry].self, from: JSONEncoder().encode(e))
         c.equal(saved?.last?.layout?.slots.count, 3, "a layout is saved with the dock and read back")
+
+        // Matching a group to a saved layout.
+        let halves = SavedLayout(slots: [SavedLayout.Slot(app: zen, frame: CGRect(x: 0, y: 0, width: 0.5, height: 1), title: nil),
+                                         SavedLayout.Slot(app: notes, frame: CGRect(x: 0.5, y: 0, width: 0.5, height: 1), title: nil)])
+        let zenLeft = CGRect(x: 66, y: 30, width: 687, height: 870), notesRight = CGRect(x: 753, y: 30, width: 687, height: 870)
+        c.expect(Layouts.matches(halves, windows: [(notes, notesRight), (zen, zenLeft)], area: area),
+                 "windows where a layout puts them match it, in any order")
+        c.expect(Layouts.matches(halves, windows: [(zen, zenLeft.offsetBy(dx: 8, dy: 0)), (notes, notesRight)], area: area),
+                 "…give or take a few points")
+        c.expect(!Layouts.matches(halves, windows: [(zen, notesRight), (notes, zenLeft)], area: area),
+                 "the same apps swapped are another arrangement")
+        c.expect(!Layouts.matches(halves, windows: [(zen, zenLeft), (notes, notesRight), (app("Mail"), zenLeft)], area: area),
+                 "a group with an extra window isn't the layout")
+        c.expect(Layouts.sameApps([zen, notes], [notes, zen]) && !Layouts.sameApps([zen, zen], [zen, notes]),
+                 "same apps means the same apps the same number of times")
+
+        // Search and letters.
+        let work = DockEntry(folderName: "Work", layout: halves)
+        let found = DockLayout.rankLayouts(query: "obs", layouts: [DockEntry(folderName: "Obsidian notes", layout: halves), work])
+        c.equal(found.map(\.title), ["Obsidian notes", "Work"], "search finds a layout by its name first, then by an app in it")
+        c.equal(DockLayout.rankLayouts(query: "mail", layouts: [work]).count, 0, "…and not by an app it doesn't have")
+        let letters = DockLayout.hints(entries: [pin("Finder"), work], open: [])
+        c.equal(letters[.layout(work.id)], "w", "a layout gets a letter from its name")
     }
 
     private static func snapGroups(_ c: inout Checker) {

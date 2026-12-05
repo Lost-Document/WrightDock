@@ -419,11 +419,15 @@ struct DockView: View {
     }
 
     @ViewBuilder private func resultList(_ results: [AppRef]) -> some View {
-        if results.isEmpty {
+        let layouts = store.layoutResults
+        if results.isEmpty && layouts.isEmpty {
             placeholder("Nothing called “\(store.query)”", indent: 18)
         }
+        ForEach(Array(layouts.enumerated()), id: \.element.id) { i, e in
+            LayoutRow(entry: e, selected: i == store.selection, inResults: true)
+        }
         ForEach(Array(results.enumerated()), id: \.element.key) { i, r in
-            ResultRow(ref: r, selected: i == store.selection)
+            ResultRow(ref: r, selected: i + layouts.count == store.selection)
         }
     }
 }
@@ -804,9 +808,12 @@ struct SnapGroupCard: View {
     var body: some View {
         // Two windows of one app: their titles tell them apart.
         let sameApp = Set(group.members.map(\.app.key)).count < group.members.count
+        // Arranged as a saved layout: called by its name.
+        let saved = store.layoutShown(by: group)
+        let similar = saved == nil ? store.layoutWithSameApps(as: group) : nil
         VStack(alignment: .leading, spacing: 1) {
             RowLabel(
-                name: group.layout,
+                name: saved?.title ?? group.layout,
                 dimmed: group.minimized,
                 showsIcon: prefs.iconsShown,
                 hoverable: !store.isDragging,
@@ -819,8 +826,8 @@ struct SnapGroupCard: View {
             )
             .contentShape(Rectangle())
             .gesture(tap { store.click(group) })
-            .help("\(group.layout): \(group.names)")
-            .accessibilityLabel("\(group.layout): \(group.names)")
+            .help("\(saved?.title ?? group.layout): \(group.names)")
+            .accessibilityLabel("\(saved?.title ?? group.layout): \(group.names)")
 
             ForEach(Array(group.members.enumerated()), id: \.element.windowID) { i, m in
                 RowLabel(
@@ -852,7 +859,10 @@ struct SnapGroupCard: View {
             Button("Show together") { store.reveal(group) }
             Button("Minimize together") { store.minimize(group) }
             Divider()
-            Button("Save as layout…") { store.saveLayout(group) }
+            if let similar {
+                Button("Update “\(similar.title)” to this arrangement") { store.updateLayout(similar.id, from: group) }
+            }
+            if saved == nil { Button("Save as layout…") { store.saveLayout(group) } }
             Button("Ungroup") { store.ungroup(group) }
         }
     }
@@ -951,13 +961,16 @@ struct LayoutRow: View {
     @EnvironmentObject var store: DockStore
     @ObservedObject private var prefs = Preferences.shared
     let entry: DockEntry
+    var selected = false
+    /// In search results: no dragging, renaming or dropping.
+    var inResults = false
 
     var body: some View {
         let spot = store.dropSpot
         let slots = entry.layout?.slots ?? []
         Group {
-            if store.renamingID == entry.id {
-                RenameField(initial: entry.title) { store.rename(entry.id, to: $0) }
+            if store.renamingID == entry.id && !inResults {
+                RenameField(initial: entry.title, placeholder: "Layout name") { store.rename(entry.id, to: $0) }
                     .padding(.leading, prefs.iconsShown ? 42 : 18)
                     .padding(.trailing, 16)
                     .frame(height: prefs.textSize.row - 6)
@@ -966,13 +979,19 @@ struct LayoutRow: View {
                     name: entry.title,
                     running: false,
                     showsIcon: prefs.iconsShown,
-                    lineAbove: spot == .before(entry.id),
-                    lineBelow: spot == .after(entry.id),
-                    isBeingDragged: store.dragPayload == .entry(entry.id),
+                    highlighted: selected,
+                    lineAbove: !inResults && spot == .before(entry.id),
+                    lineBelow: !inResults && spot == .after(entry.id),
+                    isBeingDragged: !inResults && store.dragPayload == .entry(entry.id),
                     hoverable: !store.isDragging,
+                    hint: store.showHints && !inResults ? store.hints[.layout(entry.id)] : nil,
+                    match: inResults ? store.query : nil,
                     glyph: AnyView(LayoutMap(frames: slots.map(\.frame), highlight: nil, dimmed: false))
                 )
-                .modifier(ClickOrDrag(payload: .entry(entry.id), title: entry.title) { store.openLayout(entry) })
+                .modifier(ClickOrDrag(payload: .entry(entry.id), title: entry.title) {
+                    store.openLayout(entry)
+                    if inResults { store.query = "" }
+                })
                 .help(LayoutRow.apps(slots))
                 .accessibilityLabel("Layout \(entry.title): \(LayoutRow.apps(slots))")
             }
@@ -981,6 +1000,9 @@ struct LayoutRow: View {
         .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .before(entry.id)))
         .contextMenu {
             Button("Open layout") { store.openLayout(entry) }
+            if let g = store.groupWithSameApps(as: entry), store.layoutShown(by: g)?.id != entry.id {
+                Button("Update to the current arrangement") { store.updateLayout(entry.id, from: g) }
+            }
             Button("Rename") { store.beginRename(entry.id) }
             Button("Remove layout") { store.remove(entry.id) }
             Divider()

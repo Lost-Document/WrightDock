@@ -214,6 +214,8 @@ enum DockLayout {
                 if e.isOpen {
                     for c in e.children { if let a = c.app { rows.append((.app(a.key), a.name)) } }
                 }
+            } else if e.layout != nil {
+                rows.append((.layout(e.id), e.title))
             } else if let a = e.app {
                 rows.append((.app(a.key), a.name))
             }
@@ -297,6 +299,31 @@ enum DockLayout {
     /// starts with it, then initials ("vsc"), then anywhere in the name. Within
     /// each: the most recently used first (`lastUsed`, seconds since 2001), then
     /// apps in the dock, then A to Z. `pool` may repeat apps.
+    /// How well a name fits a search: 0 starts with it, 1 a word does, 2
+    /// the initials do, 3 it's inside. Nil if it doesn't fit.
+    static func score(_ q: String, _ name: String) -> Int? {
+        let n = name.lowercased()
+        if n.hasPrefix(q) { return 0 }
+        let words = n.split(whereSeparator: { " -._+".contains($0) })
+        if words.contains(where: { $0.hasPrefix(q) }) { return 1 }
+        if q.count > 1, String(words.compactMap(\.first)).hasPrefix(q) { return 2 }
+        if n.contains(q) { return 3 }
+        return nil
+    }
+
+    /// Layouts that fit a search: by their name first, then by an app in them.
+    static func rankLayouts(query: String, layouts: [DockEntry]) -> [DockEntry] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return [] }
+        var ranked: [(entry: DockEntry, score: Int, at: Int)] = []
+        for (i, e) in layouts.enumerated() {
+            let byName = score(q, e.title)
+            let byApp = (e.layout?.slots ?? []).compactMap { score(q, $0.app.name) }.min().map { $0 + 4 }
+            if let s = byName ?? byApp { ranked.append((e, s, i)) }
+        }
+        return ranked.sorted { ($0.score, $0.at) < ($1.score, $1.at) }.map(\.entry)
+    }
+
     static func rank(query: String, pool: [AppRef], inDock: Set<String>,
                      lastUsed: [String: Double] = [:], limit: Int = 14) -> [AppRef] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -304,15 +331,7 @@ enum DockLayout {
         var unique: [String: AppRef] = [:]
         for r in pool where unique[r.key] == nil { unique[r.key] = r }
 
-        func score(_ r: AppRef) -> Int? {
-            let n = r.name.lowercased()
-            if n.hasPrefix(q) { return 0 }
-            let words = n.split(whereSeparator: { " -._".contains($0) })
-            if words.contains(where: { $0.hasPrefix(q) }) { return 1 }
-            if q.count > 1, String(words.compactMap(\.first)).hasPrefix(q) { return 2 }
-            if n.contains(q) { return 3 }
-            return nil
-        }
+        func score(_ r: AppRef) -> Int? { Self.score(q, r.name) }
 
         var ranked: [(app: AppRef, score: Int, used: Double, docked: Bool)] = []
         for r in unique.values {

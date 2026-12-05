@@ -75,6 +75,29 @@ enum Layouts {
         return out
     }
 
+    /// Same apps, each the same number of times, in any order.
+    static func sameApps(_ a: [AppRef], _ b: [AppRef]) -> Bool {
+        a.map(\.key).sorted() == b.map(\.key).sorted()
+    }
+
+    /// Whether these windows are where the layout puts them: each slot has a
+    /// window of its app within `tolerance` (a fraction of the usable area) of
+    /// its spot, and no window is left over.
+    static func matches(_ layout: SavedLayout, windows: [(app: AppRef, frame: CGRect)], area: CGRect,
+                        tolerance: CGFloat = 0.02) -> Bool {
+        guard sameApps(layout.slots.map(\.app), windows.map(\.app)) else { return false }
+        var left = windows.map { (key: $0.app.key, frame: fraction($0.frame, in: area)) }
+        for slot in layout.slots {
+            guard let i = left.firstIndex(where: { w in
+                w.key == slot.app.key
+                    && abs(w.frame.minX - slot.frame.minX) <= tolerance && abs(w.frame.minY - slot.frame.minY) <= tolerance
+                    && abs(w.frame.maxX - slot.frame.maxX) <= tolerance && abs(w.frame.maxY - slot.frame.maxY) <= tolerance
+            }) else { return false }
+            left.remove(at: i)
+        }
+        return true
+    }
+
     /// "Obsidian + Zen": the apps in a layout, each once.
     static func suggestedName(_ apps: [AppRef]) -> String {
         var seen = Set<String>()
