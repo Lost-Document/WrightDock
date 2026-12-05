@@ -18,6 +18,7 @@ enum SelfTest {
         spaces(&c)
         windowTitles(&c)
         snapGroups(&c)
+        layouts(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -267,6 +268,38 @@ enum SelfTest {
     }
 
     // MARK: Window titles
+
+    private static func layouts(_ c: inout Checker) {
+        let area = CGRect(x: 66, y: 30, width: 1374, height: 870)
+        let leftHalf = CGRect(x: 66, y: 30, width: 687, height: 870)
+        let f = Layouts.fraction(leftHalf, in: area)
+        c.equal(f, CGRect(x: 0, y: 0, width: 0.5, height: 1), "a left half is saved as the left half of the usable area")
+        c.equal(Layouts.place(f, in: CGRect(x: 64, y: 25, width: 2496, height: 1415)),
+                CGRect(x: 64, y: 25, width: 1248, height: 1415), "…and opens as the left half of another screen")
+
+        let zen = app("Zen"), notes = app("Obsidian")
+        let slots = [SavedLayout.Slot(app: zen, frame: .zero, title: nil),
+                     SavedLayout.Slot(app: notes, frame: .zero, title: "Ideas"),
+                     SavedLayout.Slot(app: zen, frame: .zero, title: "Mail")]
+        let candidates: [String: [LayoutCandidate]] = [
+            zen.key: [LayoutCandidate(id: 1, title: "Mail", order: 0), LayoutCandidate(id: 2, title: "Docs", order: 1)],
+            notes.key: [LayoutCandidate(id: 5, title: "Journal", order: 2), LayoutCandidate(id: 6, title: "Ideas", order: 3)],
+        ]
+        let picked = Layouts.pick(slots, from: candidates)
+        c.equal(picked[2]?.id, 1, "a window with the saved title fills its slot, even if it's in front")
+        c.equal(picked[0]?.id, 2, "…and an untitled slot of the same app takes the window left")
+        c.equal(picked[1]?.id, 6, "the title picks among an app's windows")
+        let short = Layouts.pick(slots, from: [zen.key: [LayoutCandidate(id: 1, title: "Docs", order: 0)]])
+        c.equal(short.count, 1, "an app with too few windows fills what it can")
+        c.equal(Layouts.suggestedName([zen, notes, zen]), "Zen + Obsidian", "the suggested name lists each app once")
+
+        var e = [pin("Finder"), DockEntry(folderName: "Writing", layout: SavedLayout(slots: slots))]
+        c.expect(!e[1].isFolder && e[1].isTopLevelOnly, "a layout is no folder, and stays at the top level")
+        DockLayout.drop(.entry(e[0].id), at: .into(e[1].id), in: &e)
+        c.equal(names(e), ["Finder", "Writing"], "nothing can be dropped into a layout")
+        let saved = try? JSONDecoder().decode([DockEntry].self, from: JSONEncoder().encode(e))
+        c.equal(saved?.last?.layout?.slots.count, 3, "a layout is saved with the dock and read back")
+    }
 
     private static func snapGroups(_ c: inout Checker) {
         let left = CGRect(x: 0, y: 25, width: 720, height: 875)

@@ -27,8 +27,8 @@ struct AppRef: Codable, Hashable {
     }
 }
 
-/// A dock entry is an app, a folder of apps (one level deep), or a divider.
-/// Folders and dividers only live at the top level.
+/// A dock entry is an app, a folder of apps (one level deep), a divider, or
+/// a saved layout. Folders, dividers and layouts only live at the top level.
 struct DockEntry: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var app: AppRef? = nil
@@ -37,8 +37,10 @@ struct DockEntry: Codable, Identifiable, Hashable {
     var children: [DockEntry] = []
     var isOpen: Bool = true
     var isDivider: Bool = false
+    /// A saved layout; its name is in `folderName`.
+    var layout: SavedLayout? = nil
 
-    var isFolder: Bool { app == nil && !isDivider }
+    var isFolder: Bool { app == nil && !isDivider && layout == nil }
     /// Folders and dividers: can't go inside a folder.
     var isTopLevelOnly: Bool { app == nil }
     var title: String { app?.name ?? folderName ?? "" }
@@ -49,7 +51,7 @@ struct DockEntry: Codable, Identifiable, Hashable {
     }
     static func newDivider() -> DockEntry { DockEntry(isDivider: true) }
 
-    enum CodingKeys: String, CodingKey { case id, app, folderName, children, isOpen, isDivider }
+    enum CodingKeys: String, CodingKey { case id, app, folderName, children, isOpen, isDivider, layout }
 }
 
 extension DockEntry {
@@ -62,6 +64,7 @@ extension DockEntry {
         children = try c.decodeIfPresent([DockEntry].self, forKey: .children) ?? []
         isOpen = try c.decodeIfPresent(Bool.self, forKey: .isOpen) ?? true
         isDivider = try c.decodeIfPresent(Bool.self, forKey: .isDivider) ?? false
+        layout = try c.decodeIfPresent(SavedLayout.self, forKey: .layout)
     }
 }
 
@@ -887,23 +890,85 @@ final class DockStore: ObservableObject {
             let found = members.compactMap { m in Windows.element(pid: m.pid, windowID: m.windowID).map { (pid: m.pid, window: $0) } }
             found.forEach { Windows.setMinimized($0.window, false) }
             Task { @MainActor [weak self] in
-                // The other apps forward once each (no retry, which would pull
-                // one back over the next), then the last one, made sure of.
-                var others: [pid_t] = []
-                for f in found where f.pid != last && !others.contains(f.pid) { others.append(f.pid) }
-                for pid in others {
-                    let own = found.filter { $0.pid == pid }.map(\.window)
-                    own.forEach(Windows.raise)
-                    if let app = NSRunningApplication(processIdentifier: pid) { Windows.activate(app) }
-                }
-                let lastWindows = found.filter { $0.pid == last }.map(\.window)
-                DispatchQueue.main.asyncAfter(deadline: .now() + (others.isEmpty ? 0 : 0.05)) {
-                    lastWindows.forEach(Windows.raise)
-                    Windows.bringForward(pid: last) { lastWindows.forEach(Windows.raise) }
-                }
+                self?.raiseTogether(found, last: last)
                 self?.recheckGroupsSoon()
             }
         }
+    }
+
+    /// Brings windows of several apps forward together: the other apps once
+    /// each (no retry, which would pull one back over the next), then `last`'s,
+    /// made sure of, so it ends up in front with the keyboard.
+    private func raiseTogether(_ found: [(pid: pid_t, window: AXUIElement)], last: pid_t) {
+        var others: [pid_t] = []
+        for f in found where f.pid != last && !others.contains(f.pid) { others.append(f.pid) }
+        for pid in others {
+            found.filter { $0.pid == pid }.map(\.window).forEach(Windows.raise)
+            if let app = NSRunningApplication(processIdentifier: pid) { Windows.activate(app) }
+        }
+        let lastWindows = found.filter { $0.pid == last }.map(\.window)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (others.isEmpty ? 0 : 0.05)) {
+            lastWindows.forEach(Windows.raise)
+            Windows.bringForward(pid: last) { lastWindows.forEach(Windows.raise) }
+        }
+    }
+
+    // MARK: Saved layouts
+
+    /// Saves a group's windows as a layout at the top of the dock, and opens
+    /// its name for editing.
+    func saveLayout(_ g: SnapGroup) {
+        let area = Layouts.usableArea()
+        let slots = g.members.map { m in
+            SavedLayout.Slot(app: m.app, frame: Layouts.fraction(m.frame, in: area), title: windowTitle(m.windowID))
+        }
+        let entry = DockEntry(folderName: Layouts.suggestedName(g.members.map(\.app)), layout: SavedLayout(slots: slots))
+        entries.insert(entry, at: 0)
+        beginRename(entry.id)
+    }
+
+    /// Puts each of the layout's apps' windows where the layout says, then
+    /// brings them forward together, the first one in front. An app that isn't
+    /// running, or has no window for its slot, is left out for now.
+    func openLayout(_ entry: DockEntry) {
+        guard let layout = entry.layout, !layout.slots.isEmpty else { return }
+        pickedAt = Date()
+        let area = Layouts.usableArea()
+        var apps: [String: (pid: pid_t, name: String)] = [:]
+        for slot in layout.slots {
+            if let app = running[slot.app.key] { apps[slot.app.key] = (app.processIdentifier, app.localizedName ?? slot.app.name) }
+        }
+        let onScreen = Spaces.windowIDsOnScreen()
+        let here = Spaces.activeSpaceID()
+        let seen = Spaces.lastSeenSpace
+        let own = ProcessInfo.processInfo.processIdentifier
+        let order = Dictionary(Spaces.screenWindows().filter { $0.pid != own }.enumerated().map { ($1.id, $0) },
+                               uniquingKeysWith: { a, _ in a })
+        let firstPID = apps[layout.slots[0].app.key]?.pid
+        DispatchQueue.global(qos: .userInteractive).async {
+            var candidates: [String: [LayoutCandidate]] = [:]
+            var items: [CGWindowID: WindowItem] = [:]
+            for (key, app) in apps {
+                let windows = Windows.windows(pid: app.pid, appName: app.name, onScreen: onScreen, here: here, seen: seen)
+                candidates[key] = windows.map { w in
+                    items[w.id] = w
+                    return LayoutCandidate(id: w.id, title: w.title, order: order[w.id] ?? (10_000 + Int(w.id % 10_000)))
+                }
+            }
+            var found: [(pid: pid_t, window: AXUIElement)] = []
+            for (i, c) in Layouts.pick(layout.slots, from: candidates).sorted(by: { $0.key < $1.key }) {
+                guard let w = items[c.id] else { continue }
+                Windows.setMinimized(w.element, false)
+                Windows.setFrame(w.element, to: Layouts.place(layout.slots[i].frame, in: area))
+                found.append((w.pid, w.element))
+            }
+            Task { @MainActor [weak self] in
+                guard let self, let last = firstPID ?? found.first?.pid else { return }
+                self.raiseTogether(found, last: last)
+                self.recheckGroupsSoon()
+            }
+        }
+        collapseAfterChoice()
     }
 
     /// When each group's last reveal is done, so a quick second click waits.

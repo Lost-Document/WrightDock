@@ -298,6 +298,8 @@ struct DockView: View {
                         .padding(.horizontal, 4)
                 }
                 .padding(.vertical, 2)
+            } else if entry.layout != nil {
+                LayoutRow(entry: entry)
             } else if entry.isDivider {
                 DividerRow(divider: entry)
             } else if let app = entry.app {
@@ -850,6 +852,7 @@ struct SnapGroupCard: View {
             Button("Show together") { store.reveal(group) }
             Button("Minimize together") { store.minimize(group) }
             Divider()
+            Button("Save as layout…") { store.saveLayout(group) }
             Button("Ungroup") { store.ungroup(group) }
         }
     }
@@ -939,6 +942,55 @@ struct FolderRow: View {
             Button("New folder") { store.newFolder() }
             Button("Add divider below") { store.addDivider(after: folder.id) }
         }
+    }
+}
+
+/// A saved layout: its name beside a small map of where its windows go.
+/// Click to put the windows there and bring them forward together.
+struct LayoutRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let entry: DockEntry
+
+    var body: some View {
+        let spot = store.dropSpot
+        let slots = entry.layout?.slots ?? []
+        Group {
+            if store.renamingID == entry.id {
+                RenameField(initial: entry.title) { store.rename(entry.id, to: $0) }
+                    .padding(.leading, prefs.iconsShown ? 42 : 18)
+                    .padding(.trailing, 16)
+                    .frame(height: prefs.textSize.row - 6)
+            } else {
+                RowLabel(
+                    name: entry.title,
+                    running: false,
+                    showsIcon: prefs.iconsShown,
+                    lineAbove: spot == .before(entry.id),
+                    lineBelow: spot == .after(entry.id),
+                    isBeingDragged: store.dragPayload == .entry(entry.id),
+                    hoverable: !store.isDragging,
+                    glyph: AnyView(LayoutMap(frames: slots.map(\.frame), highlight: nil, dimmed: false))
+                )
+                .modifier(ClickOrDrag(payload: .entry(entry.id), title: entry.title) { store.openLayout(entry) })
+                .help(LayoutRow.apps(slots))
+                .accessibilityLabel("Layout \(entry.title): \(LayoutRow.apps(slots))")
+            }
+        }
+        .modifier(ReportFrame(key: .row(entry.id)))
+        .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .before(entry.id)))
+        .contextMenu {
+            Button("Open layout") { store.openLayout(entry) }
+            Button("Rename") { store.beginRename(entry.id) }
+            Button("Remove layout") { store.remove(entry.id) }
+            Divider()
+            Button("New folder") { store.newFolder() }
+            Button("Add divider below") { store.addDivider(after: entry.id) }
+        }
+    }
+
+    static func apps(_ slots: [SavedLayout.Slot]) -> String {
+        Layouts.suggestedName(slots.map(\.app)).replacingOccurrences(of: " + ", with: ", ")
     }
 }
 
