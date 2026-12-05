@@ -111,6 +111,7 @@ final class DockPanelController {
         // The card is always full width, even while collapsed. Don't let its
         // size set the window's minimum, or the window couldn't collapse.
         host.sizingOptions = []
+        host.wantsLayer = true
         hover.addSubview(host)
         panel.contentView = hover
         host.frame = hover.bounds
@@ -482,9 +483,9 @@ final class DockPanelController {
         guard let screen = NSScreen.screens.first else { return }
         let v = screen.visibleFrame
         let w = (expanded || store.mode == .full) ? Self.width : Self.collapsedWidth
-        // The icon column is always on screen in icons mode: swapping it for
-        // the card is instant, since fading the window would blink the column.
-        let animated = animated && Preferences.shared.docked != .icons
+        // Icons mode: the icon column is always on screen, so the window
+        // never fades; the card is uncovered and covered by `reveal` instead.
+        let icons = Preferences.shared.docked == .icons
 
         // Fit: as tall as the rows, centered. The collapsed strip gets the same
         // height, so the dock always opens under the pointer that opened it.
@@ -521,10 +522,13 @@ final class DockPanelController {
                 panel.setFrame(f, display: true)
                 panel.invalidateShadow()
             }
-            if opening && animated {
+            reveal(to: Self.width, duration: animated ? Self.openDuration : 0, timing: Self.openCurve)
+            if icons {
+                panel.alphaValue = 1
+            } else if opening && animated {
                 panel.alphaValue = 0
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = DockView.fadeDuration
+                    ctx.duration = Self.openDuration
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     panel.animator().alphaValue = 1
                 }
@@ -554,6 +558,7 @@ final class DockPanelController {
                 self.panel.invalidateShadow()
             }
             self.panel.alphaValue = 1
+            self.reveal(to: self.coveredWidth, duration: 0, timing: nil)
             self.redrawSoon()
         }
         guard animated, store.cardShown else {
@@ -563,12 +568,15 @@ final class DockPanelController {
         }
         let work = DispatchWorkItem { MainActor.assumeIsolated { finish(true) } }
         shrinkWork = work
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = DockView.fadeDuration
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0
+        reveal(to: coveredWidth, duration: Self.closeDuration, timing: Self.closeCurve)
+        if !icons {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = Self.closeDuration
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                panel.animator().alphaValue = 0
+            }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + DockView.fadeDuration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.closeDuration, execute: work)
     }
 
     /// SwiftUI in a background panel may not draw a change until something
@@ -588,4 +596,75 @@ final class DockPanelController {
     }
 
     private var shrinkWork: DispatchWorkItem?
+
+    // MARK: Reveal
+
+    static let openDuration: TimeInterval = 0.22
+    static let closeDuration: TimeInterval = 0.17
+    /// Quick start, long soft landing.
+    static let openCurve = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+    static let closeCurve = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.9, 0.6)
+
+    /// Covers the card from the right. Core Animation runs it outside the app,
+    /// so it can't stall the way SwiftUI animations do in this background
+    /// panel. Its right corners match the card's, so at any width it looks
+    /// like the card itself.
+    private lazy var revealMask: CALayer = {
+        let l = CALayer()
+        l.backgroundColor = NSColor.black.cgColor
+        l.cornerRadius = DockView.cornerRadius
+        l.cornerCurve = .continuous
+        l.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        l.anchorPoint = .zero
+        return l
+    }()
+
+    /// How much of the card shows when closed: the icon column in icons mode;
+    /// otherwise the card slides about half away as the window fades.
+    private var coveredWidth: CGFloat {
+        Preferences.shared.docked == .icons
+            ? DockView.edgeGap + Self.iconCardWidth
+            : DockView.edgeGap + DockView.cardWidth * 0.55
+    }
+
+    private func reveal(to width: CGFloat, duration: TimeInterval, timing: CAMediaTimingFunction?) {
+        guard let layer = host.layer else { return }
+        if store.mode == .full {
+            layer.mask = nil
+            return
+        }
+        if layer.mask !== revealMask { layer.mask = revealMask }
+        let inset: CGFloat = Preferences.shared.height == .full ? 6 : 0
+        let height = max(host.bounds.height - inset * 2, 0)
+        let from = (revealMask.presentation() ?? revealMask).bounds.width
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        revealMask.removeAnimation(forKey: "reveal")
+        revealMask.position = CGPoint(x: 0, y: inset)
+        revealMask.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        CATransaction.commit()
+        guard duration > 0, abs(from - width) > 0.5 else {
+            panel.hasShadow = true
+            panel.invalidateShadow()
+            return
+        }
+        // The window's shadow can't follow the cover, so it waits for the end.
+        panel.hasShadow = false
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.revealMask.animation(forKey: "reveal") == nil else { return }
+                self.panel.hasShadow = true
+                self.panel.invalidateShadow()
+            }
+        }
+        let a = CABasicAnimation(keyPath: "bounds.size.width")
+        a.fromValue = from
+        a.toValue = width
+        a.duration = duration
+        a.timingFunction = timing
+        a.isRemovedOnCompletion = true
+        revealMask.add(a, forKey: "reveal")
+        CATransaction.commit()
+    }
 }

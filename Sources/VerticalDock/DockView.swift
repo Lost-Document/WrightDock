@@ -19,8 +19,6 @@ struct DockView: View {
     static let edgeGap: CGFloat = 6
     static let outerTrailing: CGFloat = 2
     static let cornerRadius: CGFloat = 12
-    /// How long the card takes to slide in or fade out.
-    static let fadeDuration: TimeInterval = 0.16
 
     @EnvironmentObject var store: DockStore
     @ObservedObject private var prefs = Preferences.shared
