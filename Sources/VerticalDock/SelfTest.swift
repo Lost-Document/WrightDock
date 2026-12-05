@@ -293,9 +293,17 @@ enum SelfTest {
         c.equal(Snap.clusters([(1, left)]), [], "one window alone is no group")
         let overlapping = right.offsetBy(dx: -30, dy: 0)
         c.equal(Snap.clusters([(1, left), (3, overlapping)]), [],
-                "loose windows overlapping at their edges don't group")
-        c.equal(Snap.clusters([(1, left), (3, overlapping)], grouped: [1]), [[1, 3]],
-                "a window reaching over a group window's edge joins it")
+                "windows overlapping at their edges don't group")
+        c.equal(Snap.clusters([(1, left), (3, right.offsetBy(dx: 20, dy: 0))]), [],
+                "windows merely placed near each other don't group")
+        let lyingOver = CGRect(x: 1000, y: 100, width: 440, height: 600)
+        let below = CGRect(x: 1000, y: 700, width: 440, height: 200)
+        c.equal(Snap.clusters([(4, lyingOver), (1, left), (3, right)]), [[1, 3]],
+                "a window lying over a snapped pair doesn't join it")
+        c.equal(Snap.clusters([(4, lyingOver), (1, left), (3, right), (5, below)], keep: [1, 3]), [[1, 3]],
+                "nor can it bring others into a group through it")
+        c.equal(Snap.clusters([(3, right), (4, lyingOver), (1, left), (5, below)], keep: [1, 3]), [[1, 3]],
+                "a group stays when its window is brought in front of the one lying over it")
 
         let pair: [CGWindowID: CGRect] = [1: CGRect(x: 0, y: 25, width: 716, height: 875),
                                           3: CGRect(x: 724, y: 25, width: 716, height: 875)]

@@ -3,11 +3,9 @@ import AppKit
 /// Windows snapped side by side (by macOS tiling, Rectangle, or any other
 /// tool): edges touching, or a small gap apart, along most of their length.
 enum Snap {
-    /// Gap allowed between two snapped windows. Tiling tools leave 0 to ~20pt.
-    static let maxGap: CGFloat = 24
-    /// How far a window may reach over a group window's edge and still join
-    /// it: dragged roughly into place counts. Loose windows must just touch.
-    static let joinOverlap: CGFloat = 48
+    /// Gap allowed between two snapped windows: tiling tools leave 0 to ~16pt.
+    /// Windows merely placed near each other are further apart than that.
+    static let maxGap: CGFloat = 16
     /// How much of the shorter edge has to be shared.
     static let minShared: CGFloat = 0.6
 
@@ -32,9 +30,37 @@ enum Snap {
 
     /// Windows that are snapped together, directly or through each other, as
     /// groups of two or more. Each group runs left to right, then top to
-    /// bottom; groups in the same order by their first window. A window next
-    /// to one in `grouped` may overlap its edge by up to `joinOverlap`.
-    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)], grouped: Set<CGWindowID> = []) -> [[CGWindowID]] {
+    /// bottom; groups in the same order by their first window. Snapped
+    /// windows lie side by side, never over each other: of two grouped
+    /// windows that overlap, the newcomer is left out (the one not in `keep`,
+    /// the groups already formed; if neither is, the one in front, as
+    /// `windows` runs front to back), and the rest are grouped without it.
+    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)], keep: Set<CGWindowID> = []) -> [[CGWindowID]] {
+        var pool = windows
+        while true {
+            let found = connected(pool)
+            var dropped = Set<CGWindowID>()
+            let frame = Dictionary(pool.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+            let grouped = Set(found.joined())
+            let order = Dictionary(pool.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for a in grouped {
+                for b in grouped where order[a]! < order[b]! && overlaps(frame[a]!, frame[b]!) {
+                    let aKept = keep.contains(a), bKept = keep.contains(b)
+                    dropped.insert(aKept && !bKept ? b : a)
+                }
+            }
+            if dropped.isEmpty { return found }
+            pool.removeAll { dropped.contains($0.id) }
+        }
+    }
+
+    /// One window lies over part of the other (more than a sliver at the edge).
+    static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
+        let i = a.intersection(b)
+        return !i.isNull && i.width > 4 && i.height > 4
+    }
+
+    private static func connected(_ windows: [(id: CGWindowID, frame: CGRect)]) -> [[CGWindowID]] {
         var parent = Array(windows.indices)
         func root(_ i: Int) -> Int {
             var i = i
@@ -42,11 +68,8 @@ enum Snap {
             return i
         }
         for i in windows.indices {
-            for j in windows.indices where j > i {
-                let sticky = grouped.contains(windows[i].id) || grouped.contains(windows[j].id)
-                if adjacent(windows[i].frame, windows[j].frame, overlap: sticky ? joinOverlap : 2) {
-                    parent[root(i)] = root(j)
-                }
+            for j in windows.indices where j > i && adjacent(windows[i].frame, windows[j].frame) {
+                parent[root(i)] = root(j)
             }
         }
         let byRoot = Dictionary(grouping: windows.indices, by: root)
@@ -178,7 +201,7 @@ final class SnapTracker {
         // Only windows on the same Space can be snapped together.
         var found: [[CGWindowID]] = []
         for (_, list) in Dictionary(grouping: pool, by: \.space) {
-            found += Snap.clusters(list.map { ($0.id, $0.frame) }, grouped: members)
+            found += Snap.clusters(list.map { ($0.id, $0.frame) }, keep: members)
         }
         let foundSets = Set(found.map(Set.init))
         dismissed = dismissed.filter { foundSets.contains($0) }

@@ -34,14 +34,14 @@ extension Snap {
         for a in ids {
             for b in ids where a != b {
                 let fa = frames[a]!, fb = frames[b]!
-                guard adjacent(fa, fb, overlap: joinOverlap) else { continue }
-                if fa.midX < fb.midX, abs(fb.minX - fa.maxX) <= max(maxGap, joinOverlap),
+                guard adjacent(fa, fb) else { continue }
+                if fa.midX < fb.midX, abs(fb.minX - fa.maxX) <= maxGap,
                    min(fa.maxY, fb.maxY) - max(fa.minY, fb.minY) > 0 {
                     raw.append(Seam(vertical: true, position: (fa.maxX + fb.minX) / 2,
                                     from: max(fa.minY, fb.minY), to: min(fa.maxY, fb.maxY),
                                     before: [a], after: [b], gap: max(fb.minX - fa.maxX, 0)))
                 }
-                if fa.midY < fb.midY, abs(fb.minY - fa.maxY) <= max(maxGap, joinOverlap),
+                if fa.midY < fb.midY, abs(fb.minY - fa.maxY) <= maxGap,
                    min(fa.maxX, fb.maxX) - max(fa.minX, fb.minX) > 0 {
                     raw.append(Seam(vertical: false, position: (fa.maxY + fb.minY) / 2,
                                     from: max(fa.minX, fb.minX), to: min(fa.maxX, fb.maxX),
