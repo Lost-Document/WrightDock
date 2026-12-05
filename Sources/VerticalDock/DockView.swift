@@ -41,19 +41,18 @@ struct DockView: View {
                 .frame(width: Self.cardWidth)
                 .padding(.leading, Self.edgeGap)
                 .padding(.vertical, prefs.height == .full ? 6 : 0)
-                .opacity(store.expanded ? 1 : 0)
-                .offset(x: store.expanded ? 0 : -10)
+                .opacity(store.cardShown ? 1 : 0)
                 .allowsHitTesting(store.expanded)
+            // The fade is the whole window's (macOS animates that itself), not
+            // SwiftUI's: a SwiftUI animation in this background panel can stall
+            // until the next click, leaving the dock open but invisible.
             Capsule()
                 .fill(Color.primary.opacity(0.28))
                 .frame(width: 3, height: 36)
                 .padding(.leading, 2.5)
                 .frame(maxHeight: .infinity)
-                .opacity(store.expanded ? 0 : 1)
+                .opacity(store.cardShown ? 0 : 1)
         }
-        // A quick ease out: in fast, settles gently. Keyboard-opened (the
-        // switcher) skips it and appears at once.
-        .animation(.easeOut(duration: Self.fadeDuration), value: store.expanded)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .onChange(of: store.searchFocusRequest) {
             Task { @MainActor in
@@ -154,6 +153,7 @@ struct DockView: View {
                 front: store.isFront(r),
                 icon: prefs.showIcons ? store.icon(for: r) : nil,
                 showsIcon: prefs.showIcons,
+                trailing: store.folderName(of: r),
                 highlighted: i == store.switcherIndex && store.switcherWindow == nil,
                 hoverable: false,
                 hint: hints[.app(r.key)]
@@ -553,6 +553,7 @@ struct RowLabel: View {
                 .foregroundStyle(dimmed ? HierarchicalShapeStyle.secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .layoutPriority(1) // the name first; trailing text gives way
             Spacer(minLength: 4)
             if let hint {
                 Keycap(text: String(hint).uppercased(), prominent: true)
@@ -564,6 +565,7 @@ struct RowLabel: View {
                     .font(.system(size: size.font - 2).monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             if let open = folderOpen {
                 Image(systemName: "chevron.right")

@@ -120,6 +120,9 @@ final class DockStore: ObservableObject {
         }
     }
     private var liveRefresh: Timer?
+    /// Whether the card is drawn. Follows `expanded`, except that on the way
+    /// closed the panel keeps it until the window has faded out.
+    @Published var cardShown = false
     /// Measured height of the dock list, used to size the dock in "fit" mode.
     @Published var contentHeight: CGFloat = 0
     /// Set by the panel: true when every row fits on screen, so the list

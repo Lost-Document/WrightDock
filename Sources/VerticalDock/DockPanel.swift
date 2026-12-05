@@ -61,6 +61,7 @@ final class DockPanelController {
 
     let store: DockStore
     let panel: DockPanel
+    private var host: NSView!
     private var bag = Set<AnyCancellable>()
     private var collapseWork: DispatchWorkItem?
     private var mouseInside = false
@@ -89,6 +90,7 @@ final class DockPanelController {
 
         let hover = HoverView()
         let host = NSHostingView(rootView: DockView().environmentObject(store))
+        self.host = host
         host.autoresizingMask = [.width, .height]
         // The card is always full width, even while collapsed. Don't let its
         // size set the window's minimum, or the window couldn't collapse.
@@ -477,25 +479,76 @@ final class DockPanelController {
         let f = NSRect(x: screen.frame.minX, y: y, width: w, height: h)
         shrinkWork?.cancel()
         shrinkWork = nil
-        if f == panel.frame { return }
-        // The window itself never animates (resizing a window redraws it on
-        // every frame, which stutters). The card slides and fades in SwiftUI
-        // instead. Collapsing waits for the fade, then narrows the window.
-        if animated && !expanded && f.width < panel.frame.width {
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, !self.store.expanded else { return }
-                    self.shrinkWork = nil
-                    self.panel.setFrame(f, display: true)
-                    self.panel.invalidateShadow()
+        let showCard = expanded || store.mode == .full
+
+        // Opening: full size at once, card drawn, and the whole window fades in
+        // (macOS animates a window's fade itself, so nothing can stall it).
+        if showCard {
+            let opening = !store.cardShown
+            if !store.cardShown { store.cardShown = true }
+            if f != panel.frame {
+                panel.setFrame(f, display: true)
+                panel.invalidateShadow()
+            }
+            if opening && animated {
+                panel.alphaValue = 0
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = DockView.fadeDuration
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    panel.animator().alphaValue = 1
+                }
+            } else {
+                // Also undoes a fade-out still running (back before it closed).
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = animated ? 0.08 : 0
+                    panel.animator().alphaValue = 1
                 }
             }
-            shrinkWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + DockView.fadeDuration, execute: work)
+            if opening { redrawSoon() }
             return
         }
-        panel.setFrame(f, display: true)
-        panel.invalidateShadow()
+
+        // Closing: fade the card out with the window, then narrow the window
+        // and bring the edge handle back.
+        let finish = { [weak self] in
+            guard let self, !self.store.expanded else { return }
+            self.store.cardShown = false
+            if f != self.panel.frame {
+                self.panel.setFrame(f, display: true)
+                self.panel.invalidateShadow()
+            }
+            self.panel.alphaValue = 1
+            self.redrawSoon()
+        }
+        guard animated, store.cardShown else {
+            panel.animator().alphaValue = 1
+            finish()
+            return
+        }
+        let work = DispatchWorkItem { MainActor.assumeIsolated { finish() } }
+        shrinkWork = work
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = DockView.fadeDuration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + DockView.fadeDuration, execute: work)
+    }
+
+    /// SwiftUI in a background panel may not draw a change until something
+    /// else makes it (a click): draw now and again on the next two turns.
+    private func redrawSoon() {
+        host.needsDisplay = true
+        for delay in [0.0, 0.016, 0.05] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.host.needsLayout = true
+                    self.host.layoutSubtreeIfNeeded()
+                    self.host.display()
+                }
+            }
+        }
     }
 
     private var shrinkWork: DispatchWorkItem?
