@@ -77,6 +77,7 @@ final class Preferences: ObservableObject {
         static let windowTitles = "windowTitles"
         static let docked = "docked"
         static let snapGroups = "snapGroups"
+        static let clickToMinimize = "clickToMinimize"
     }
 
     /// Keeps a strip of the screen for the dock. Moving windows out of it
@@ -104,6 +105,12 @@ final class Preferences: ObservableObject {
             UserDefaults.standard.set(snapGroups, forKey: Key.snapGroups)
             if snapGroups && !Windows.isAllowed { Windows.requestPermission() }
         }
+    }
+
+    /// Clicking a window, a one-window app, or a group that's already in
+    /// front minimizes it, as on Windows. Off by default.
+    @Published var clickToMinimize: Bool {
+        didSet { UserDefaults.standard.set(clickToMinimize, forKey: Key.clickToMinimize) }
     }
 
     /// Whether macOS currently allows Accessibility. Checked every few seconds,
@@ -181,6 +188,7 @@ final class Preferences: ObservableObject {
         windowTitles = d.bool(forKey: Key.windowTitles)
         docked = DockedStyle(rawValue: d.string(forKey: Key.docked) ?? "") ?? .off
         snapGroups = d.object(forKey: Key.snapGroups) as? Bool ?? true
+        clickToMinimize = d.bool(forKey: Key.clickToMinimize)
     }
 }
 
@@ -271,7 +279,11 @@ struct PreferencesView: View {
                     Text("Group snapped windows")
                     Text("Windows snapped side by side, by macOS or a tool like Rectangle, share one row that shows or minimizes them together. Their apps leave their usual place until the windows are moved apart.")
                 }
-                if prefs.windowTitles || prefs.snapGroups {
+                Toggle(isOn: $prefs.clickToMinimize) {
+                    Text("Click again to minimize")
+                    Text("Clicking a window, a group, or an app with one window that's already in front minimizes it, as on Windows.")
+                }
+                if prefs.windowTitles || prefs.snapGroups || prefs.clickToMinimize {
                     LabeledContent("Accessibility") {
                         if prefs.accessibilityAllowed {
                             Text("Allowed").foregroundStyle(.secondary)
@@ -283,7 +295,7 @@ struct PreferencesView: View {
             } header: {
                 Text("Windows")
             } footer: {
-                if (prefs.windowTitles || prefs.snapGroups) && !prefs.accessibilityAllowed {
+                if (prefs.windowTitles || prefs.snapGroups || prefs.clickToMinimize) && !prefs.accessibilityAllowed {
                     Text("macOS needs to allow Vertical Dock under Privacy & Security → Accessibility. It reads window titles and presses macOS's Space keys for you, nothing else.")
                         .font(.caption)
                         .foregroundStyle(.orange)

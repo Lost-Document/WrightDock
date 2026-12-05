@@ -388,6 +388,57 @@ final class DockStore: ObservableObject {
         if mode == .peek && !(pointerIsInside?() ?? false) { expanded = false }
     }
 
+    // MARK: Click again to minimize
+
+    /// What a click on a row does: brings it forward, or, with "Click again
+    /// to minimize" on and it already in front of everything, minimizes it.
+    func click(_ w: WindowItem) {
+        if minimizesOnClick(id: "w\(w.id)", showing: isShowing(windows: [w.id], pids: [w.pid], minimized: w.minimized)) {
+            minimize(w)
+        } else {
+            focus(w)
+        }
+    }
+
+    func click(_ r: AppRef) {
+        // An app with one window here: its row stands for that window.
+        if let w = soleWindow[r.key],
+           minimizesOnClick(id: "w\(w.id)", showing: isShowing(windows: [w.id], pids: [w.pid], minimized: w.minimized)) {
+            minimize(w)
+        } else {
+            open(r)
+        }
+    }
+
+    func click(_ g: SnapGroup) {
+        let showing = isShowing(windows: g.members.map(\.windowID), pids: g.members.map(\.pid), minimized: g.minimized)
+        if minimizesOnClick(id: "g\(g.id)", showing: showing) { minimize(g) } else { reveal(g) }
+    }
+
+    /// When each row was last brought forward: a second click straight after
+    /// (a double click, or a click while it's still coming forward) doesn't
+    /// count as clicking it again.
+    private var shownAt: [String: Date] = [:]
+
+    private func minimizesOnClick(id: String, showing: Bool) -> Bool {
+        let recent = shownAt[id].map { Date().timeIntervalSince($0) < 0.5 } ?? false
+        let minimize = Preferences.shared.clickToMinimize && showing && !recent
+        if !minimize { shownAt[id] = Date() }
+        return minimize
+    }
+
+    /// In front of everything: these windows are the topmost ones on screen
+    /// and one of their apps has the keyboard.
+    private func isShowing(windows ids: [CGWindowID], pids: [pid_t], minimized: Bool) -> Bool {
+        guard !minimized, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              pids.contains(front) else { return false }
+        let own = ProcessInfo.processInfo.processIdentifier
+        let topmost = Spaces.realWindows(Spaces.screenWindows())
+            .filter { $0.pid != own && $0.alpha > 0.01 }
+            .prefix(ids.count)
+        return Set(topmost.map(\.id)) == Set(ids)
+    }
+
     // MARK: Window buttons
 
     /// The minimize button on a window row.

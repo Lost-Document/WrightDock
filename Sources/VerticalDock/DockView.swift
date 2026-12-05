@@ -757,7 +757,7 @@ struct AppRow: View {
             hoverButtons: soleWindowButtons
         )
         .modifier(OptionalFrame(key: entryID.map { .row($0) }))
-        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.open(ref) })
+        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.click(ref) })
         .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: entryID.map { .before($0) } ?? .end))
         .contextMenu {
             Button(running ? "Show" : "Open") { store.open(ref) }
@@ -803,7 +803,7 @@ struct SnapGroupRow: View {
         )
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-            if hypot(v.translation.width, v.translation.height) < 12 { store.reveal(group) }
+            if hypot(v.translation.width, v.translation.height) < 12 { store.click(group) }
         })
         .help(group.title)
         .contextMenu {
@@ -927,7 +927,7 @@ struct WindowRow: View {
         .onHover { hovering = $0 }
         // Press-and-release, so the first click counts (see DesktopFooter).
         .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.focus(window) }
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.click(window) }
         })
         .help(window.title)
     }
