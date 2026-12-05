@@ -538,8 +538,13 @@ final class DockPanelController {
 
         // Closing: fade the card out with the window, then narrow the window
         // and bring the edge handle back.
-        let finish = { [weak self] in
-            guard let self, !self.store.expanded else { return }
+        // `fromDelay`: run after the fade, when the dock may have been opened
+        // again meanwhile. Run straight away, it mustn't read `store.expanded`:
+        // this is called while that value is still changing (Combine reports
+        // it before it's stored), so it would still say open.
+        let finish = { [weak self] (fromDelay: Bool) in
+            guard let self else { return }
+            if fromDelay && self.store.expanded { return }
             self.store.cardShown = false
             if f != self.panel.frame {
                 self.panel.setFrame(f, display: true)
@@ -550,10 +555,10 @@ final class DockPanelController {
         }
         guard animated, store.cardShown else {
             panel.animator().alphaValue = 1
-            finish()
+            finish(false)
             return
         }
-        let work = DispatchWorkItem { MainActor.assumeIsolated { finish() } }
+        let work = DispatchWorkItem { MainActor.assumeIsolated { finish(true) } }
         shrinkWork = work
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = DockView.fadeDuration
