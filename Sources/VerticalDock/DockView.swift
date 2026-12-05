@@ -263,9 +263,8 @@ struct DockView: View {
 
     @ViewBuilder private var dockList: some View {
         spacesRow
-        let active = store.activeLayouts
-        let inPlace = Set(active.values.map(\.id))
-        let loose = store.snapGroups.filter { !inPlace.contains($0.id) }
+        let active = store.layoutCards
+        let loose = store.looseGroups
         if !loose.isEmpty {
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(loose) { SnapGroupCard(group: $0) }
@@ -303,7 +302,7 @@ struct DockView: View {
                 .padding(.vertical, 2)
             } else if let g = active[entry.id], store.renamingID != entry.id {
                 // Open: the layout's row becomes its live group, in its place.
-                SnapGroupCard(group: g)
+                SnapGroupCard(group: g, layoutEntry: entry)
                     .modifier(ReportFrame(key: .row(entry.id)))
                     .padding(.vertical, 1)
             } else if entry.layout != nil {
@@ -808,6 +807,8 @@ struct SnapGroupCard: View {
     @ObservedObject private var prefs = Preferences.shared
     @Environment(\.compactDock) private var compact
     let group: SnapGroup
+    /// The open layout this card stands for.
+    var layoutEntry: DockEntry? = nil
 
     private var frontIndex: Int? {
         group.minimized ? nil : group.members.firstIndex { $0.app.key == store.frontKey }
@@ -817,7 +818,8 @@ struct SnapGroupCard: View {
         // Two windows of one app: their titles tell them apart.
         let sameApp = Set(group.members.map(\.app.key)).count < group.members.count
         // Arranged as a saved layout: called by its name.
-        let saved = store.layoutShown(by: group)
+        let saved = layoutEntry ?? store.layoutShown(by: group)
+        let exact = saved.map { store.layoutShown(by: group)?.id == $0.id } ?? false
         let similar = saved == nil ? store.layoutWithSameApps(as: group) : nil
         VStack(alignment: .leading, spacing: 1) {
             RowLabel(
@@ -871,12 +873,16 @@ struct SnapGroupCard: View {
                 Button("Update “\(similar.title)” to this arrangement") { store.updateLayout(similar.id, from: group) }
             }
             if let saved {
+                if !exact {
+                    Button("Put windows back in place") { store.openLayout(saved) }
+                    Button("Update “\(saved.title)” to this arrangement") { store.updateLayout(saved.id, from: group) }
+                }
                 Button("Rename layout") { store.beginRename(saved.id) }
                 Button("Remove layout") { store.remove(saved.id) }
             } else {
                 Button("Save as layout…") { store.saveLayout(group) }
             }
-            Button("Ungroup") { store.ungroup(group) }
+            if layoutEntry == nil { Button("Ungroup") { store.ungroup(group) } }
         }
     }
 
@@ -981,8 +987,6 @@ struct LayoutRow: View {
     var body: some View {
         let spot = store.dropSpot
         let slots = entry.layout?.slots ?? []
-        // Its windows are together in a bigger group: still open.
-        let joined = inResults ? nil : store.layoutsInBiggerGroups[entry.id]
         Group {
             if store.renamingID == entry.id && !inResults {
                 RenameField(initial: entry.title, placeholder: "Layout name") { store.rename(entry.id, to: $0) }
@@ -992,8 +996,7 @@ struct LayoutRow: View {
             } else {
                 RowLabel(
                     name: entry.title,
-                    running: joined != nil,
-                    front: joined.map { $0.members.contains { $0.app.key == store.frontKey } } ?? false,
+                    running: store.layoutCards[entry.id] != nil,
                     showsIcon: prefs.iconsShown,
                     highlighted: selected,
                     lineAbove: !inResults && spot == .before(entry.id),
@@ -1005,10 +1008,10 @@ struct LayoutRow: View {
                     glyph: AnyView(LayoutMap(frames: slots.map(\.frame), highlight: nil, dimmed: false))
                 )
                 .modifier(ClickOrDrag(payload: .entry(entry.id), title: entry.title) {
-                    store.openLayout(entry)
+                    store.openOrShow(entry)
                     if inResults { store.query = "" }
                 })
-                .help(joined.map { "Open, in a group with \($0.names)" } ?? LayoutRow.apps(slots))
+                .help(LayoutRow.apps(slots))
                 .accessibilityLabel("Layout \(entry.title): \(LayoutRow.apps(slots))")
             }
         }

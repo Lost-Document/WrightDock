@@ -756,7 +756,7 @@ final class DockStore: ObservableObject {
         case .layout(let id):
             guard let entry = entries.first(where: { $0.id == id }) else { return false }
             showHints = false
-            openLayout(entry)
+            openOrShow(entry)
         case .app(let key):
             guard let r = (allDockApps + openNotInDock).first(where: { $0.key == key }) else { return false }
             showHints = false
@@ -845,9 +845,9 @@ final class DockStore: ObservableObject {
         snaps.onChange = { [weak self] groups in
             guard let self else { return }
             self.snapGroups = groups
-            let keys = Set(groups.flatMap { $0.members.map(\.app.key) })
-            if keys != self.groupedKeys { self.groupedKeys = keys }
+            self.refreshLayoutCards()
         }
+        snaps.onCheck = { [weak self] in self?.refreshLayoutCards() }
         seams.groups = { [weak self] in self?.snapGroups ?? [] }
         seams.frames = { [weak self] g in self?.snaps.frames(of: g) ?? [:] }
         seams.didResize = { [weak self] frames in
@@ -951,26 +951,73 @@ final class DockStore: ObservableObject {
         return layoutEntries.first { Layouts.matches($0.layout!, windows: windows, area: area) }
     }
 
-    /// Groups arranged as a saved layout, by that layout: such a group is
-    /// shown in the layout's place instead of at the top, so it's one row.
-    var activeLayouts: [UUID: SnapGroup] {
-        var out: [UUID: SnapGroup] = [:]
-        for g in snapGroups { if let e = layoutShown(by: g), out[e.id] == nil { out[e.id] = g } }
-        return out
+    /// Open layouts: the windows each holds, and since when. A layout opens
+    /// when you open it, or when a group is arranged just as it is. It stays
+    /// open while one of its windows is in a group, even one that took in
+    /// other windows, and closes once they're all on their own or gone.
+    private var openLayoutWindows: [UUID: (ids: [CGWindowID], since: Date)] = [:]
+
+    /// Each open layout as one card: its windows, plus any group they've
+    /// joined. Shown in the layout's place; those groups aren't shown again.
+    @Published private(set) var layoutCards: [UUID: SnapGroup] = [:]
+
+    /// The groups not taken into an open layout's card.
+    var looseGroups: [SnapGroup] {
+        let taken = Set(layoutCards.values.flatMap { $0.members.map(\.windowID) })
+        return snapGroups.filter { g in !g.members.contains { taken.contains($0.windowID) } }
     }
 
-    /// Layouts whose apps are all in one bigger group (another app joined
-    /// them): the layout row stays marked as open, while the group card
-    /// shows at the top.
-    var layoutsInBiggerGroups: [UUID: SnapGroup] {
-        let active = activeLayouts
-        var out: [UUID: SnapGroup] = [:]
-        for e in layoutEntries where active[e.id] == nil {
-            let apps = e.layout!.slots.map(\.app)
-            if let g = snapGroups.first(where: { $0.members.count > apps.count
-                && Layouts.contains($0.members.map(\.app), apps) }) { out[e.id] = g }
+    private func noteLayoutOpened(_ id: UUID, windows: [CGWindowID]) {
+        guard !windows.isEmpty else { return }
+        openLayoutWindows[id] = (windows, Date())
+        refreshLayoutCards()
+    }
+
+    func refreshLayoutCards() {
+        let now = Date()
+        var records = openLayoutWindows
+        for g in snapGroups {
+            if let e = layoutShown(by: g) {
+                let ids = g.members.map(\.windowID)
+                if let r = records[e.id] {
+                    records[e.id] = (r.ids + ids.filter { !r.ids.contains($0) }, r.since)
+                } else {
+                    records[e.id] = (ids, now)
+                }
+            }
         }
-        return out
+        var cards: [UUID: SnapGroup] = [:]
+        var claimed = Set<CGWindowID>()
+        for e in layoutEntries {
+            guard let r = records[e.id] else { continue }
+            // On another desktop: kept open, shown when you're back there.
+            if !r.ids.contains(where: snaps.isOnThisSpace) {
+                if snaps.members(r.ids).isEmpty { records[e.id] = nil }
+                continue
+            }
+            let own = snaps.members(r.ids.filter { !claimed.contains($0) })
+            let joined = snapGroups.filter { g in g.members.contains { r.ids.contains($0.windowID) } }
+            // Just opened: its group takes a moment to be noticed.
+            let settling = now.timeIntervalSince(r.since) < 4
+            if own.isEmpty || (joined.isEmpty && !settling) {
+                records[e.id] = nil
+                continue
+            }
+            var members = own
+            for g in joined {
+                for m in g.members where !claimed.contains(m.windowID) && !members.contains(where: { $0.windowID == m.windowID }) {
+                    members.append(m)
+                }
+            }
+            claimed.formUnion(members.map(\.windowID))
+            let away = members.allSatisfy { !snaps.isShowing($0.windowID) }
+            cards[e.id] = SnapGroup(members: members, minimized: away)
+        }
+        openLayoutWindows = records
+        if cards != layoutCards { layoutCards = cards }
+        let keys = Set(snapGroups.flatMap { $0.members.map(\.app.key) })
+            .union(cards.values.flatMap { $0.members.map(\.app.key) })
+        if keys != groupedKeys { groupedKeys = keys }
     }
 
     /// A saved layout with the same apps as this group, arranged differently:
@@ -1006,6 +1053,11 @@ final class DockStore: ObservableObject {
         run.started = started
         placeLayout(run)
         collapseAfterChoice()
+    }
+
+    /// An open layout's windows are shown where they are; a closed one is opened.
+    func openOrShow(_ entry: DockEntry) {
+        if let card = layoutCards[entry.id] { click(card) } else { openLayout(entry) }
     }
 
     /// Bumped by each layout opened, so an older one still waiting on its
@@ -1113,6 +1165,9 @@ final class DockStore: ObservableObject {
         let found = run.placed.sorted { $0.key < $1.key }.map { (pid: $0.value.window.pid, window: $0.value.window.element) }
         let front = run.placed[0]?.window.pid ?? found.first?.pid
         let newSinceRaise = run.placed.values.contains { $0.look == run.look }
+        if newSinceRaise, let entry = layoutEntries.first(where: { $0.layout == run.layout }) {
+            noteLayoutOpened(entry.id, windows: run.placed.sorted { $0.key < $1.key }.map(\.value.window.id))
+        }
         // Bring forward what's there at once; again when more arrives.
         if let front, !found.isEmpty, !run.raised || newSinceRaise {
             raiseTogether(found, last: front)
@@ -1218,7 +1273,7 @@ final class DockStore: ObservableObject {
 
     func openSelection() {
         let l = layoutResults
-        if l.indices.contains(selection) { openLayout(l[selection]); query = ""; return }
+        if l.indices.contains(selection) { openOrShow(l[selection]); query = ""; return }
         let r = results
         guard r.indices.contains(selection - l.count) else { return }
         open(r[selection - l.count])

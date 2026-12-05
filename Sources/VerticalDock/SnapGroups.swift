@@ -141,6 +141,25 @@ extension Snap {
 final class SnapTracker {
     /// Called with the groups on the Space in front whenever they change.
     var onChange: (([SnapGroup]) -> Void)?
+    /// Called after every check, changed or not.
+    var onCheck: (() -> Void)?
+    private var lastOnScreen: Set<CGWindowID> = []
+    private var lastHere: UInt64 = 0
+
+    /// On the Space in front (minimized ones: where they were last seen).
+    func isOnThisSpace(_ id: CGWindowID) -> Bool { (lastSpace[id] ?? lastHere) == lastHere }
+
+    /// These windows as members, for the ones that still exist, in this order.
+    func members(_ ids: [CGWindowID]) -> [SnapGroup.Member] {
+        let apps = apps()
+        return ids.compactMap { id in
+            guard let pid = owner[id], let app = apps[pid], let frame = lastFrame[id] else { return nil }
+            return SnapGroup.Member(windowID: id, pid: pid, app: app, frame: frame)
+        }
+    }
+
+    /// Showing on screen at the last check (not minimized, hidden or elsewhere).
+    func isShowing(_ id: CGWindowID) -> Bool { lastOnScreen.contains(id) }
     /// Running apps by process id, from the store.
     var apps: () -> [pid_t: AppRef] = { [:] }
 
@@ -270,7 +289,10 @@ final class SnapTracker {
         }
         // A group split by hand is forgotten once its windows are apart.
         dismissed = dismissed.filter { snapped.contains($0) }
+        lastOnScreen = onScreen
+        lastHere = here
         publishCommitted(onScreen: onScreen, here: here)
+        onCheck?()
     }
 
     private func publishCommitted(onScreen: Set<CGWindowID>? = nil, here: UInt64? = nil) {
