@@ -410,9 +410,16 @@ final class DockStore: ObservableObject {
         }
     }
 
-    func click(_ g: SnapGroup) {
+    /// A click on a group's heading, or on one of its apps (which then gets
+    /// the keyboard).
+    func click(_ g: SnapGroup, member: SnapGroup.Member? = nil) {
         let showing = isShowing(windows: g.members.map(\.windowID), pids: g.members.map(\.pid), minimized: g.minimized)
-        if minimizesOnClick(id: "g\(g.id)", showing: showing) { minimize(g) } else { reveal(g) }
+        let alreadyFront = member.map { $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } ?? true
+        if alreadyFront && minimizesOnClick(id: "g\(g.id)", showing: showing) {
+            minimize(g)
+        } else {
+            reveal(g, focusing: member?.pid)
+        }
     }
 
     /// When each row was last brought forward: a second click straight after
@@ -856,14 +863,14 @@ final class DockStore: ObservableObject {
     /// in (if it's one of them) last, so it keeps the keyboard. Already on top
     /// of everything, it only hands that app the keyboard: clicking again
     /// changes nothing on screen.
-    func reveal(_ g: SnapGroup) {
+    func reveal(_ g: SnapGroup, focusing chosen: pid_t? = nil) {
         pickedAt = Date()
         // A click while the last one is still bringing them forward.
         if let until = revealing[g.id], until > Date() { return }
         revealing[g.id] = Date().addingTimeInterval(0.45)
         let ids = Set(g.members.map(\.windowID))
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let last = g.members.first { $0.pid == frontPID }?.pid ?? g.members[0].pid
+        let last = chosen ?? g.members.first { $0.pid == frontPID }?.pid ?? g.members[0].pid
         defer { collapseAfterChoice() }
 
         let own = ProcessInfo.processInfo.processIdentifier
@@ -924,26 +931,14 @@ final class DockStore: ObservableObject {
         }
     }
 
+    /// A window's title, when window titles are being read.
+    func windowTitle(_ id: CGWindowID) -> String? {
+        for list in windowsByApp.values { if let w = list.first(where: { $0.id == id }) { return w.title } }
+        return soleWindow.values.first { $0.id == id }?.title
+    }
+
     /// Splits a group by hand. It stays apart until its windows move apart.
     func ungroup(_ g: SnapGroup) { snaps.ungroup(g) }
-
-    private var groupIcons: [String: NSImage] = [:]
-
-    /// The group's first two app icons, overlapping, in one icon's space.
-    func icon(for g: SnapGroup) -> NSImage {
-        let apps = g.apps
-        let key = apps.map(\.key).joined(separator: "|")
-        if let cached = groupIcons[key] { return cached }
-        guard apps.count >= 2 else { return icon(for: apps[0]) }
-        let a = icon(for: apps[0]), b = icon(for: apps[1])
-        let image = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in
-            b.draw(in: NSRect(x: 22, y: 0, width: 42, height: 42))
-            a.draw(in: NSRect(x: 0, y: 22, width: 42, height: 42))
-            return true
-        }
-        groupIcons[key] = image
-        return image
-    }
 
     // MARK: Installed apps and search
 

@@ -305,6 +305,14 @@ enum SelfTest {
         c.equal(Snap.clusters([(3, right), (4, lyingOver), (1, left), (5, below)], keep: [1, 3]), [[1, 3]],
                 "a group stays when its window is brought in front of the one lying over it")
 
+        c.equal(Snap.describe([left, right]), "Side by side", "a pair of halves reads Side by side")
+        c.equal(Snap.describe([top, bottom]), "Stacked", "top and bottom halves read Stacked")
+        c.equal(Snap.describe(thirds.map(\.1)), "3 columns", "three across read 3 columns")
+        let quarters = [CGRect(x: 0, y: 0, width: 720, height: 450), CGRect(x: 720, y: 0, width: 720, height: 450),
+                        CGRect(x: 0, y: 450, width: 720, height: 450), CGRect(x: 720, y: 450, width: 720, height: 450)]
+        c.equal(Snap.describe(quarters), "2 × 2 grid", "four quarters read 2 × 2 grid")
+        c.equal(Snap.describe([left, quarters[1], quarters[3]]), "Split in 3", "a half and two quarters read Split in 3")
+
         let pair: [CGWindowID: CGRect] = [1: CGRect(x: 0, y: 25, width: 716, height: 875),
                                           3: CGRect(x: 724, y: 25, width: 716, height: 875)]
         let seams = Snap.seams(pair)

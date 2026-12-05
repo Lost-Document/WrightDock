@@ -88,6 +88,8 @@ struct SnapGroup: Identifiable, Equatable {
         let windowID: CGWindowID
         let pid: pid_t
         let app: AppRef
+        /// Where the window is (screen coordinates, top left).
+        let frame: CGRect
     }
 
     let members: [Member]
@@ -99,10 +101,34 @@ struct SnapGroup: Identifiable, Equatable {
         var seen = Set<String>()
         return members.map(\.app).filter { seen.insert($0.key).inserted }
     }
-    /// "Zen + Ghostty", or "Zen · 2 windows" when both are the same app's.
-    var title: String {
-        let a = apps
-        return a.count == 1 ? "\(a[0].name) · \(members.count) windows" : a.map(\.name).joined(separator: " + ")
+    /// How the windows are laid out: "Side by side", "3 columns", "Stacked"…
+    var layout: String { Snap.describe(members.map(\.frame)) }
+
+    /// "Zen, Ghostty and Mail", for tooltips and VoiceOver.
+    var names: String {
+        let n = members.map(\.app.name)
+        return n.count <= 1 ? n.joined() : n.dropLast().joined(separator: ", ") + " and " + n.last!
+    }
+}
+
+extension Snap {
+    /// A short name for how windows are laid out.
+    static func describe(_ frames: [CGRect]) -> String {
+        let n = frames.count
+        guard n >= 2, let first = frames.first else { return "\(n) windows" }
+        let near = { (a: CGFloat, b: CGFloat) in abs(a - b) < 24 }
+        if frames.allSatisfy({ near($0.minY, first.minY) && near($0.height, first.height) }) {
+            return n == 2 ? "Side by side" : "\(n) columns"
+        }
+        if frames.allSatisfy({ near($0.minX, first.minX) && near($0.width, first.width) }) {
+            return n == 2 ? "Stacked" : "\(n) rows"
+        }
+        func distinct(_ values: [CGFloat]) -> Int {
+            values.sorted().reduce(into: [CGFloat]()) { out, v in if out.last.map({ !near($0, v) }) ?? true { out.append(v) } }.count
+        }
+        let columns = distinct(frames.map(\.minX)), rows = distinct(frames.map(\.minY))
+        if columns * rows == n { return "\(columns) × \(rows) grid" }
+        return "Split in \(n)"
     }
 }
 
@@ -237,7 +263,7 @@ final class SnapTracker {
             guard ids.allSatisfy({ (lastSpace[$0] ?? here) == here }) else { return nil }
             let members = ids.compactMap { id -> SnapGroup.Member? in
                 guard let pid = owner[id], let app = apps[pid] else { return nil }
-                return SnapGroup.Member(windowID: id, pid: pid, app: app)
+                return SnapGroup.Member(windowID: id, pid: pid, app: app, frame: lastFrame[id] ?? .zero)
             }
             guard members.count == ids.count else { return nil }
             return SnapGroup(members: members, minimized: !ids.contains(where: onScreen.contains))

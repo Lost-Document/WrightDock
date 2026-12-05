@@ -265,7 +265,7 @@ struct DockView: View {
         spacesRow
         if !store.snapGroups.isEmpty {
             VStack(alignment: .leading, spacing: 1) {
-                ForEach(store.snapGroups) { SnapGroupRow(group: $0) }
+                ForEach(store.snapGroups) { SnapGroupCard(group: $0) }
             }
             .padding(.bottom, 6)
         }
@@ -625,6 +625,8 @@ struct RowLabel: View {
     @Environment(\.dockVisibleWidth) private var visibleWidth
     /// A folder's heading: shorter and quieter than an app row.
     var header = false
+    /// Drawn in the icon's place, instead of `icon` or `symbol`.
+    var glyph: AnyView? = nil
     @State private var hovering = false
 
     private var size: TextSize { prefs.textSize }
@@ -651,7 +653,9 @@ struct RowLabel: View {
             if indent { Color.clear.frame(width: 12, height: 1) }
             if showsIcon {
                 Group {
-                    if let icon {
+                    if let glyph {
+                        glyph
+                    } else if let icon {
                         Image(nsImage: icon).resizable().interpolation(.high)
                     } else if let symbol {
                         Image(systemName: symbol)
@@ -781,37 +785,113 @@ struct AppRow: View {
     }
 }
 
-/// Windows snapped together: one row, both icons, showing and minimizing
-/// them as one.
-struct SnapGroupRow: View {
+/// Windows snapped together, as one card: a heading with a small map of
+/// how they're laid out ("Side by side", "3 columns"…), then each app on its
+/// own row. Clicking the heading shows them all; clicking an app shows them
+/// all with that one in front. Docked as icons, the map and the icons stay.
+struct SnapGroupCard: View {
     @EnvironmentObject var store: DockStore
     @ObservedObject private var prefs = Preferences.shared
+    @Environment(\.compactDock) private var compact
     let group: SnapGroup
 
+    private var frontIndex: Int? {
+        group.minimized ? nil : group.members.firstIndex { $0.app.key == store.frontKey }
+    }
+
     var body: some View {
-        RowLabel(
-            name: group.title,
-            running: true,
-            front: group.members.contains { $0.app.key == store.frontKey },
-            dimmed: group.minimized,
-            icon: prefs.iconsShown ? store.icon(for: group) : nil,
-            showsIcon: prefs.iconsShown,
-            hoverable: !store.isDragging,
-            hoverButtons: group.minimized ? nil : AnyView(
-                WindowButton(symbol: "minus", label: "Minimize together") { store.minimize(group) }
+        // Two windows of one app: their titles tell them apart.
+        let sameApp = Set(group.members.map(\.app.key)).count < group.members.count
+        VStack(alignment: .leading, spacing: 1) {
+            RowLabel(
+                name: group.layout,
+                dimmed: group.minimized,
+                showsIcon: prefs.iconsShown,
+                hoverable: !store.isDragging,
+                hoverButtons: group.minimized ? nil : AnyView(
+                    WindowButton(symbol: "minus", label: "Minimize together") { store.minimize(group) }
+                ),
+                header: true,
+                glyph: AnyView(LayoutMap(frames: group.members.map(\.frame), highlight: frontIndex,
+                                         dimmed: group.minimized))
             )
-        )
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-            if hypot(v.translation.width, v.translation.height) < 12 { store.click(group) }
-        })
-        .help(group.title)
+            .contentShape(Rectangle())
+            .gesture(tap { store.click(group) })
+            .help("\(group.layout): \(group.names)")
+            .accessibilityLabel("\(group.layout): \(group.names)")
+
+            ForEach(Array(group.members.enumerated()), id: \.element.windowID) { i, m in
+                RowLabel(
+                    name: m.app.name,
+                    running: true,
+                    front: i == frontIndex,
+                    dimmed: group.minimized,
+                    icon: prefs.iconsShown ? store.icon(for: m.app) : nil,
+                    showsIcon: prefs.iconsShown,
+                    trailing: sameApp ? store.windowTitle(m.windowID) : nil,
+                    hoverable: !store.isDragging
+                )
+                .contentShape(Rectangle())
+                .gesture(tap { store.click(group, member: m) })
+                .help(m.app.name)
+            }
+        }
+        .padding(.bottom, 3)
+        .background(alignment: .leading) {
+            // Tinted, unlike a folder's grey: these belong together on screen.
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            shape.fill(Color.accentColor.opacity(group.minimized ? 0.04 : 0.08))
+                .overlay(shape.strokeBorder(Color.accentColor.opacity(group.minimized ? 0.12 : 0.25), lineWidth: 1))
+                .frame(width: compact ? DockPanelController.iconCardWidth - 8 : nil)
+                .padding(.horizontal, 4)
+        }
+        .padding(.vertical, 2)
         .contextMenu {
             Button("Show together") { store.reveal(group) }
             Button("Minimize together") { store.minimize(group) }
             Divider()
             Button("Ungroup") { store.ungroup(group) }
         }
+    }
+
+    /// Press and release in place, so the first click counts in this panel.
+    private func tap(_ action: @escaping () -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 0).onEnded { v in
+            if hypot(v.translation.width, v.translation.height) < 12 { action() }
+        }
+    }
+}
+
+/// The group's windows drawn small, where they are on screen relative to
+/// each other. The app in front is filled with the accent colour.
+struct LayoutMap: View {
+    let frames: [CGRect]
+    let highlight: Int?
+    let dimmed: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            let union = frames.dropFirst().reduce(frames.first ?? .zero) { $0.union($1) }
+            if union.width > 0, union.height > 0 {
+                let scale = min(geo.size.width / union.width, geo.size.height / union.height)
+                let ox = (geo.size.width - union.width * scale) / 2
+                let oy = (geo.size.height - union.height * scale) / 2
+                ZStack(alignment: .topLeading) {
+                    ForEach(frames.indices, id: \.self) { i in
+                        let f = frames[i]
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(i == highlight ? Color.accentColor : Color.primary.opacity(dimmed ? 0.15 : 0.3))
+                            .frame(width: max(f.width * scale - 1.5, 2), height: max(f.height * scale - 1.5, 2))
+                            .offset(x: ox + (f.minX - union.minX) * scale, y: oy + (f.minY - union.minY) * scale)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            } else {
+                Image(systemName: "rectangle.split.2x1").foregroundStyle(.secondary)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+        .animation(nil, value: frames)
     }
 }
 
