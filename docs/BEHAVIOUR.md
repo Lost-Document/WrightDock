@@ -66,9 +66,12 @@ clicking either brings that one back.
 - 3e. A group stays while each of its windows is **accounted for**: where
   the group put it (even covered by another window), minimized or hidden,
   or snapped into another arrangement right now.
-- 3f. A group ends when one of its windows is closed, or is dragged
-  somewhere loose (not where the group had it, and not snapped into
-  anything), or you choose Ungroup.
+- 3f. A group ends when one of its windows is closed, or is left somewhere
+  loose (not where the group had it, and not snapped into anything) for
+  1.5 seconds, or you choose Ungroup. The wait lets a tool that resizes two
+  windows move one, then the other.
+- 3g. A group only learns where its windows are while they really are
+  snapped there, and not while windows are on the move.
 
 ## Rule 4 — Layouts
 

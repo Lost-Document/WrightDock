@@ -412,7 +412,8 @@ final class DockStore: ObservableObject {
     /// A click on a group's heading, or on one of its apps (which then gets
     /// the keyboard).
     func click(_ g: SnapGroup, member: SnapGroup.Member? = nil) {
-        let showing = isShowing(windows: g.members.map(\.windowID), pids: g.members.map(\.pid), minimized: g.minimized)
+        let showing = isShowing(windows: g.members.map(\.windowID), pids: g.members.map(\.pid), minimized: g.minimized,
+                                frames: Dictionary(g.members.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a }))
         let alreadyFront = member.map { $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } ?? true
         if alreadyFront && minimizesOnClick(id: "g\(g.id)", showing: showing) {
             minimize(g)
@@ -435,14 +436,19 @@ final class DockStore: ObservableObject {
 
     /// In front of everything: these windows are the topmost ones on screen
     /// and one of their apps has the keyboard.
-    private func isShowing(windows ids: [CGWindowID], pids: [pid_t], minimized: Bool) -> Bool {
+    /// With `frames`, also where an arrangement puts them: an arrangement
+    /// that's in front but out of place is brought back, not minimized.
+    private func isShowing(windows ids: [CGWindowID], pids: [pid_t], minimized: Bool,
+                           frames: [CGWindowID: CGRect]? = nil) -> Bool {
         guard !minimized, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
               pids.contains(front) else { return false }
         let own = ProcessInfo.processInfo.processIdentifier
-        let topmost = Spaces.realWindows(Spaces.screenWindows())
+        let topmost = Array(Spaces.realWindows(Spaces.screenWindows())
             .filter { $0.pid != own && $0.alpha > 0.01 }
-            .prefix(ids.count)
-        return Set(topmost.map(\.id)) == Set(ids)
+            .prefix(ids.count))
+        guard Set(topmost.map(\.id)) == Set(ids) else { return false }
+        guard let frames else { return true }
+        return topmost.allSatisfy { w in frames[w.id].map { Ownership.near(w.bounds, $0) } ?? true }
     }
 
     // MARK: Window buttons
@@ -1073,6 +1079,27 @@ final class DockStore: ObservableObject {
         showFreeWindows()
     }
 
+    /// What's remembered, for DebugChannel.
+    func debugState() -> String {
+        let r = DebugChannel.r
+        var out = ""
+        out += "snapped: " + snapGroups.map { g in "{" + g.members.map { "\($0.windowID)\(r($0.frame))" }.joined(separator: " ") + "}" }.joined(separator: " ") + "\n"
+        for k in keptGroups { out += "group \(k.id): " + k.windows.map { "\($0)\(k.frames[$0].map(r) ?? "?")" }.joined(separator: " ") + "\n" }
+        for e in layoutEntries {
+            if let o = openLayouts[e.id] {
+                out += "layout \(e.title) OPEN: " + o.windows.map { "\($0)\(o.frames[$0].map(r) ?? "?")" }.joined(separator: " ") + "\n"
+            } else {
+                out += "layout \(e.title) closed\n"
+            }
+        }
+        out += "cards: " + layoutCards.map { id, g in (layoutEntries.first { $0.id == id }?.title ?? "?") + "=" + g.members.map { "\($0.windowID)" }.joined(separator: ",") }.joined(separator: " ")
+        out += "  loose: " + looseGroups.map(\.id).joined(separator: " ")
+        let watched = Set(keptGroups.flatMap(\.windows) + openLayouts.values.flatMap(\.windows))
+        out += "\nnow: " + snaps.currentFrames.filter { watched.contains($0.key) }
+            .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
+        return out
+    }
+
     /// Under each app, only its windows not at home in a card (rule 1a).
     private func showFreeWindows() {
         var lists: [String: [WindowItem]] = [:]
@@ -1136,7 +1163,8 @@ final class DockStore: ObservableObject {
     /// to minimize" on, minimizes it (2b).
     func clickLayout(_ entry: DockEntry, member: SnapGroup.Member? = nil) {
         if let card = layoutCards[entry.id] {
-            let showing = isShowing(windows: card.members.map(\.windowID), pids: card.members.map(\.pid), minimized: card.minimized)
+            let showing = isShowing(windows: card.members.map(\.windowID), pids: card.members.map(\.pid), minimized: card.minimized,
+                                    frames: openLayouts[entry.id]?.frames ?? [:])
             let alreadyFront = member.map { $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } ?? true
             if alreadyFront && minimizesOnClick(id: "l\(entry.id)", showing: showing) {
                 minimize(card)

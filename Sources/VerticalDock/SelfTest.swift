@@ -92,7 +92,13 @@ enum SelfTest {
 
         // Taking things apart.
         o = Ownership.compose(input { $0.open = work; $0.kept = [keptZenMail]; $0.snapped = [zenNotes]; $0.current[3] = elsewhere })
-        c.equal(o.looseGroups, [], "3f: Mail dragged somewhere loose ends its group")
+        c.equal(o.looseGroups, ["1-3"], "3f: a window just moved loose doesn't end its group at once (a tool moves one window, then the other)")
+        let movedOff = o
+        o = Ownership.compose(input {
+            $0.open = movedOff.open; $0.kept = movedOff.kept; $0.snapped = [zenNotes]; $0.current[3] = elsewhere
+            $0.now = now.addingTimeInterval(2)
+        })
+        c.equal(o.looseGroups, [], "3f: Mail left somewhere loose ends its group")
         c.expect(o.cards[L] != nil, "3f: …but not Work, whose windows are still in place")
         o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.current[3] = elsewhere; $0.mouseDown = true })
         c.equal(o.looseGroups, ["1-3"], "3c: nothing ends while a window is being dragged")
@@ -102,9 +108,13 @@ enum SelfTest {
         c.equal(o.looseGroups, ["1-3"], "3e: a minimized window keeps its group")
         o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.exists = [1, 2, 4] })
         c.equal(o.looseGroups, [], "3f: a group ends when one of its windows closes")
-        o = Ownership.compose(input { $0.open = work; $0.current[2] = elsewhere })
-        c.equal(o.open[L], nil, "4e: a layout window dragged somewhere loose closes the layout")
-        o = Ownership.compose(input { $0.open = work; $0.current[2] = elsewhere; $0.snapped = [snapped([2, 4], [elsewhere, leftHalf])] })
+        var strayWork = work
+        strayWork[L]!.straySince = now.addingTimeInterval(-2)
+        o = Ownership.compose(input { $0.open = strayWork; $0.current[2] = elsewhere })
+        c.equal(o.open[L], nil, "4e: a layout window left somewhere loose closes the layout")
+        o = Ownership.compose(input { $0.open = strayWork })
+        c.equal(o.open[L]?.straySince, nil, "4e: …unless it's back in place in time")
+        o = Ownership.compose(input { $0.open = strayWork; $0.current[2] = elsewhere; $0.snapped = [snapped([2, 4], [elsewhere, leftHalf])] })
         c.expect(o.open[L] != nil, "4e: …but not if it was snapped into something else")
         o = Ownership.compose(input { $0.open = work; $0.exists = [1, 3, 4] })
         c.equal(o.cards[L], [1], "4e: a closed layout window just leaves its card")
@@ -115,10 +125,21 @@ enum SelfTest {
         let wider = snapped([1, 3], [CGRect(x: 66, y: 30, width: 900, height: 870), CGRect(x: 966, y: 30, width: 474, height: 870)])
         o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.snapped = [wider]; $0.current = [1: wider.frames[1]!, 3: wider.frames[3]!] })
         c.equal(o.kept.first?.frames, wider.frames, "3d: a group follows a resize at its seam")
-        let three = snapped([4, 1, 3], [elsewhere, leftHalf, rightHalf])
+        let three = snapped([1, 3, 4], [leftHalf, rightHalf, CGRect(x: 1440, y: 30, width: 400, height: 870)])
         o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.snapped = [three] })
         c.equal(o.kept.map(\.id), ["1-3"], "3d: a third window snapping on makes the group bigger, not another one")
-        c.equal(o.kept.first?.windows, [4, 1, 3], "3d: …holding all three")
+        c.equal(o.kept.first?.windows, [1, 3, 4], "3d: …holding all three")
+        let keptThree = Ownership.Kept(id: "4-1-3", windows: [4, 1, 3], frames: [4: elsewhere, 1: leftHalf, 3: rightHalf])
+        o = Ownership.compose(input { $0.kept = [keptThree]; $0.snapped = [zenMail] })
+        c.equal(o.kept.map(\.id), ["4-1-3"], "3d: two windows of a group still snapped, the third covered in place: one group, not a second")
+        let stale = snapped([1, 3], [leftHalf.union(CGRect(x: 66, y: 30, width: 1100, height: 870)), wider.frames[3]!])
+        o = Ownership.compose(input { $0.kept = [Ownership.Kept(id: "1-3", windows: [1, 3], frames: wider.frames)]; $0.snapped = [stale] })
+        c.equal(o.kept.first?.frames, wider.frames, "3d: a group doesn't learn frames where its windows aren't snapped (switching to another arrangement)")
+        o = Ownership.compose(input {
+            $0.kept = [Ownership.Kept(id: "1-3", windows: [1, 3], frames: wider.frames)]
+            $0.snapped = [zenMail]; $0.holdUntil = now.addingTimeInterval(1)
+        })
+        c.equal(o.kept.first?.frames, wider.frames, "4g: nothing is learned just after switching")
         let movedWork = snapped([1, 2], [wider.frames[1]!, wider.frames[3]!])
         o = Ownership.compose(input { $0.open = work; $0.snapped = [movedWork]; $0.current = [1: wider.frames[1]!, 2: wider.frames[3]!] })
         c.equal(o.open[L]?.frames, movedWork.frames, "4d: an open layout follows a resize at its seam")

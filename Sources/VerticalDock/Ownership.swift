@@ -19,6 +19,8 @@ enum Ownership {
         let id: String
         var windows: [CGWindowID]
         var frames: [CGWindowID: CGRect]
+        /// Since when one of its windows has been loose (3f).
+        var straySince: Date? = nil
     }
 
     struct OpenLayout: Equatable {
@@ -29,6 +31,8 @@ enum Ownership {
         var frames: [CGWindowID: CGRect] = [:]
         /// When it opened.
         var since: Date
+        /// Since when one of its windows has been loose (4e).
+        var straySince: Date? = nil
 
         /// Its windows, in slot order.
         var windows: [CGWindowID] { slots.sorted { $0.key < $1.key }.map(\.value) }
@@ -85,6 +89,10 @@ enum Ownership {
     /// count as there.
     static let tolerance: CGFloat = 12
 
+    /// How long a window has to stay loose before its arrangement ends: a
+    /// tool resizing two windows moves one, then the other.
+    static let strayTime: TimeInterval = 1.5
+
     static func near(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
             && abs(a.maxX - b.maxX) <= tolerance && abs(a.maxY - b.maxY) <= tolerance
@@ -95,12 +103,28 @@ enum Ownership {
         var open = input.open
         let snappedWindows = Set(input.snapped.flatMap(\.windows))
         let holding = input.mouseDown || input.now < input.holdUntil
+        // What's snapped is learned from only when it's settled: not while
+        // windows are on the move, and only if the windows really are
+        // snapped where it says (the list of what's snapped catches up a
+        // moment after windows move, and mustn't be read with new frames).
+        let settled = holding ? [] : input.snapped.filter { s in
+            let frames = s.windows.compactMap { w in s.frames[w].map { (id: w, frame: $0) } }
+            return frames.count == s.windows.count
+                && Snap.clusters(frames).contains { Set($0) == Set(s.windows) }
+        }
 
         /// 3e: where the arrangement put it, put away, elsewhere, or snapped into something.
         func accountedFor(_ w: CGWindowID, _ frames: [CGWindowID: CGRect]) -> Bool {
             if !input.here.contains(w) || input.away.contains(w) || snappedWindows.contains(w) { return true }
             guard let now = input.current[w], let then = frames[w] else { return true }
             return near(now, then)
+        }
+
+        /// Whether an arrangement still holds, and since when a window is loose.
+        func holds(_ windows: [CGWindowID], _ frames: [CGWindowID: CGRect], _ straySince: Date?) -> (Bool, Date?) {
+            if holding || windows.allSatisfy({ accountedFor($0, frames) }) { return (true, nil) }
+            let since = straySince ?? input.now
+            return (input.now.timeIntervalSince(since) < strayTime, since)
         }
 
         // 4f: closed by hand stays closed until its windows have been apart.
@@ -122,15 +146,15 @@ enum Ownership {
             // 4e: all its windows closed.
             if alive.isEmpty { open[id] = nil; continue }
             // 4d: snapped by themselves: follow your changes.
-            if let g = input.snapped.first(where: { Set($0.windows) == Set(alive) }) {
+            if let g = settled.first(where: { Set($0.windows) == Set(alive) }) {
                 o.frames.merge(g.frames) { _, new in new }
                 open[id] = o
             }
             // 4e: one of them dragged somewhere loose.
-            if !holding && !alive.allSatisfy({ accountedFor($0, o.frames) }) {
-                open[id] = nil
-                continue
-            }
+            let (stays, stray) = holds(alive, o.frames, o.straySince)
+            if !stays { open[id] = nil; continue }
+            o.straySince = stray
+            open[id] = o
             let card = alive.filter { input.here.contains($0) && !layoutWindows.contains($0) }
             layoutWindows.formUnion(alive)
             if !card.isEmpty { out.cards[id] = card }
@@ -141,18 +165,25 @@ enum Ownership {
         let openSets = out.open.values.map { Set($0.windows.filter(input.exists.contains)) }
 
         // 3e, 3f: remembered groups that still hold.
-        var kept = input.kept.filter { k in
-            k.windows.allSatisfy(input.exists.contains)
-                && (holding || k.windows.allSatisfy { accountedFor($0, k.frames) })
+        var kept: [Kept] = []
+        for var k in input.kept where k.windows.allSatisfy(input.exists.contains) {
+            let (stays, stray) = holds(k.windows, k.frames, k.straySince)
+            guard stays else { continue }
+            k.straySince = stray
+            kept.append(k)
         }
         // 3d: what's snapped now is remembered, follows changes, or grows a group.
-        for s in input.snapped {
+        for s in settled {
             let set = Set(s.windows)
             // 1d: only an open layout's windows: that's the layout.
             if openSets.contains(where: { set.isSubset(of: $0) }) { continue }
             if let i = kept.firstIndex(where: { Set($0.windows) == set }) {
                 kept[i].windows = s.windows
                 kept[i].frames = s.frames
+            } else if let i = kept.firstIndex(where: { set.isSubset(of: Set($0.windows)) }) {
+                // Part of a group whose other windows are accounted for (one
+                // covered, or minimized): still that group, following changes.
+                kept[i].frames.merge(s.frames) { _, new in new }
             } else if let i = kept.firstIndex(where: { Set($0.windows).isSubset(of: set) }) {
                 let grown = Kept(id: kept[i].id, windows: s.windows, frames: s.frames)
                 kept[i] = grown

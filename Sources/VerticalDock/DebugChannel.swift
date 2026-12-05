@@ -1,0 +1,91 @@
+import AppKit
+
+/// A way to drive and inspect window arrangements from the command line,
+/// for checking BEHAVIOUR.md against real windows. Off unless turned on with
+/// `defaults write dev.osama.verticaldock debugCommands -bool true`.
+/// Commands arrive as distributed notifications named "VerticalDock.debug"
+/// (object: the command); replies are appended to
+/// ~/Library/Caches/VerticalDock-debug.txt.
+@MainActor
+final class DebugChannel {
+    private weak var store: DockStore?
+    private var observer: NSObjectProtocol?
+    private let file = NSHomeDirectory() + "/Library/Caches/VerticalDock-debug.txt"
+
+    init(store: DockStore) {
+        self.store = store
+        guard UserDefaults.standard.bool(forKey: "debugCommands") else { return }
+        observer = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("VerticalDock.debug"), object: nil, queue: .main
+        ) { [weak self] n in
+            let command = n.object as? String ?? ""
+            MainActor.assumeIsolated { self?.run(command) }
+        }
+    }
+
+    private func reply(_ text: String) {
+        let line = "[\(String(format: "%.2f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000)))] \(text)\n"
+        if let h = FileHandle(forWritingAtPath: file) {
+            h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); h.closeFile()
+        } else {
+            try? line.write(toFile: file, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func run(_ command: String) {
+        guard let store else { return }
+        let p = command.split(separator: " ").map(String.init)
+        guard let verb = p.first else { return }
+        func id(_ i: Int) -> CGWindowID? { p.count > i ? CGWindowID(p[i]) : nil }
+        func pid(of w: CGWindowID) -> pid_t? { Spaces.screenWindows(onScreenOnly: false).first { $0.id == w }?.pid }
+        switch verb {
+        case "state":
+            reply("STATE\n" + store.debugState())
+        case "windows":
+            let name = p.dropFirst().joined(separator: " ")
+            let list = Spaces.screenWindows(onScreenOnly: false).filter { $0.owner == name }
+            let on = Spaces.windowIDsOnScreen()
+            reply("WINDOWS \(name)\n" + list.map { "  \($0.id) \(Self.r($0.bounds)) \(on.contains($0.id) ? "on" : "off")" }.joined(separator: "\n"))
+        case "move":
+            guard let w = id(1), p.count >= 6, let pid = pid(of: w),
+                  let x = Double(p[2]), let y = Double(p[3]), let wd = Double(p[4]), let h = Double(p[5]) else { return reply("bad move") }
+            let ok = Windows.setFrame(pid: pid, windowID: w, to: CGRect(x: x, y: y, width: wd, height: h))
+            reply("move \(w) \(ok)")
+        case "raise":
+            guard let w = id(1), let pid = pid(of: w), let e = Windows.element(pid: pid, windowID: w) else { return reply("bad raise") }
+            Windows.raise(e)
+            if let app = NSRunningApplication(processIdentifier: pid) { Windows.activate(app) }
+            reply("raise \(w)")
+        case "minimize":
+            guard let w = id(1), let pid = pid(of: w), let e = Windows.element(pid: pid, windowID: w) else { return reply("bad minimize") }
+            Windows.setMinimized(e, true)
+            reply("minimize \(w)")
+        case "save":
+            // save <window id in the group> <name…>
+            guard let w = id(1), let g = store.snapGroups.first(where: { $0.members.contains { $0.windowID == w } })
+            else { return reply("no group with \(p.count > 1 ? p[1] : "?")") }
+            store.saveLayout(g)
+            if let e = store.layoutEntries.first { store.rename(e.id, to: p.dropFirst(2).joined(separator: " ")) }
+            reply("saved")
+        case "clicklayout":
+            let name = p.dropFirst().joined(separator: " ")
+            guard let e = store.layoutEntries.first(where: { $0.title == name }) else { return reply("no layout \(name)") }
+            store.clickLayout(e)
+            reply("clicked layout \(name)")
+        case "clickgroup":
+            // clickgroup <a window id in it>
+            guard let w = id(1), let g = store.looseGroups.first(where: { $0.members.contains { $0.windowID == w } })
+            else { return reply("no group card with \(p.count > 1 ? p[1] : "?")") }
+            store.click(g)
+            reply("clicked group \(g.id)")
+        case "removelayout":
+            let name = p.dropFirst().joined(separator: " ")
+            for e in store.layoutEntries where e.title == name { store.remove(e.id) }
+            reply("removed \(name)")
+        default:
+            reply("unknown \(command)")
+        }
+    }
+
+    static func r(_ f: CGRect) -> String { "(\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)))" }
+}

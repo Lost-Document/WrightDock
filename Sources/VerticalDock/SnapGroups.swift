@@ -245,7 +245,8 @@ final class SnapTracker {
         // window as a tiny square for a moment, and it must not look closed.
         let raw = Spaces.screenWindows(onScreenOnly: false).filter { $0.pid != own && apps[$0.pid] != nil }
         let real = Set(Spaces.realWindows(raw).map(\.id))
-        let onScreen = Set(Spaces.screenWindows(onScreenOnly: true).map(\.id))
+        let frontToBack = Spaces.screenWindows(onScreenOnly: true).map(\.id)
+        let onScreen = Set(frontToBack)
         let here = Spaces.activeSpaceID() ?? 0
         let exists = Set(raw.map(\.id))
         let members = Set(committed.joined())
@@ -267,7 +268,12 @@ final class SnapTracker {
         lastSpace = lastSpace.filter { exists.contains($0.key) }
 
         // Windows showing now, plus group members that are put away.
+        // Front to back: only the on-screen list is in stacking order (the
+        // list of every window isn't), and which window covers which
+        // decides who's snapped (BEHAVIOUR.md 3b). Put away windows last.
+        let depth = Dictionary(frontToBack.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         let pool = all.filter { onScreen.contains($0.id) || members.contains($0.id) }
+            .sorted { (depth[$0.id] ?? Int.max) < (depth[$1.id] ?? Int.max) }
             .compactMap { w -> (id: CGWindowID, frame: CGRect, space: UInt64)? in
                 guard let f = lastFrame[w.id], f.width >= 150, f.height >= 100 else { return nil }
                 return (w.id, f, lastSpace[w.id] ?? here)

@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var store: DockStore!
+    private var debug: DebugChannel?
     private var controller: DockPanelController!
     private var switcher: AppSwitcher!
     private var statusItem: NSStatusItem!
@@ -17,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store = DockStore()
+        debug = DebugChannel(store: store)
         controller = DockPanelController(store: store)
         HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { [weak self] in
             self?.controller.toggleSearch()
