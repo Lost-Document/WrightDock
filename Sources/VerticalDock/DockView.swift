@@ -25,6 +25,8 @@ struct DockView: View {
     @EnvironmentObject var store: DockStore
     @ObservedObject private var prefs = Preferences.shared
     @FocusState private var searchFocused: Bool
+    /// Icons mode, narrowed to its icons (see `compactDock`).
+    private var compact: Bool { prefs.docked == .icons && !store.cardShown }
 
     /// Empty space under the list: a drop target and right-click area. Small when
     /// the dock is sized to fit, generous when it fills the screen anyway.
@@ -37,22 +39,23 @@ struct DockView: View {
             // update to draw, so a keyboard-opened dock (the switcher) showed
             // nothing until the next Tab. It keeps its full width even while
             // the window is only a sliver wide, so nothing reflows on open.
+            // Icons mode: the card is always there. Collapsed, it's the same
+            // card cut to its icon edge with the names hidden, so every icon,
+            // folder, divider and running bar stays exactly where it is when
+            // the names appear.
+            let icons = prefs.docked == .icons
+            let compact = icons && !store.cardShown
             card
-                .frame(width: Self.cardWidth)
+                .environment(\.compactDock, compact)
+                .frame(width: compact ? DockPanelController.iconCardWidth : Self.cardWidth)
                 .padding(.leading, Self.edgeGap)
                 .padding(.vertical, prefs.height == .full ? 6 : 0)
-                .opacity(store.cardShown ? 1 : 0)
+                .opacity(store.cardShown || icons ? 1 : 0)
                 .allowsHitTesting(store.expanded)
             // The fade is the whole window's (macOS animates that itself), not
             // SwiftUI's: a SwiftUI animation in this background panel can stall
             // until the next click, leaving the dock open but invisible.
-            if prefs.docked == .icons {
-                IconColumn()
-                    .padding(.leading, Self.edgeGap)
-                    .padding(.vertical, prefs.height == .full ? 6 : 0)
-                    .opacity(store.cardShown ? 0 : 1)
-                    .allowsHitTesting(false) // hovering it opens the full dock
-            } else {
+            if !icons {
                 Capsule()
                     .fill(Color.primary.opacity(0.28))
                     .frame(width: 3, height: 36)
@@ -159,8 +162,8 @@ struct DockView: View {
                 name: r.name,
                 running: true,
                 front: store.isFront(r),
-                icon: prefs.showIcons ? store.icon(for: r) : nil,
-                showsIcon: prefs.showIcons,
+                icon: prefs.iconsShown ? store.icon(for: r) : nil,
+                showsIcon: prefs.iconsShown,
                 trailing: store.folderName(of: r),
                 highlighted: i == store.switcherIndex && store.switcherWindow == nil,
                 hoverable: false,
@@ -185,7 +188,10 @@ struct DockView: View {
                 .font(.system(size: 13))
                 .focused($searchFocused)
                 .onSubmit { store.openSelection() }
-            if store.query.isEmpty {
+                .opacity(compact ? 0 : 1)
+            if compact {
+                EmptyView()
+            } else if store.query.isEmpty {
                 // Once search has the keyboard the shortcut is moot, and the
                 // narrow card needs the room for "Search, or hold ⌥".
                 if !store.panelIsKey { Keycap(text: "⌥Space") }
@@ -237,6 +243,7 @@ struct DockView: View {
             .padding(.trailing, 12)
             .frame(height: 24)
             .padding(.bottom, 2)
+            .opacity(compact ? 0 : 1)
         }
     }
 
@@ -311,6 +318,8 @@ struct DockView: View {
                 Text(unpinning ? "Release to remove from dock" : "Open")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(unpinning ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                    .lineLimit(1)
+                    .opacity(compact ? 0 : 1)
                     .padding(.leading, 18)
                     .padding(.top, 4)
                     .padding(.bottom, 3)
@@ -336,7 +345,7 @@ struct DockView: View {
     @ViewBuilder private var dragGhost: some View {
         if store.isDragging {
             HStack(spacing: 6) {
-                if prefs.showIcons, case .app(let ref)? = ghostApp {
+                if prefs.iconsShown, case .app(let ref)? = ghostApp {
                     Image(nsImage: store.icon(for: ref)).resizable().frame(width: 14, height: 14)
                 }
                 Text(store.dragTitle).font(.system(size: 13, weight: .medium)).lineLimit(1)
@@ -413,6 +422,16 @@ struct DesktopFooter: View {
         .help(cleared ? "Un-minimize the windows Show desktop put away" : "Minimize every window on this desktop")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// True while icons mode shows the dock narrowed to its icons: rows keep
+/// their place and size, and hide their text.
+private struct CompactDockKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var compactDock: Bool {
+        get { self[CompactDockKey.self] }
+        set { self[CompactDockKey.self] = newValue }
     }
 }
 
@@ -521,6 +540,7 @@ struct RowLabel: View {
     /// Small buttons shown at the end of the row while the pointer is on it.
     var hoverButtons: AnyView? = nil
     @ObservedObject private var prefs = Preferences.shared
+    @Environment(\.compactDock) private var compact
     @State private var hovering = false
 
     private var size: TextSize { prefs.textSize }
@@ -562,20 +582,23 @@ struct RowLabel: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1) // the name first; trailing text gives way
+                .opacity(compact ? 0 : 1)
             Spacer(minLength: 4)
-            if let hint {
+            if compact {
+                EmptyView()
+            } else if let hint {
                 Keycap(text: String(hint).uppercased(), prominent: true)
             } else if hovering && hoverable, let hoverButtons {
                 hoverButtons
             }
-            if let trailing {
+            if let trailing, !compact {
                 Text(trailing)
                     .font(.system(size: size.font - 2).monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            if let open = folderOpen {
+            if let open = folderOpen, !compact {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
@@ -637,8 +660,8 @@ struct AppRow: View {
             running: running,
             front: store.isFront(ref),
             dimmed: !running || store.allMinimizedKeys.contains(ref.key),
-            icon: prefs.showIcons ? store.icon(for: ref) : nil,
-            showsIcon: prefs.showIcons,
+            icon: prefs.iconsShown ? store.icon(for: ref) : nil,
+            showsIcon: prefs.iconsShown,
             indent: parentID != nil,
             lineAbove: entryID.map { spot == .before($0) } ?? false,
             lineBelow: below || belowFolder,
@@ -683,7 +706,7 @@ struct FolderRow: View {
         Group {
             if store.renamingID == folder.id {
                 RenameField(initial: folder.title) { store.rename(folder.id, to: $0) }
-                    .padding(.leading, prefs.showIcons ? 42 : 18)
+                    .padding(.leading, prefs.iconsShown ? 42 : 18)
                     .padding(.trailing, 16)
                     .frame(height: prefs.textSize.row)
             } else {
@@ -691,7 +714,7 @@ struct FolderRow: View {
                     name: folder.title,
                     running: folder.children.contains { c in c.app.map { store.isRunning($0) } ?? false },
                     symbol: "folder",
-                    showsIcon: prefs.showIcons,
+                    showsIcon: prefs.iconsShown,
                     folderOpen: folder.isOpen,
                     trailing: "\(folder.children.count)",
                     highlighted: spot == .into(folder.id),
@@ -720,12 +743,25 @@ struct FolderRow: View {
 /// Lighter and indented under the app's name; click one to bring it forward.
 struct WindowRows: View {
     @EnvironmentObject var store: DockStore
+    @Environment(\.compactDock) private var compact
     let ref: AppRef
     let indented: Bool
 
     var body: some View {
         if let windows = store.windowsByApp[ref.key] {
-            ForEach(windows) { WindowRow(window: $0, indented: indented) }
+            ForEach(windows) { w in
+                WindowRow(window: w, indented: indented)
+                    // Narrowed to icons: a faint mark per window, same height.
+                    .opacity(compact ? 0 : 1)
+                    .overlay(alignment: .leading) {
+                        if compact {
+                            Capsule()
+                                .fill(Color.primary.opacity(w.minimized ? 0.12 : 0.22))
+                                .frame(width: 8, height: 2)
+                                .padding(.leading, 18 + 6)
+                        }
+                    }
+            }
         }
     }
 }
@@ -739,7 +775,7 @@ struct WindowRow: View {
 
     /// Lines up with the app's name above, then steps in a little further.
     private var leading: CGFloat {
-        12 + (indented ? 20 : 0) + (prefs.showIcons ? prefs.textSize.icon + 8 : 0) + 10
+        12 + (indented ? 20 : 0) + (prefs.iconsShown ? prefs.textSize.icon + 8 : 0) + 10
     }
 
     var body: some View {
@@ -803,97 +839,13 @@ struct SwitcherWindowRow: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(.leading, 12 + (prefs.showIcons ? prefs.textSize.icon + 8 : 0) + 10)
+        .padding(.leading, 12 + (prefs.iconsShown ? prefs.textSize.icon + 8 : 0) + 10)
         .padding(.trailing, 10)
         .frame(height: prefs.textSize.row - 6)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .fill(selected ? Color.accentColor.opacity(0.18) : .clear))
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
-    }
-}
-
-/// Icons mode, collapsed: the dock as a column of icons, in the same order
-/// as the names (pinned, then Open). Hovering it opens the full dock.
-struct IconColumn: View {
-    @EnvironmentObject var store: DockStore
-    @ObservedObject private var prefs = Preferences.shared
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DockView.cornerRadius, style: .continuous)
-        let open = store.openNotInDock
-        VStack(spacing: 1) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(height: DockView.headerHeight)
-            ForEach(store.entries) { entry in
-                if entry.isDivider {
-                    line
-                } else if entry.isFolder {
-                    Image(systemName: entry.isOpen ? "folder" : "folder.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .frame(height: prefs.textSize.row)
-                    if entry.isOpen {
-                        ForEach(entry.children) { child in
-                            if let app = child.app { IconCell(ref: app) }
-                        }
-                    }
-                } else if let app = entry.app {
-                    IconCell(ref: app)
-                }
-            }
-            if !open.isEmpty {
-                line
-                ForEach(open, id: \.key) { IconCell(ref: $0) }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(width: DockPanelController.iconCardWidth)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(VisualEffectBackground(cornerRadius: DockView.cornerRadius))
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
-        .clipShape(shape)
-    }
-
-    private var line: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.12))
-            .frame(width: 16, height: 0.5)
-            .frame(height: 9)
-    }
-}
-
-/// One app in the icon column: greyed when not running, with the same
-/// running bar as the named rows.
-struct IconCell: View {
-    @EnvironmentObject var store: DockStore
-    @ObservedObject private var prefs = Preferences.shared
-    let ref: AppRef
-
-    var body: some View {
-        let running = store.isRunning(ref)
-        let front = store.isFront(ref)
-        Image(nsImage: store.icon(for: ref))
-            .resizable()
-            .interpolation(.high)
-            .frame(width: prefs.textSize.icon, height: prefs.textSize.icon)
-            .opacity(running && !store.allMinimizedKeys.contains(ref.key) ? 1 : 0.55)
-            .frame(maxWidth: .infinity)
-            .frame(height: prefs.textSize.row)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(front ? Color.primary.opacity(0.08) : .clear)
-                .padding(.horizontal, 4))
-            .overlay(alignment: .leading) {
-                if running {
-                    Capsule()
-                        .fill(front ? Color.primary : Color.primary.opacity(0.35))
-                        .frame(width: 3, height: front ? 14 : 10)
-                        .padding(.leading, 2)
-                }
-            }
-            .help(ref.name)
     }
 }
 
@@ -928,6 +880,7 @@ struct DividerRow: View {
     @EnvironmentObject var store: DockStore
     @ObservedObject private var prefs = Preferences.shared
     let divider: DockEntry
+    @Environment(\.compactDock) private var compact
 
     var body: some View {
         let spot = store.dropSpot
@@ -945,6 +898,8 @@ struct DividerRow: View {
                             .font(.system(size: prefs.textSize.font - 2, weight: .medium))
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
+                            .opacity(compact ? 0 : 1)
+                            .frame(width: compact ? 0 : nil)
                     }
                     Rectangle()
                         .fill(Color.primary.opacity(0.1))
@@ -983,8 +938,8 @@ struct ResultRow: View {
             name: ref.name,
             running: store.isRunning(ref),
             front: store.isFront(ref),
-            icon: prefs.showIcons ? store.icon(for: ref) : nil,
-            showsIcon: prefs.showIcons,
+            icon: prefs.iconsShown ? store.icon(for: ref) : nil,
+            showsIcon: prefs.iconsShown,
             trailing: store.folderName(of: ref),
             highlighted: selected,
             match: store.query

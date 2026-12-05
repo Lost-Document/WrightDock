@@ -124,6 +124,8 @@ final class Preferences: ObservableObject {
     @Published var showIcons: Bool {
         didSet { UserDefaults.standard.set(showIcons, forKey: Key.showIcons) }
     }
+    /// Icons mode is built from icons, so it always shows them.
+    var iconsShown: Bool { showIcons || docked == .icons }
 
     @Published var visibility: DockMode {
         didSet { UserDefaults.standard.set(visibility.rawValue, forKey: Key.visibility) }
@@ -242,8 +244,11 @@ struct PreferencesView: View {
 
                 Toggle(isOn: $prefs.showIcons) {
                     Text("Show app icons")
-                    Text("Small icons before each name, the same size as the text.")
+                    Text(prefs.docked == .icons
+                         ? "Always on in icons mode."
+                         : "Small icons before each name, the same size as the text.")
                 }
+                .disabled(prefs.docked == .icons)
             }
 
             Section {
