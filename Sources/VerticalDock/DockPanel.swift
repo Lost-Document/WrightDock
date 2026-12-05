@@ -59,9 +59,9 @@ final class DockPanelController {
     static let width: CGFloat = DockView.edgeGap + DockView.cardWidth + DockView.outerTrailing
     static let peekWidth: CGFloat = 8
     /// The icon column's card, in icons mode: an icon with room either side.
-    /// The dock's own rows, cut to their icon edge: the running bar and icon
-    /// (18pt in), then the same 12pt to the card's edge.
-    static var iconCardWidth: CGFloat { Preferences.shared.textSize.icon + 30 }
+    /// The dock's own rows, cut to their icon edge: icons sit 18pt in, so the
+    /// same 18pt after them centers every icon in the column.
+    static var iconCardWidth: CGFloat { Preferences.shared.textSize.icon + 36 }
     static var iconWidth: CGFloat { DockView.edgeGap + iconCardWidth + DockView.outerTrailing }
     /// Width when collapsed: the icon column, or the thin edge strip.
     static var collapsedWidth: CGFloat { Preferences.shared.docked == .icons ? iconWidth : peekWidth }

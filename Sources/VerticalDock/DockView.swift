@@ -180,6 +180,7 @@ struct DockView: View {
 
     private var searchField: some View {
         HStack(spacing: 6) {
+            if compact { Spacer(minLength: 0) }
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -189,8 +190,9 @@ struct DockView: View {
                 .focused($searchFocused)
                 .onSubmit { store.openSelection() }
                 .opacity(compact ? 0 : 1)
+                .frame(width: compact ? 0 : nil)
             if compact {
-                EmptyView()
+                Spacer(minLength: 0)
             } else if store.query.isEmpty {
                 // Once search has the keyboard the shortcut is moot, and the
                 // narrow card needs the room for "Search, or hold ⌥".
@@ -205,12 +207,19 @@ struct DockView: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, compact ? 0 : 9)
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-        .padding(.horizontal, 8)
+        .padding(.horizontal, compact ? 10 : 8)
         .padding(.top, 8)
         .padding(.bottom, 6)
+    }
+
+    /// A short centered line: what a hidden heading becomes when narrowed.
+    private var compactRule: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(width: 16, height: 1)
     }
 
     // MARK: Dock list
@@ -218,7 +227,19 @@ struct DockView: View {
     /// "Desktop 1 2 3" with the one you're on highlighted, when there's more
     /// than one. It labels whose pinned apps are listed below.
     @ViewBuilder private var spacesRow: some View {
-        if store.desktops.count > 1 {
+        if store.desktops.count > 1 && compact {
+            // Narrowed: one dot per desktop, the one you're on filled.
+            HStack(spacing: 4) {
+                ForEach(store.desktops, id: \.self) { key in
+                    Circle()
+                        .fill(Color.primary.opacity(key == store.currentDesktop ? 0.55 : 0.18))
+                        .frame(width: 4, height: 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 24)
+            .padding(.bottom, 2)
+        } else if store.desktops.count > 1 {
             HStack(spacing: 4) {
                 Text("Desktop")
                     .font(.system(size: 11, weight: .medium))
@@ -243,7 +264,6 @@ struct DockView: View {
             .padding(.trailing, 12)
             .frame(height: 24)
             .padding(.bottom, 2)
-            .opacity(compact ? 0 : 1)
         }
     }
 
@@ -323,6 +343,9 @@ struct DockView: View {
                     .padding(.leading, 18)
                     .padding(.top, 4)
                     .padding(.bottom, 3)
+                    // Narrowed: the heading's row holds a short line instead.
+                    .frame(maxWidth: compact ? .infinity : nil, alignment: .leading)
+                    .overlay { if compact { compactRule } }
                 ForEach(open, id: \.key) { r in
                     AppRow(ref: r, entryID: nil, parentID: nil, isLastChild: false)
                     WindowRows(ref: r, indented: false)
@@ -388,20 +411,24 @@ struct DockView: View {
 /// the whole strip is the target.
 struct DesktopFooter: View {
     @EnvironmentObject var store: DockStore
+    @Environment(\.compactDock) private var compact
     @State private var hovering = false
 
     var body: some View {
         let cleared = store.desktopCleared
         HStack(spacing: 6) {
+            if compact { Spacer(minLength: 0) }
             Image(systemName: cleared ? "macwindow.on.rectangle" : "menubar.dock.rectangle")
                 .font(.system(size: 10, weight: .medium))
-            Text(cleared ? "Bring windows back" : "Show desktop")
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
+            if !compact {
+                Text(cleared ? "Bring windows back" : "Show desktop")
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
             Spacer(minLength: 0)
         }
         .foregroundStyle(hovering || cleared ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-        .padding(.leading, 10)
+        .padding(.leading, compact ? 0 : 10)
         .frame(height: 24)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -564,7 +591,8 @@ struct RowLabel: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if indent { Color.clear.frame(width: 12, height: 1) }
+            // Narrowed, everything shares one column: no folder indent.
+            if indent && !compact { Color.clear.frame(width: 12, height: 1) }
             if showsIcon {
                 Group {
                     if let icon {
@@ -753,12 +781,11 @@ struct WindowRows: View {
                 WindowRow(window: w, indented: indented)
                     // Narrowed to icons: a faint mark per window, same height.
                     .opacity(compact ? 0 : 1)
-                    .overlay(alignment: .leading) {
+                    .overlay {
                         if compact {
                             Capsule()
-                                .fill(Color.primary.opacity(w.minimized ? 0.12 : 0.22))
+                                .fill(Color.primary.opacity(w.minimized ? 0.12 : 0.25))
                                 .frame(width: 8, height: 2)
-                                .padding(.leading, 18 + 6)
                         }
                     }
             }
@@ -902,11 +929,12 @@ struct DividerRow: View {
                             .frame(width: compact ? 0 : nil)
                     }
                     Rectangle()
-                        .fill(Color.primary.opacity(0.1))
-                        .frame(height: 1)
+                        .fill(Color.primary.opacity(compact ? 0.12 : 0.1))
+                        .frame(width: compact ? 16 : nil, height: 1)
                 }
-                .padding(.leading, 18)
-                .padding(.trailing, 16)
+                // Narrowed: a short line centered under the icons.
+                .padding(.leading, compact ? 0 : 18)
+                .padding(.trailing, compact ? 0 : 16)
                 .frame(maxWidth: .infinity)
                 .frame(height: label == nil ? 13 : prefs.textSize.row - 4)
                 .contentShape(Rectangle())
