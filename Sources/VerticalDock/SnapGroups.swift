@@ -114,8 +114,10 @@ struct SnapGroup: Identifiable, Equatable {
     let members: [Member]
     /// All of its windows are put away (minimized, or their app hidden).
     let minimized: Bool
+    /// A remembered group's own id, kept as its windows change.
+    var key: String? = nil
 
-    var id: String { members.map { String($0.windowID) }.joined(separator: "-") }
+    var id: String { key ?? members.map { String($0.windowID) }.joined(separator: "-") }
     var apps: [AppRef] {
         var seen = Set<String>()
         return members.map(\.app).filter { seen.insert($0.key).inserted }
@@ -176,6 +178,9 @@ final class SnapTracker {
             return SnapGroup.Member(windowID: id, pid: pid, app: app, frame: frame)
         }
     }
+
+    /// Where each window showing now is (steady frames, as for groups).
+    var currentFrames: [CGWindowID: CGRect] { lastFrame.filter { lastOnScreen.contains($0.key) } }
 
     /// Showing on screen at the last check (not minimized, hidden or elsewhere).
     func isShowing(_ id: CGWindowID) -> Bool { lastOnScreen.contains(id) }

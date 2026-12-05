@@ -35,11 +35,15 @@ enum SelfTest {
     // MARK: docs/BEHAVIOUR.md rules 1 and 4
 
     private static func ownership(_ c: inout Checker) {
-        // Windows: 1 and 4 are Zen's, 2 Obsidian's, 3 Mail's.
+        // Windows: 1 and 4 are Zen's, 2 Obsidian's, 3 Mail's. "Work" (L) is
+        // Zen | Obsidian; Mail gets snapped over Obsidian's half.
         let zen = "zen", notes = "notes", mail = "mail"
         let L = UUID(), M = UUID()
         let now = Date()
         let old = now.addingTimeInterval(-60)
+        let leftHalf = CGRect(x: 66, y: 30, width: 687, height: 870)
+        let rightHalf = CGRect(x: 753, y: 30, width: 687, height: 870)
+        let elsewhere = CGRect(x: 300, y: 200, width: 600, height: 500)
         func input(_ change: (inout Ownership.Input) -> Void) -> Ownership.Input {
             var i = Ownership.Input()
             i.layouts = [L, M]
@@ -47,79 +51,94 @@ enum SelfTest {
             i.appOf = [1: zen, 4: zen, 2: notes, 3: mail]
             i.exists = [1, 2, 3, 4]
             i.here = [1, 2, 3, 4]
+            i.current = [1: leftHalf, 2: rightHalf, 3: rightHalf, 4: elsewhere]
             i.now = now
             change(&i)
             return i
         }
-        let g13 = Ownership.Group(id: "1-3", windows: [1, 3])
-        let g12 = Ownership.Group(id: "1-2", windows: [1, 2])
-        let g23 = Ownership.Group(id: "2-3", windows: [2, 3])
+        func snapped(_ ids: [CGWindowID], _ frames: [CGRect]) -> Ownership.Group {
+            Ownership.Group(id: ids.map(String.init).joined(separator: "-"), windows: ids,
+                            frames: Dictionary(uniqueKeysWithValues: zip(ids, frames)))
+        }
+        let zenMail = snapped([1, 3], [leftHalf, rightHalf])
+        let zenNotes = snapped([1, 2], [leftHalf, rightHalf])
+        let keptZenMail = Ownership.Kept(id: "1-3", windows: [1, 3], frames: [1: leftHalf, 3: rightHalf])
+        let work = [L: Ownership.OpenLayout(id: L, slots: [0: 1, 1: 2], frames: [1: leftHalf, 2: rightHalf], since: old)]
 
         // Rule 1
-        var o = Ownership.compose(input { $0.groups = [g13] })
-        c.equal(o.looseGroups, ["1-3"], "1: a group is shown as its own card")
-        c.equal(o.owned, [1, 3], "1: its windows are at home there")
-        c.expect(!o.hiddenApps.contains(zen), "1b: an app with a window outside the group keeps its row")
-        c.expect(o.hiddenApps.contains(mail), "1b: an app whose only window is grouped steps aside")
+        var o = Ownership.compose(input { $0.snapped = [zenMail] })
+        c.equal(o.looseGroups, ["1-3"], "1: windows snapped together are a group card")
+        c.expect(!o.hiddenApps.contains(zen), "1b: an app with a window outside every arrangement keeps its row")
+        c.expect(o.hiddenApps.contains(mail), "1b: an app whose only window is in an arrangement steps aside")
         o = Ownership.compose(input { _ in })
-        c.equal(o.hiddenApps, [], "1c: with no groups, every app is back in its row")
-        o = Ownership.compose(input { $0.groups = [g13]; $0.appWindows[mail] = nil })
-        c.expect(o.hiddenApps.contains(mail), "1b: an app whose windows aren't known yet steps aside for its grouped one")
+        c.equal(o.hiddenApps, [], "1c: with no arrangements, every app is in its row")
 
-        // Rule 4
-        o = Ownership.compose(input { $0.groups = [g12]; $0.arranged = [L: [0: 1, 1: 2]] })
-        c.equal(o.cards[L], [1, 2], "4b: a group arranged as a layout opens it")
-        c.equal(o.looseGroups, [], "4c: a group that's only the layout's windows is the layout, shown once")
-        c.expect(o.hiddenApps.contains(notes) && !o.hiddenApps.contains(zen), "4c: …and its apps step aside by rule 1b")
+        // Rule 4: opening
+        o = Ownership.compose(input { $0.snapped = [zenNotes]; $0.arranged = [L: [0: 1, 1: 2]] })
+        c.equal(o.cards[L], [1, 2], "4b: windows arranged as a layout open it")
+        c.equal(o.looseGroups, [], "1d: …and the group that's only its windows is the layout, shown once")
 
-        let openL = [L: Ownership.OpenLayout(id: L, slots: [0: 1, 1: 2], since: old)]
-        // Mail (3) snapped over Obsidian's (2) half: Zen (1) and Mail group.
-        let g13here = Ownership.Group(id: "1-3", windows: [1, 3])
-        o = Ownership.compose(input { $0.open = openL; $0.groups = [g13here] })
-        c.equal(o.cards[L], [1, 2], "1: a layout window that joins another window keeps the layout open, with its own windows")
-        c.equal(o.looseGroups, ["1-3"], "1: …and that group is its own card, sharing the window")
-        c.expect(o.hiddenApps.contains(mail) && o.hiddenApps.contains(notes), "1b: …all three apps' windows are at home in cards")
-        c.equal(o.open[L]?.windows, [1, 2], "4b: the joined window doesn't become the layout's own")
+        // The hybrid: Work open, Mail snapped over Obsidian's half.
+        o = Ownership.compose(input { $0.open = work; $0.snapped = [zenMail] })
+        c.equal(o.cards[L], [1, 2], "1: a layout stays open when one of its windows is snapped with another app")
+        c.equal(o.looseGroups, ["1-3"], "1: …and that group is a card too, sharing Zen")
+        c.expect(o.hiddenApps.isSuperset(of: [mail, notes]), "1b: …every window is in an arrangement")
+        c.equal(o.open[L]?.frames, [1: leftHalf, 2: rightHalf], "4d: …and Work still remembers its own arrangement")
 
-        // 4g: remembers its arrangement while snapped by itself.
-        let moved: [CGWindowID: CGRect] = [1: CGRect(x: 0, y: 0, width: 900, height: 800), 2: CGRect(x: 900, y: 0, width: 500, height: 800)]
-        o = Ownership.compose(input { $0.open = openL; $0.groups = [Ownership.Group(id: "1-2", windows: [1, 2], frames: moved)] })
-        c.equal(o.open[L]?.frames, moved, "4g: a layout snapped by itself remembers where its windows are now")
-        var remembered = openL
-        remembered[L]!.frames = moved
-        o = Ownership.compose(input {
-            $0.open = remembered
-            $0.groups = [Ownership.Group(id: "1-3", windows: [1, 3], frames: [1: .zero, 3: .zero])]
-        })
-        c.equal(o.open[L]?.frames, moved, "4g: …and keeps that while one of them is in another group")
+        // Switching back to Work: Obsidian in front again, Mail covered where the group had it.
+        o = Ownership.compose(input { $0.open = work; $0.kept = [keptZenMail]; $0.snapped = [zenNotes] })
+        c.equal(o.cards[L], [1, 2], "2b: after switching back to Work, Work is open")
+        c.equal(o.looseGroups, ["1-3"], "3e: …and the Zen | Mail group stays, Mail covered where the group had it")
 
-        o = Ownership.compose(input { $0.open = openL })
-        c.equal(o.cards[L], nil, "4d: none of its windows snapped to anything: it closes")
-        c.equal(o.open[L], nil, "4d: …and is forgotten")
-        o = Ownership.compose(input { $0.open = [L: Ownership.OpenLayout(id: L, slots: [0: 1, 1: 2], since: now)] })
-        c.equal(o.cards[L], [1, 2], "4d: just opened, it waits for its group to be noticed")
-        o = Ownership.compose(input { $0.open = openL; $0.groups = [g12]; $0.exists = [3, 4] })
-        c.equal(o.open[L], nil, "4d: its windows all closed: it closes")
+        // Taking things apart.
+        o = Ownership.compose(input { $0.open = work; $0.kept = [keptZenMail]; $0.snapped = [zenNotes]; $0.current[3] = elsewhere })
+        c.equal(o.looseGroups, [], "3f: Mail dragged somewhere loose ends its group")
+        c.expect(o.cards[L] != nil, "3f: …but not Work, whose windows are still in place")
+        o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.current[3] = elsewhere; $0.mouseDown = true })
+        c.equal(o.looseGroups, ["1-3"], "3c: nothing ends while a window is being dragged")
+        o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.current[3] = elsewhere; $0.holdUntil = now.addingTimeInterval(1) })
+        c.equal(o.looseGroups, ["1-3"], "4g: nothing ends just after an arrangement is brought back")
+        o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.current[3] = elsewhere; $0.away = [3] })
+        c.equal(o.looseGroups, ["1-3"], "3e: a minimized window keeps its group")
+        o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.exists = [1, 2, 4] })
+        c.equal(o.looseGroups, [], "3f: a group ends when one of its windows closes")
+        o = Ownership.compose(input { $0.open = work; $0.current[2] = elsewhere })
+        c.equal(o.open[L], nil, "4e: a layout window dragged somewhere loose closes the layout")
+        o = Ownership.compose(input { $0.open = work; $0.current[2] = elsewhere; $0.snapped = [snapped([2, 4], [elsewhere, leftHalf])] })
+        c.expect(o.open[L] != nil, "4e: …but not if it was snapped into something else")
+        o = Ownership.compose(input { $0.open = work; $0.exists = [1, 3, 4] })
+        c.equal(o.cards[L], [1], "4e: a closed layout window just leaves its card")
+        o = Ownership.compose(input { $0.open = work; $0.exists = [3, 4] })
+        c.equal(o.open[L], nil, "4e: all its windows closed: it closes")
 
-        o = Ownership.compose(input { $0.open = openL; $0.groups = []; $0.here = [3, 4] })
-        c.equal(o.cards[L], nil, "4e: on another desktop it has no card here")
-        c.expect(o.open[L] != nil, "4e: …but stays open")
+        // Remembering.
+        let wider = snapped([1, 3], [CGRect(x: 66, y: 30, width: 900, height: 870), CGRect(x: 966, y: 30, width: 474, height: 870)])
+        o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.snapped = [wider]; $0.current = [1: wider.frames[1]!, 3: wider.frames[3]!] })
+        c.equal(o.kept.first?.frames, wider.frames, "3d: a group follows a resize at its seam")
+        let three = snapped([4, 1, 3], [elsewhere, leftHalf, rightHalf])
+        o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.snapped = [three] })
+        c.equal(o.kept.map(\.id), ["1-3"], "3d: a third window snapping on makes the group bigger, not another one")
+        c.equal(o.kept.first?.windows, [4, 1, 3], "3d: …holding all three")
+        let movedWork = snapped([1, 2], [wider.frames[1]!, wider.frames[3]!])
+        o = Ownership.compose(input { $0.open = work; $0.snapped = [movedWork]; $0.current = [1: wider.frames[1]!, 2: wider.frames[3]!] })
+        c.equal(o.open[L]?.frames, movedWork.frames, "4d: an open layout follows a resize at its seam")
 
-        o = Ownership.compose(input { $0.groups = [g12]; $0.arranged = [L: [0: 1, 1: 2]]; $0.closedByHand = [L] })
+        // Elsewhere, by hand, gone.
+        o = Ownership.compose(input { $0.open = work; $0.here = [3, 4] })
+        c.equal(o.cards[L], nil, "4f: on another desktop it has no card here")
+        c.expect(o.open[L] != nil, "4f: …but stays open")
+        o = Ownership.compose(input { $0.snapped = [zenNotes]; $0.arranged = [L: [0: 1, 1: 2]]; $0.closedByHand = [L] })
         c.equal(o.cards[L], nil, "4f: closed by hand while still arranged, it stays closed")
         c.equal(o.looseGroups, ["1-2"], "4f: …and its windows show as a plain group")
-        o = Ownership.compose(input { $0.groups = []; $0.closedByHand = [L] })
+        o = Ownership.compose(input { $0.closedByHand = [L] })
         c.equal(o.closedByHand, [], "4f: once its windows are apart, it can open again")
-
         o = Ownership.compose(input {
-            $0.open = [L: openL[L]!, M: Ownership.OpenLayout(id: M, slots: [0: 1, 1: 3], since: old)]
-            $0.groups = [g12, g13]
+            $0.open = [L: work[L]!, M: Ownership.OpenLayout(id: M, slots: [0: 1, 1: 3], since: old)]
+            $0.snapped = [zenNotes]
         })
-        c.expect(Set(o.cards[L] ?? []).isDisjoint(with: o.cards[M] ?? []), "1: a window is in one layout only, even if two want it")
-
-        o = Ownership.compose(input { $0.layouts = [M]; $0.open = openL; $0.groups = [g12] })
+        c.expect(Set(o.cards[L] ?? []).isDisjoint(with: o.cards[M] ?? []), "1: a window is in one layout's card only, even if two want it")
+        o = Ownership.compose(input { $0.layouts = [M]; $0.open = work })
         c.equal(o.open[L], nil, "a removed layout is no longer open")
-        _ = g23
     }
 
     // MARK: Helpers

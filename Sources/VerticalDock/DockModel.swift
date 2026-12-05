@@ -879,21 +879,43 @@ final class DockStore: ObservableObject {
         defer { collapseAfterChoice() }
 
         let own = ProcessInfo.processInfo.processIdentifier
-        let topmost = Spaces.realWindows(Spaces.screenWindows())
+        let topmost = Array(Spaces.realWindows(Spaces.screenWindows())
             .filter { $0.pid != own && $0.alpha > 0.01 }
-            .prefix(ids.count)
-        if !g.minimized && Set(topmost.map(\.id)) == ids {
+            .prefix(ids.count))
+        // Already in front and in place: only the keyboard moves.
+        let inPlace = g.members.allSatisfy { m in
+            topmost.first { $0.id == m.windowID }.map { Ownership.near($0.bounds, m.frame) } ?? false
+        }
+        if !g.minimized && Set(topmost.map(\.id)) == ids && inPlace {
             if frontPID != last { Windows.bringForward(pid: last) }
             return
         }
 
+        // Back as it was (BEHAVIOUR.md 2b): out of the Dock, back in place, forward.
+        holdArrangements()
         let members = g.members
+        let away = Set(members.filter { !snaps.isShowing($0.windowID) }.map(\.windowID))
         DispatchQueue.global(qos: .userInteractive).async {
-            let found = members.compactMap { m in Windows.element(pid: m.pid, windowID: m.windowID).map { (pid: m.pid, window: $0) } }
-            found.forEach { Windows.setMinimized($0.window, false) }
+            let found = members.compactMap { m in
+                Windows.element(pid: m.pid, windowID: m.windowID).map { (member: m, pid: m.pid, window: $0) }
+            }
+            found.filter { away.contains($0.member.windowID) }.forEach { Windows.setMinimized($0.window, false) }
+            if !away.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
+            var moved: [(CGWindowID, CGRect)] = []
+            for f in found where f.member.frame.width > 0 {
+                let now = Windows.frame(pid: f.pid, windowID: f.member.windowID)
+                if now != f.member.frame {
+                    Windows.setFrame(f.window, to: f.member.frame)
+                    moved.append((f.member.windowID, f.member.frame))
+                }
+            }
+            let raise = found.map { (pid: $0.pid, window: $0.window) }
             Task { @MainActor [weak self] in
-                self?.raiseTogether(found, last: last)
-                self?.recheckGroupsSoon()
+                guard let self else { return }
+                for (id, frame) in moved { self.snaps.note(id, frame: frame) }
+                self.holdArrangements()
+                self.raiseTogether(raise, last: last)
+                self.recheckGroupsSoon()
             }
         }
     }
@@ -952,6 +974,12 @@ final class DockStore: ObservableObject {
 
     private var openLayouts: [UUID: Ownership.OpenLayout] = [:]
     private var closedByHand: Set<UUID> = []
+    /// Groups remembered once formed (BEHAVIOUR.md 3d).
+    private var keptGroups: [Ownership.Kept] = []
+    /// Just after bringing an arrangement back, nothing ends (4g).
+    private var arrangementsHoldUntil = Date.distantPast
+
+    private func holdArrangements() { arrangementsHoldUntil = Date().addingTimeInterval(2.5) }
 
     /// Each open layout as one card, in the layout's place (rule 4c).
     @Published private(set) var layoutCards: [UUID: SnapGroup] = [:]
@@ -990,7 +1018,11 @@ final class DockStore: ObservableObject {
                 if let slots = Layouts.assign(e.layout!, windows: windows, area: area) { input.arranged[e.id] = slots; break }
             }
         }
-        input.groups = snapGroups.map { g in
+        input.kept = keptGroups
+        input.holdUntil = arrangementsHoldUntil
+        input.mouseDown = NSEvent.pressedMouseButtons != 0
+        input.current = snaps.currentFrames
+        input.snapped = snapGroups.map { g in
             Ownership.Group(id: g.id, windows: g.members.map(\.windowID),
                             frames: Dictionary(g.members.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a }))
         }
@@ -1007,16 +1039,17 @@ final class DockStore: ObservableObject {
         // Windows in groups and open layouts: whose, and where.
         var members: [CGWindowID: SnapGroup.Member] = [:]
         for g in snapGroups { for m in g.members { members[m.windowID] = m } }
-        for o in openLayouts.values {
-            for m in snaps.members(o.windows) where members[m.windowID] == nil { members[m.windowID] = m }
-        }
+        let interest = openLayouts.values.flatMap(\.windows) + keptGroups.flatMap(\.windows)
+        for m in snaps.members(interest) where members[m.windowID] == nil { members[m.windowID] = m }
         input.appOf = members.mapValues(\.app.key)
         input.exists = Set(members.keys)
         input.here = Set(members.keys.filter(snaps.isOnThisSpace))
+        input.away = Set(members.keys.filter { !snaps.isShowing($0) })
 
         let out = Ownership.compose(input)
         openLayouts = out.open
         closedByHand = out.closedByHand
+        keptGroups = out.kept
         ownedWindows = out.owned
 
         var cards: [UUID: SnapGroup] = [:]
@@ -1025,7 +1058,16 @@ final class DockStore: ObservableObject {
             cards[id] = SnapGroup(members: list, minimized: list.allSatisfy { !snaps.isShowing($0.windowID) })
         }
         if cards != layoutCards { layoutCards = cards }
-        let loose = out.looseGroups.compactMap { id in snapGroups.first { $0.id == id } }
+        // Each remembered group, drawn where it puts its windows.
+        let loose = out.looseGroups.compactMap { id -> SnapGroup? in
+            guard let k = out.kept.first(where: { $0.id == id }) else { return nil }
+            let list = k.windows.filter(input.here.contains).compactMap { w -> SnapGroup.Member? in
+                guard let m = members[w] else { return nil }
+                return SnapGroup.Member(windowID: w, pid: m.pid, app: m.app, frame: k.frames[w] ?? m.frame)
+            }
+            guard !list.isEmpty else { return nil }
+            return SnapGroup(members: list, minimized: list.allSatisfy { !snaps.isShowing($0.windowID) }, key: k.id)
+        }
         if loose != looseGroups { looseGroups = loose }
         if out.hiddenApps != groupedKeys { groupedKeys = out.hiddenApps }
         showFreeWindows()
@@ -1084,6 +1126,7 @@ final class DockStore: ObservableObject {
             run.prefer = o.slots
             run.frames = o.frames
         }
+        holdArrangements()
         placeLayout(run)
         collapseAfterChoice()
     }
@@ -1191,8 +1234,10 @@ final class DockStore: ObservableObject {
             down.forEach { Windows.setMinimized($0.window.element, false) }
             if !down.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
             for p in picked {
-                Windows.setFrame(p.window.element, to: target(p.slot, p.window))
+                let spot = target(p.slot, p.window)
+                Windows.setFrame(p.window.element, to: spot)
                 run.placed[p.slot] = (p.window, run.look)
+                run.frames[p.window.id] = spot
             }
             // …and again a moment later, in case it was still settling.
             if !down.isEmpty {
@@ -1282,7 +1327,12 @@ final class DockStore: ObservableObject {
     }
 
     /// Splits a group by hand. It stays apart until its windows move apart.
-    func ungroup(_ g: SnapGroup) { snaps.ungroup(g) }
+    func ungroup(_ g: SnapGroup) {
+        let ids = Set(g.members.map(\.windowID))
+        keptGroups.removeAll { Set($0.windows) == ids || $0.id == g.id }
+        snaps.ungroup(g)
+        recompose()
+    }
 
     // MARK: Installed apps and search
 

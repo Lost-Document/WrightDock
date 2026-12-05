@@ -6,6 +6,7 @@ import CoreGraphics
 /// Pure, so every rule can be checked without real windows; the store feeds
 /// it and the views draw what it returns.
 enum Ownership {
+    /// Windows snapped together right now, as the window watcher sees them.
     struct Group: Equatable {
         let id: String
         let windows: [CGWindowID]
@@ -13,14 +14,20 @@ enum Ownership {
         var frames: [CGWindowID: CGRect] = [:]
     }
 
+    /// A group once formed: remembered until its windows are taken apart (3d–3f).
+    struct Kept: Equatable {
+        let id: String
+        var windows: [CGWindowID]
+        var frames: [CGWindowID: CGRect]
+    }
+
     struct OpenLayout: Equatable {
         let id: UUID
         /// Which window fills each of the layout's slots.
         var slots: [Int: CGWindowID]
-        /// The last arrangement while its windows were snapped by themselves
-        /// (4g): bringing it back puts them there.
+        /// Where its windows go when it's brought back (4d).
         var frames: [CGWindowID: CGRect] = [:]
-        /// When it opened: its group is given a few seconds to be noticed.
+        /// When it opened.
         var since: Date
 
         /// Its windows, in slot order.
@@ -36,39 +43,65 @@ enum Ownership {
         var closedByHand: Set<UUID> = []
         /// Groups arranged exactly as a saved layout is: slot to window (4b).
         var arranged: [UUID: [Int: CGWindowID]] = [:]
-        var groups: [Group] = []
+        /// Snapped right now.
+        var snapped: [Group] = []
+        /// Groups remembered so far.
+        var kept: [Kept] = []
         /// Each app's windows on this desktop, where known. An app missing
-        /// here has its windows counted from groups and layouts only.
+        /// here has its windows counted from arrangements only.
         var appWindows: [String: [CGWindowID]] = [:]
-        /// Whose window each is, for windows in groups and open layouts.
+        /// Whose window each is, for windows in arrangements.
         var appOf: [CGWindowID: String] = [:]
         /// Windows that still exist, anywhere.
         var exists: Set<CGWindowID> = []
         /// Windows on the desktop in front (minimized: where last seen).
         var here: Set<CGWindowID> = []
+        /// Where windows showing now are.
+        var current: [CGWindowID: CGRect] = [:]
+        /// Minimized, or their app hidden.
+        var away: Set<CGWindowID> = []
+        /// Nothing ends before this (4g), nor while a mouse button is down.
+        var holdUntil = Date.distantPast
+        var mouseDown = false
         var now = Date()
     }
 
     struct Output: Equatable {
         /// Open layouts' cards: their own windows here (4c).
         var cards: [UUID: [CGWindowID]] = [:]
-        /// Groups shown as their own card: all but those that are a layout.
+        /// Remembered groups to show as cards, by id.
         var looseGroups: [String] = []
-        /// Windows at home in a card.
+        /// Windows in an arrangement shown here.
         var owned: Set<CGWindowID> = []
-        /// Apps whose every window here is in a card: their rows step aside.
+        /// Apps whose every window here is in an arrangement: their rows step aside.
         var hiddenApps: Set<String> = []
-        /// What's open now, and what stays closed by hand, for next time.
+        /// For next time.
         var open: [UUID: OpenLayout] = [:]
         var closedByHand: Set<UUID> = []
+        var kept: [Kept] = []
     }
 
-    static let settleTime: TimeInterval = 4
+    /// How far a window can be from where an arrangement put it and still
+    /// count as there.
+    static let tolerance: CGFloat = 12
+
+    static func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
+            && abs(a.maxX - b.maxX) <= tolerance && abs(a.maxY - b.maxY) <= tolerance
+    }
 
     static func compose(_ input: Input) -> Output {
         var out = Output()
         var open = input.open
-        let groupFrames = input.groups.reduce(into: [CGWindowID: CGRect]()) { $0.merge($1.frames) { a, _ in a } }
+        let snappedWindows = Set(input.snapped.flatMap(\.windows))
+        let holding = input.mouseDown || input.now < input.holdUntil
+
+        /// 3e: where the arrangement put it, put away, elsewhere, or snapped into something.
+        func accountedFor(_ w: CGWindowID, _ frames: [CGWindowID: CGRect]) -> Bool {
+            if !input.here.contains(w) || input.away.contains(w) || snappedWindows.contains(w) { return true }
+            guard let now = input.current[w], let then = frames[w] else { return true }
+            return near(now, then)
+        }
 
         // 4f: closed by hand stays closed until its windows have been apart.
         out.closedByHand = input.closedByHand.filter { input.arranged[$0] != nil }
@@ -82,45 +115,64 @@ enum Ownership {
             }
         }
 
-        var claimed = Set<CGWindowID>()   // by a layout: one layout per window
-        var layoutGroups = Set<String>()  // groups that are a layout
+        var layoutWindows = Set<CGWindowID>()  // one layout per window
         for id in input.layouts {
             guard var o = open[id] else { continue }
             let alive = o.windows.filter { input.exists.contains($0) }
-            // 4d: all its windows closed.
+            // 4e: all its windows closed.
             if alive.isEmpty { open[id] = nil; continue }
-            // 4e: elsewhere: stays open, out of sight.
-            if !alive.contains(where: input.here.contains) { continue }
-            let joined = input.groups.filter { g in g.windows.contains { alive.contains($0) } }
-            // 4d: none of its windows snapped to anything any more.
-            if joined.isEmpty && input.now.timeIntervalSince(o.since) >= settleTime {
+            // 4d: snapped by themselves: follow your changes.
+            if let g = input.snapped.first(where: { Set($0.windows) == Set(alive) }) {
+                o.frames.merge(g.frames) { _, new in new }
+                open[id] = o
+            }
+            // 4e: one of them dragged somewhere loose.
+            if !holding && !alive.allSatisfy({ accountedFor($0, o.frames) }) {
                 open[id] = nil
                 continue
             }
-            // 4g: snapped by themselves: remember where they are.
-            if joined.contains(where: { Set($0.windows) == Set(alive) }) {
-                for w in alive { if let f = groupFrames[w] { o.frames[w] = f } }
-                open[id] = o
-            }
-            // 1.2: a group made only of its windows is this layout.
-            for g in joined where Set(g.windows).isSubset(of: Set(alive)) { layoutGroups.insert(g.id) }
-            let card = alive.filter { input.here.contains($0) && !claimed.contains($0) }
-            guard !card.isEmpty else { continue }
-            claimed.formUnion(card)
-            out.cards[id] = card
+            let card = alive.filter { input.here.contains($0) && !layoutWindows.contains($0) }
+            layoutWindows.formUnion(alive)
+            if !card.isEmpty { out.cards[id] = card }
         }
         // Layouts no longer saved are no longer open.
         let saved = Set(input.layouts)
         out.open = open.filter { saved.contains($0.key) }
+        let openSets = out.open.values.map { Set($0.windows.filter(input.exists.contains)) }
 
-        var owned = claimed
-        for g in input.groups where !layoutGroups.contains(g.id) {
-            out.looseGroups.append(g.id)
-            owned.formUnion(g.windows)
+        // 3e, 3f: remembered groups that still hold.
+        var kept = input.kept.filter { k in
+            k.windows.allSatisfy(input.exists.contains)
+                && (holding || k.windows.allSatisfy { accountedFor($0, k.frames) })
+        }
+        // 3d: what's snapped now is remembered, follows changes, or grows a group.
+        for s in input.snapped {
+            let set = Set(s.windows)
+            // 1d: only an open layout's windows: that's the layout.
+            if openSets.contains(where: { set.isSubset(of: $0) }) { continue }
+            if let i = kept.firstIndex(where: { Set($0.windows) == set }) {
+                kept[i].windows = s.windows
+                kept[i].frames = s.frames
+            } else if let i = kept.firstIndex(where: { Set($0.windows).isSubset(of: set) }) {
+                let grown = Kept(id: kept[i].id, windows: s.windows, frames: s.frames)
+                kept[i] = grown
+                kept.removeAll { k in k.id != grown.id && Set(k.windows).isSubset(of: set) }
+            } else {
+                kept.append(Kept(id: s.id, windows: s.windows, frames: s.frames))
+            }
+        }
+        // A group that's now only an open layout's windows is that layout.
+        kept.removeAll { k in openSets.contains { Set(k.windows).isSubset(of: $0) } }
+        out.kept = kept
+
+        var owned = Set(out.cards.values.joined())
+        for k in kept where k.windows.contains(where: input.here.contains) {
+            out.looseGroups.append(k.id)
+            owned.formUnion(k.windows.filter(input.here.contains))
         }
         out.owned = owned
 
-        // 1b: an app steps aside only when all its windows here are in cards.
+        // 1b: an app steps aside only when all its windows here are in arrangements.
         var appsWithOwned = Set<String>()
         for w in owned { if let a = input.appOf[w] { appsWithOwned.insert(a) } }
         for app in appsWithOwned {
