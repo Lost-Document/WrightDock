@@ -118,7 +118,10 @@ final class SystemDock {
         // Save the user's values only once: if the script exists, it already holds them.
         if !isHidden { writeRestoreScript() } else { addMissingRestoreLines() }
         let style = self.style
-        if style != appliedStyle { tilesizeOverride = nil }
+        if style != appliedStyle {
+            tilesizeOverride = nil
+            misses = 0
+        }
         for (key, value) in values(for: style) {
             CFPreferencesSetAppValue(key as CFString, value, domain)
         }
@@ -127,7 +130,7 @@ final class SystemDock {
         startWatchdog()
         appliedStyle = style
         NotificationCenter.default.post(name: Self.changed, object: nil)
-        if case .placeholder(let width) = style { checkWidth(width, correcting: tilesizeOverride == nil) }
+        if case .placeholder(let width) = style { startChecking(width) }
     }
 
     /// Posted when the Dock is hidden, put back, or changes style.
@@ -140,21 +143,43 @@ final class SystemDock {
         if style != appliedStyle || !isHidden { hide() }
     }
 
-    /// Once the Dock has restarted, checks how much space macOS keeps for it,
-    /// and corrects the icon size once if that's off by more than a point.
-    private func checkWidth(_ width: CGFloat, correcting: Bool, tries: Int = 0) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.appliedStyle == .placeholder(width: width), let screen = NSScreen.screens.first else { return }
-                let kept = screen.visibleFrame.minX - screen.frame.minX
-                // The Dock takes a moment to come back.
-                if kept < 1 && tries < 8 { return self.checkWidth(width, correcting: correcting, tries: tries + 1) }
-                let wanted = min(width, 64) // in the jump above 64, 64 is the closest
-                guard correcting, kept >= 1, abs(kept - wanted) > 1 else { return }
-                self.tilesizeOverride = max(16, Self.tilesize(forWidth: width) + (wanted - kept))
-                self.hide()
-            }
+    /// While the Dock holds the space, how much macOS keeps for it is checked
+    /// every few seconds. A Dock that's still restarting can write its old
+    /// size back over the new one (as when Vertical Dock is reinstalled, and
+    /// the old copy's put-back and the new copy's settings meet), and macOS
+    /// versions may size it differently. If it's off, the settings are written
+    /// again, with the icon size corrected if they had held. Three misses in a
+    /// row and it stops trying until the next change.
+    private var widthTimer: Timer?
+    private var misses = 0
+
+    private func startChecking(_ width: CGFloat) {
+        widthTimer?.invalidate()
+        widthTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.verify(width) }
         }
+    }
+
+    private func verify(_ width: CGFloat) {
+        guard appliedStyle == .placeholder(width: width), isHidden, let screen = NSScreen.screens.first else {
+            widthTimer?.invalidate()
+            widthTimer = nil
+            return
+        }
+        let kept = screen.visibleFrame.minX - screen.frame.minX
+        let wanted = min(width, 64) // in the jump above 64, 64 is the closest
+        guard abs(kept - wanted) > 1 else { misses = 0; return }
+        misses += 1
+        guard misses <= 3 else { return }
+        CFPreferencesAppSynchronize(domain)
+        let intended = tilesizeOverride ?? Self.tilesize(forWidth: width)
+        let current = (CFPreferencesCopyAppValue("tilesize" as CFString, domain) as? NSNumber).map { CGFloat($0.doubleValue) }
+        let autohide = (CFPreferencesCopyAppValue("autohide" as CFString, domain) as? NSNumber)?.boolValue
+        if current == intended && autohide == false && kept >= 1 {
+            // The settings held; macOS just sizes the Dock differently.
+            tilesizeOverride = max(16, intended + (wanted - kept))
+        }
+        hide()
     }
 
     func restore() {
