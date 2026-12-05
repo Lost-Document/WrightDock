@@ -499,18 +499,21 @@ final class DockStore: ObservableObject {
     @Published private(set) var desktopCleared = false
     private var bringBack: (() -> Void)?
     private var clearedAt = Date.distantPast
+    /// Clicked again while windows were still going away (6c).
+    private var bringBackWhenReady = false
 
     /// The footer button: minimizes every window on this desktop (or, without
     /// Accessibility, hides the apps that have them), then puts them back on
     /// the next click.
     func toggleDesktop() {
         if desktopCleared {
-            // Still putting windows away: the second click waits for that.
-            guard let bringBack else { return }
+            // Still putting windows away: brought back once they're all away.
+            guard let bringBack else { bringBackWhenReady = true; return }
             bringBack()
             forgetClearedDesktop()
             return
         }
+        bringBackWhenReady = false
         let windows = Spaces.windowsOnThisSpace()
         let own = ProcessInfo.processInfo.processIdentifier
         // Front to back, as the window server lists them.
@@ -531,9 +534,18 @@ final class DockStore: ObservableObject {
         let onScreen = Set(windows.map(\.id))
         DispatchQueue.global(qos: .userInteractive).async {
             // One list per app, front app first.
-            let perApp = Windows.eachAtOnce(pids) { Windows.minimizeAll(pid: $0, onScreen: onScreen) }
+            var perApp = Windows.eachAtOnce(pids) { Windows.minimizeAll(pid: $0, onScreen: onScreen) }
+            // Any window still showing (an app that answered too late): once more.
+            let still = Set(Spaces.realWindows(Spaces.screenWindows()).filter { $0.pid != own && $0.alpha > 0.01 }.map(\.pid))
+            for (i, pid) in pids.enumerated() where still.contains(pid) {
+                perApp[i] += Windows.minimizeAll(pid: pid, onScreen: onScreen)
+            }
+            let result = perApp
             Task { @MainActor [weak self] in
                 guard let self, self.desktopCleared, self.bringBack == nil else { return }
+                let perApp = result
+                // Activations from windows going away aren't you using the desktop.
+                self.clearedAt = Date()
                 guard perApp.contains(where: { !$0.isEmpty }) else { return self.forgetClearedDesktop() }
                 self.bringBack = {
                     // Everything but the front app at once, then the front app,
@@ -545,12 +557,14 @@ final class DockStore: ObservableObject {
                         Windows.unminimize(front)
                     }
                 }
+                if self.bringBackWhenReady { self.toggleDesktop() }
             }
         }
     }
 
     private func forgetClearedDesktop() {
         bringBack = nil
+        bringBackWhenReady = false
         desktopCleared = false
     }
 

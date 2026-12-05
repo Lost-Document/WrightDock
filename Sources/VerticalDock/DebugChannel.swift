@@ -78,6 +78,13 @@ final class DebugChannel {
             else { return reply("no group card with \(p.count > 1 ? p[1] : "?")") }
             store.click(g)
             reply("clicked group \(g.id)")
+        case "desktop":
+            store.toggleDesktop()
+            reply("desktop toggled")
+        case "showing":
+            let own = ProcessInfo.processInfo.processIdentifier
+            let list = Spaces.realWindows(Spaces.screenWindows()).filter { $0.pid != own && $0.alpha > 0.01 }
+            reply("SHOWING \(list.count): " + list.map { "\($0.owner)" }.joined(separator: ", "))
         case "removelayout":
             let name = p.dropFirst().joined(separator: " ")
             for e in store.layoutEntries where e.title == name { store.remove(e.id) }
