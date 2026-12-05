@@ -912,14 +912,9 @@ final class DockStore: ObservableObject {
             }
             found.filter { away.contains($0.member.windowID) }.forEach { Windows.setMinimized($0.window, false) }
             if !away.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
-            var moved: [(CGWindowID, CGRect)] = []
-            for f in found where f.member.frame.width > 0 {
-                let now = Windows.frame(pid: f.pid, windowID: f.member.windowID)
-                if now != f.member.frame {
-                    Windows.setFrame(f.window, to: f.member.frame)
-                    moved.append((f.member.windowID, f.member.frame))
-                }
-            }
+            let toPlace = found.filter { $0.member.frame.width > 0 }
+            Windows.place(toPlace.map { (pid: $0.pid, window: $0.window, frame: $0.member.frame) })
+            let moved = toPlace.map { ($0.member.windowID, $0.member.frame) }
             let raise = found.map { (pid: $0.pid, window: $0.window) }
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -1267,17 +1262,14 @@ final class DockStore: ObservableObject {
             let down = picked.filter { $0.window.minimized }
             down.forEach { Windows.setMinimized($0.window.element, false) }
             if !down.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
+            var places: [(pid: pid_t, window: AXUIElement, frame: CGRect)] = []
             for p in picked {
                 let spot = target(p.slot, p.window)
-                Windows.setFrame(p.window.element, to: spot)
+                places.append((p.window.pid, p.window.element, spot))
                 run.placed[p.slot] = (p.window, run.look)
                 run.frames[p.window.id] = spot
             }
-            // …and again a moment later, in case it was still settling.
-            if !down.isEmpty {
-                Thread.sleep(forTimeInterval: 0.2)
-                for p in down { Windows.setFrame(p.window.element, to: target(p.slot, p.window)) }
-            }
+            Windows.place(places)
             // Put back windows of started apps that moved while launching.
             for (i, p) in run.placed where run.started.contains(slots[i].app.key)
                 && p.look < run.look && run.look - p.look <= LayoutRun.settle {

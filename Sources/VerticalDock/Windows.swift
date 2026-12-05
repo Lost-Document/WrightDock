@@ -166,6 +166,40 @@ enum Windows {
         return true
     }
 
+    /// Puts windows where they go, and makes sure they got there: some apps
+    /// (Electron ones especially) take a new size late, or drop it while
+    /// they animate, so each is read back and set again until it's in place,
+    /// for up to half a second. Apps with "enhanced user interface" on (set by
+    /// accessibility tools) animate every change and miss some, so it's off
+    /// while they're moved. Blocks: call off the main thread.
+    static func place(_ items: [(pid: pid_t, window: AXUIElement, frame: CGRect)]) {
+        guard !items.isEmpty else { return }
+        let enhanced = "AXEnhancedUserInterface" as CFString
+        var restore: [AXUIElement] = []
+        for pid in Set(items.map(\.pid)) {
+            let app = AXUIElementCreateApplication(pid)
+            if bool(app, enhanced as String) == true {
+                AXUIElementSetAttributeValue(app, enhanced, kCFBooleanFalse)
+                restore.append(app)
+            }
+        }
+        defer { restore.forEach { AXUIElementSetAttributeValue($0, enhanced, kCFBooleanTrue) } }
+
+        func isPlaced(_ i: (pid: pid_t, window: AXUIElement, frame: CGRect)) -> Bool {
+            guard let p = point(i.window, kAXPositionAttribute), let s = size(i.window, kAXSizeAttribute) else { return false }
+            let f = CGRect(origin: p, size: s)
+            return abs(f.minX - i.frame.minX) <= 2 && abs(f.minY - i.frame.minY) <= 2
+                && abs(f.width - i.frame.width) <= 2 && abs(f.height - i.frame.height) <= 2
+        }
+        var left = items
+        for attempt in 0..<5 {
+            for i in left { setFrame(i.window, to: i.frame) }
+            Thread.sleep(forTimeInterval: attempt == 0 ? 0.08 : 0.12)
+            left = left.filter { !isPlaced($0) }
+            if left.isEmpty { return }
+        }
+    }
+
     private static func point(_ e: AXUIElement, _ attribute: String) -> CGPoint? {
         var v: CFTypeRef?
         var p = CGPoint.zero
