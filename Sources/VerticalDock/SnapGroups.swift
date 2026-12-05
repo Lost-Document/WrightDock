@@ -35,7 +35,11 @@ enum Snap {
     /// windows that overlap, the newcomer is left out (the one not in `keep`,
     /// the groups already formed; if neither is, the one in front, as
     /// `windows` runs front to back), and the rest are grouped without it.
-    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)], keep: Set<CGWindowID> = []) -> [[CGWindowID]] {
+    /// But a showing window mostly covered by one in front of it (`showing`:
+    /// on screen now) is out of the way, and it's the one left out: a window
+    /// snapped over another's place takes that place (BEHAVIOUR.md 3e).
+    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)], keep: Set<CGWindowID> = [],
+                         showing: Set<CGWindowID> = []) -> [[CGWindowID]] {
         var pool = windows
         while true {
             let found = connected(pool)
@@ -45,6 +49,11 @@ enum Snap {
             let order = Dictionary(pool.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
             for a in grouped {
                 for b in grouped where order[a]! < order[b]! && overlaps(frame[a]!, frame[b]!) {
+                    // a is in front of b.
+                    if showing.contains(a) && showing.contains(b) && covered(frame[b]!, by: frame[a]!) >= hiddenShare {
+                        dropped.insert(b)
+                        continue
+                    }
                     let aKept = keep.contains(a), bKept = keep.contains(b)
                     dropped.insert(aKept && !bKept ? b : a)
                 }
@@ -52,6 +61,16 @@ enum Snap {
             if dropped.isEmpty { return found }
             pool.removeAll { dropped.contains($0.id) }
         }
+    }
+
+    /// How much of a window has to be covered to be out of the way.
+    static let hiddenShare: CGFloat = 0.7
+
+    /// The share of `back` that `front` covers.
+    static func covered(_ back: CGRect, by front: CGRect) -> CGFloat {
+        let i = back.intersection(front)
+        guard !i.isNull, back.width > 0, back.height > 0 else { return 0 }
+        return (i.width * i.height) / (back.width * back.height)
     }
 
     /// One window lies over part of the other (more than a sliver at the edge).
@@ -254,7 +273,7 @@ final class SnapTracker {
         func grouping(_ pool: [(id: CGWindowID, frame: CGRect, space: UInt64)]) -> [[CGWindowID]] {
             var found: [[CGWindowID]] = []
             for (_, list) in Dictionary(grouping: pool, by: \.space) {
-                found += Snap.clusters(list.map { ($0.id, $0.frame) }, keep: members)
+                found += Snap.clusters(list.map { ($0.id, $0.frame) }, keep: members, showing: onScreen)
             }
             snapped = Set(found.map(Set.init))
             return found.filter { !dismissed.contains(Set($0)) }

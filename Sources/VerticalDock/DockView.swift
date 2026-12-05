@@ -835,7 +835,7 @@ struct SnapGroupCard: View {
                                          dimmed: group.minimized))
             )
             .contentShape(Rectangle())
-            .gesture(tap { store.click(group) })
+            .gesture(tap { if let layoutEntry { store.clickLayout(layoutEntry) } else { store.click(group) } })
             .help("\(saved?.title ?? group.layout): \(group.names)")
             .accessibilityLabel("\(saved?.title ?? group.layout): \(group.names)")
 
@@ -851,7 +851,9 @@ struct SnapGroupCard: View {
                     hoverable: !store.isDragging
                 )
                 .contentShape(Rectangle())
-                .gesture(tap { store.click(group, member: m) })
+                .gesture(tap {
+                    if let layoutEntry { store.clickLayout(layoutEntry, member: m) } else { store.click(group, member: m) }
+                })
                 .help(m.app.name)
             }
         }
@@ -874,7 +876,6 @@ struct SnapGroupCard: View {
             }
             if let saved {
                 if !exact {
-                    Button("Put windows back in place") { store.openLayout(saved) }
                     Button("Update “\(saved.title)” to this arrangement") { store.updateLayout(saved.id, from: group) }
                 }
                 Button("Rename layout") { store.beginRename(saved.id) }
@@ -1012,7 +1013,7 @@ struct LayoutRow: View {
                     glyph: AnyView(LayoutMap(frames: slots.map(\.frame), highlight: nil, dimmed: false))
                 )
                 .modifier(ClickOrDrag(payload: .entry(entry.id), title: entry.title) {
-                    store.openOrShow(entry)
+                    store.clickLayout(entry)
                     if inResults { store.query = "" }
                 })
                 .help(LayoutRow.apps(slots))

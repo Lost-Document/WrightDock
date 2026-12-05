@@ -95,17 +95,27 @@ enum Layouts {
     /// its spot, and no window is left over.
     static func matches(_ layout: SavedLayout, windows: [(app: AppRef, frame: CGRect)], area: CGRect,
                         tolerance: CGFloat = 0.02) -> Bool {
-        guard sameApps(layout.slots.map(\.app), windows.map(\.app)) else { return false }
-        var left = windows.map { (key: $0.app.key, frame: fraction($0.frame, in: area)) }
-        for slot in layout.slots {
+        assign(layout, windows: windows.enumerated().map { (CGWindowID($0.offset), $0.element.app, $0.element.frame) },
+               area: area, tolerance: tolerance) != nil
+    }
+
+    /// Which window is in each slot, if these windows are arranged as the
+    /// layout is (as `matches`).
+    static func assign(_ layout: SavedLayout, windows: [(id: CGWindowID, app: AppRef, frame: CGRect)], area: CGRect,
+                       tolerance: CGFloat = 0.02) -> [Int: CGWindowID]? {
+        guard sameApps(layout.slots.map(\.app), windows.map(\.app)) else { return nil }
+        var left = windows.map { (id: $0.id, key: $0.app.key, frame: fraction($0.frame, in: area)) }
+        var out: [Int: CGWindowID] = [:]
+        for (s, slot) in layout.slots.enumerated() {
             guard let i = left.firstIndex(where: { w in
                 w.key == slot.app.key
                     && abs(w.frame.minX - slot.frame.minX) <= tolerance && abs(w.frame.minY - slot.frame.minY) <= tolerance
                     && abs(w.frame.maxX - slot.frame.maxX) <= tolerance && abs(w.frame.maxY - slot.frame.maxY) <= tolerance
-            }) else { return false }
+            }) else { return nil }
+            out[s] = left[i].id
             left.remove(at: i)
         }
-        return true
+        return out
     }
 
     /// "Obsidian + Zen": the apps in a layout, each once.

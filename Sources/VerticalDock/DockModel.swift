@@ -751,7 +751,7 @@ final class DockStore: ObservableObject {
         case .layout(let id):
             guard let entry = entries.first(where: { $0.id == id }) else { return false }
             showHints = false
-            openOrShow(entry)
+            clickLayout(entry)
         case .app(let key):
             guard let r = (allDockApps + openNotInDock).first(where: { $0.key == key }) else { return false }
             showHints = false
@@ -960,9 +960,9 @@ final class DockStore: ObservableObject {
     /// Windows at home in a card: not listed under their apps (rule 1a).
     private var ownedWindows: Set<CGWindowID> = []
 
-    private func noteLayoutOpened(_ id: UUID, windows: [CGWindowID]) {
-        guard !windows.isEmpty else { return }
-        openLayouts[id] = Ownership.OpenLayout(id: id, windows: windows, since: Date())
+    private func noteLayoutOpened(_ id: UUID, slots: [Int: CGWindowID], frames: [CGWindowID: CGRect]) {
+        guard !slots.isEmpty else { return }
+        openLayouts[id] = Ownership.OpenLayout(id: id, slots: slots, frames: frames, since: Date())
         closedByHand.remove(id)
         recompose()
     }
@@ -983,10 +983,17 @@ final class DockStore: ObservableObject {
         input.open = openLayouts
         input.closedByHand = closedByHand
         input.now = Date()
+        let area = Layouts.usableArea()
         for g in snapGroups {
-            if let e = layoutShown(by: g), input.arranged[e.id] == nil { input.arranged[e.id] = g.members.map(\.windowID) }
+            let windows = g.members.map { (id: $0.windowID, app: $0.app, frame: $0.frame) }
+            for e in layoutEntries where input.arranged[e.id] == nil {
+                if let slots = Layouts.assign(e.layout!, windows: windows, area: area) { input.arranged[e.id] = slots; break }
+            }
         }
-        input.groups = snapGroups.map { Ownership.Group(id: $0.id, windows: $0.members.map(\.windowID)) }
+        input.groups = snapGroups.map { g in
+            Ownership.Group(id: g.id, windows: g.members.map(\.windowID),
+                            frames: Dictionary(g.members.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a }))
+        }
 
         // Each app's windows here: from Accessibility where read (exact),
         // else from the window server.
@@ -1057,7 +1064,7 @@ final class DockStore: ObservableObject {
     /// running are started, and running apps with no window are asked for
     /// one, as clicking them in the Dock would; their windows are placed as
     /// they appear, for up to ten seconds.
-    func openLayout(_ entry: DockEntry) {
+    func openLayout(_ entry: DockEntry, focusing focus: pid_t? = nil) {
         guard let layout = entry.layout, !layout.slots.isEmpty else { return }
         pickedAt = Date()
         layoutRun += 1
@@ -1069,15 +1076,31 @@ final class DockStore: ObservableObject {
             config.activates = false
             NSWorkspace.shared.openApplication(at: slot.app.url, configuration: config) { _, _ in }
         }
-        var run = LayoutRun(layout: layout, area: Layouts.usableArea(), id: layoutRun)
+        var run = LayoutRun(layout: layout, area: Layouts.usableArea(), id: layoutRun, entryID: entry.id)
         run.started = started
+        run.focus = focus
+        // Open already: its own windows, back where you last had them (4g).
+        if let o = openLayouts[entry.id] {
+            run.prefer = o.slots
+            run.frames = o.frames
+        }
         placeLayout(run)
         collapseAfterChoice()
     }
 
-    /// An open layout's windows are shown where they are; a closed one is opened.
-    func openOrShow(_ entry: DockEntry) {
-        if let card = layoutCards[entry.id] { click(card) } else { openLayout(entry) }
+    /// A click on a layout, its card or one of its windows: brings it back
+    /// as it was (BEHAVIOUR.md 2c), or, already in front with "Click again
+    /// to minimize" on, minimizes it (2b).
+    func clickLayout(_ entry: DockEntry, member: SnapGroup.Member? = nil) {
+        if let card = layoutCards[entry.id] {
+            let showing = isShowing(windows: card.members.map(\.windowID), pids: card.members.map(\.pid), minimized: card.minimized)
+            let alreadyFront = member.map { $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } ?? true
+            if alreadyFront && minimizesOnClick(id: "l\(entry.id)", showing: showing) {
+                minimize(card)
+                return
+            }
+        }
+        openLayout(entry, focusing: member?.pid)
     }
 
     /// Bumped by each layout opened, so an older one still waiting on its
@@ -1089,6 +1112,13 @@ final class DockStore: ObservableObject {
         let layout: SavedLayout
         let area: CGRect
         let id: Int
+        let entryID: UUID
+        /// Windows to use for slots (an open layout's own), and where to put
+        /// them instead of the saved spot (its last arrangement).
+        var prefer: [Int: CGWindowID] = [:]
+        var frames: [CGWindowID: CGRect] = [:]
+        /// The app to end up in front, if not the first slot's.
+        var focus: pid_t?
         /// Apps started or asked for a window by this run.
         var started: Set<String> = []
         var reopened: Set<String> = []
@@ -1145,30 +1175,36 @@ final class DockStore: ObservableObject {
                     return LayoutCandidate(id: w.id, title: w.title, order: order[w.id] ?? (10_000 + Int(w.id % 10_000)))
                 }
             }
-            let filled = run.placed.mapValues { $0.window.id }
-            let picked = Layouts.pick(slots, from: candidates, filled: filled).compactMap { i, c in
+            var filled = run.placed.mapValues { $0.window.id }
+            // An open layout's own windows keep their slots.
+            var preferred: [(slot: Int, window: WindowItem)] = []
+            for (i, id) in run.prefer where filled[i] == nil && !filled.values.contains(id) {
+                if let w = items[id] { preferred.append((i, w)); filled[i] = id }
+            }
+            let picked = preferred + Layouts.pick(slots, from: candidates, filled: filled).compactMap { i, c in
                 items[c.id].map { (slot: i, window: $0) }
             }
+            let target = { (slot: Int, w: WindowItem) in run.frames[w.id] ?? Layouts.place(slots[slot].frame, in: run.area) }
             // Minimized ones come back first: a window can't be moved while
             // it's drawn growing out of the Dock, so it's placed once it's out.
             let down = picked.filter { $0.window.minimized }
             down.forEach { Windows.setMinimized($0.window.element, false) }
             if !down.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
             for p in picked {
-                Windows.setFrame(p.window.element, to: Layouts.place(slots[p.slot].frame, in: run.area))
+                Windows.setFrame(p.window.element, to: target(p.slot, p.window))
                 run.placed[p.slot] = (p.window, run.look)
             }
             // …and again a moment later, in case it was still settling.
             if !down.isEmpty {
                 Thread.sleep(forTimeInterval: 0.2)
-                for p in down { Windows.setFrame(p.window.element, to: Layouts.place(slots[p.slot].frame, in: run.area)) }
+                for p in down { Windows.setFrame(p.window.element, to: target(p.slot, p.window)) }
             }
             // Put back windows of started apps that moved while launching.
             for (i, p) in run.placed where run.started.contains(slots[i].app.key)
                 && p.look < run.look && run.look - p.look <= LayoutRun.settle {
-                let target = Layouts.place(slots[i].frame, in: run.area)
-                if let now = Windows.frame(pid: p.window.pid, windowID: p.window.id), now != target {
-                    Windows.setFrame(p.window.element, to: target)
+                let spot = target(i, p.window)
+                if let now = Windows.frame(pid: p.window.pid, windowID: p.window.id), now != spot {
+                    Windows.setFrame(p.window.element, to: spot)
                 }
             }
             Task { @MainActor [weak self] in
@@ -1183,10 +1219,10 @@ final class DockStore: ObservableObject {
         let slots = run.layout.slots
         let empty = slots.indices.filter { run.placed[$0] == nil }
         let found = run.placed.sorted { $0.key < $1.key }.map { (pid: $0.value.window.pid, window: $0.value.window.element) }
-        let front = run.placed[0]?.window.pid ?? found.first?.pid
+        let front = run.focus ?? run.placed[0]?.window.pid ?? found.first?.pid
         let newSinceRaise = run.placed.values.contains { $0.look == run.look }
-        if newSinceRaise, let entry = layoutEntries.first(where: { $0.layout == run.layout }) {
-            noteLayoutOpened(entry.id, windows: run.placed.sorted { $0.key < $1.key }.map(\.value.window.id))
+        if newSinceRaise {
+            noteLayoutOpened(run.entryID, slots: run.placed.mapValues(\.window.id), frames: run.frames)
         }
         // Bring forward what's there at once; again when more arrives.
         if let front, !found.isEmpty, !run.raised || newSinceRaise {
@@ -1293,7 +1329,7 @@ final class DockStore: ObservableObject {
 
     func openSelection() {
         let l = layoutResults
-        if l.indices.contains(selection) { openOrShow(l[selection]); query = ""; return }
+        if l.indices.contains(selection) { clickLayout(l[selection]); query = ""; return }
         let r = results
         guard r.indices.contains(selection - l.count) else { return }
         open(r[selection - l.count])

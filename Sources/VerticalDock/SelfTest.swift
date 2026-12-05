@@ -67,25 +67,36 @@ enum SelfTest {
         c.expect(o.hiddenApps.contains(mail), "1b: an app whose windows aren't known yet steps aside for its grouped one")
 
         // Rule 4
-        o = Ownership.compose(input { $0.groups = [g12]; $0.arranged = [L: [1, 2]] })
+        o = Ownership.compose(input { $0.groups = [g12]; $0.arranged = [L: [0: 1, 1: 2]] })
         c.equal(o.cards[L], [1, 2], "4b: a group arranged as a layout opens it")
-        c.equal(o.looseGroups, [], "4c: …shown once, as the layout's card")
+        c.equal(o.looseGroups, [], "4c: a group that's only the layout's windows is the layout, shown once")
         c.expect(o.hiddenApps.contains(notes) && !o.hiddenApps.contains(zen), "4c: …and its apps step aside by rule 1b")
 
-        let openL = [L: Ownership.OpenLayout(id: L, windows: [1, 2], since: old)]
-        o = Ownership.compose(input { $0.open = openL; $0.groups = [g23] })
-        c.equal(o.cards[L], [1, 2, 3], "4c: a layout window that joins another window keeps the layout open, holding that group too")
-        c.equal(o.looseGroups, [], "4c: …and that group isn't shown again")
-        c.expect(o.hiddenApps.contains(mail), "4c: …and the joined window's app steps aside")
+        let openL = [L: Ownership.OpenLayout(id: L, slots: [0: 1, 1: 2], since: old)]
+        // Mail (3) snapped over Obsidian's (2) half: Zen (1) and Mail group.
+        let g13here = Ownership.Group(id: "1-3", windows: [1, 3])
+        o = Ownership.compose(input { $0.open = openL; $0.groups = [g13here] })
+        c.equal(o.cards[L], [1, 2], "1: a layout window that joins another window keeps the layout open, with its own windows")
+        c.equal(o.looseGroups, ["1-3"], "1: …and that group is its own card, sharing the window")
+        c.expect(o.hiddenApps.contains(mail) && o.hiddenApps.contains(notes), "1b: …all three apps' windows are at home in cards")
         c.equal(o.open[L]?.windows, [1, 2], "4b: the joined window doesn't become the layout's own")
 
-        o = Ownership.compose(input { $0.open = openL; $0.groups = [g23, Ownership.Group(id: "4-9", windows: [4, 9])] })
-        c.equal(o.looseGroups, ["4-9"], "4c: groups the layout's windows aren't in stay their own cards")
+        // 4g: remembers its arrangement while snapped by itself.
+        let moved: [CGWindowID: CGRect] = [1: CGRect(x: 0, y: 0, width: 900, height: 800), 2: CGRect(x: 900, y: 0, width: 500, height: 800)]
+        o = Ownership.compose(input { $0.open = openL; $0.groups = [Ownership.Group(id: "1-2", windows: [1, 2], frames: moved)] })
+        c.equal(o.open[L]?.frames, moved, "4g: a layout snapped by itself remembers where its windows are now")
+        var remembered = openL
+        remembered[L]!.frames = moved
+        o = Ownership.compose(input {
+            $0.open = remembered
+            $0.groups = [Ownership.Group(id: "1-3", windows: [1, 3], frames: [1: .zero, 3: .zero])]
+        })
+        c.equal(o.open[L]?.frames, moved, "4g: …and keeps that while one of them is in another group")
 
         o = Ownership.compose(input { $0.open = openL })
         c.equal(o.cards[L], nil, "4d: none of its windows snapped to anything: it closes")
         c.equal(o.open[L], nil, "4d: …and is forgotten")
-        o = Ownership.compose(input { $0.open = [L: Ownership.OpenLayout(id: L, windows: [1, 2], since: now)] })
+        o = Ownership.compose(input { $0.open = [L: Ownership.OpenLayout(id: L, slots: [0: 1, 1: 2], since: now)] })
         c.equal(o.cards[L], [1, 2], "4d: just opened, it waits for its group to be noticed")
         o = Ownership.compose(input { $0.open = openL; $0.groups = [g12]; $0.exists = [3, 4] })
         c.equal(o.open[L], nil, "4d: its windows all closed: it closes")
@@ -94,20 +105,21 @@ enum SelfTest {
         c.equal(o.cards[L], nil, "4e: on another desktop it has no card here")
         c.expect(o.open[L] != nil, "4e: …but stays open")
 
-        o = Ownership.compose(input { $0.groups = [g12]; $0.arranged = [L: [1, 2]]; $0.closedByHand = [L] })
+        o = Ownership.compose(input { $0.groups = [g12]; $0.arranged = [L: [0: 1, 1: 2]]; $0.closedByHand = [L] })
         c.equal(o.cards[L], nil, "4f: closed by hand while still arranged, it stays closed")
         c.equal(o.looseGroups, ["1-2"], "4f: …and its windows show as a plain group")
         o = Ownership.compose(input { $0.groups = []; $0.closedByHand = [L] })
         c.equal(o.closedByHand, [], "4f: once its windows are apart, it can open again")
 
         o = Ownership.compose(input {
-            $0.open = [L: openL[L]!, M: Ownership.OpenLayout(id: M, windows: [1, 3], since: old)]
+            $0.open = [L: openL[L]!, M: Ownership.OpenLayout(id: M, slots: [0: 1, 1: 3], since: old)]
             $0.groups = [g12, g13]
         })
-        c.expect(Set(o.cards[L] ?? []).isDisjoint(with: o.cards[M] ?? []), "1: a window is in one card only, even if two layouts want it")
+        c.expect(Set(o.cards[L] ?? []).isDisjoint(with: o.cards[M] ?? []), "1: a window is in one layout only, even if two want it")
 
         o = Ownership.compose(input { $0.layouts = [M]; $0.open = openL; $0.groups = [g12] })
         c.equal(o.open[L], nil, "a removed layout is no longer open")
+        _ = g23
     }
 
     // MARK: Helpers
@@ -445,6 +457,12 @@ enum SelfTest {
                 "nor can it bring others into a group through it")
         c.equal(Snap.clusters([(3, right), (4, lyingOver), (1, left), (5, below)], keep: [1, 3]), [[1, 3]],
                 "a group stays when its window is brought in front of the one lying over it")
+        c.equal(Snap.clusters([(8, right), (1, left), (3, right)], keep: [1, 3], showing: [1, 3, 8]), [[1, 8]],
+                "3e: a window snapped over a grouped one's place takes it: the covered one is out of the way")
+        c.equal(Snap.clusters([(4, lyingOver), (1, left), (3, right)], keep: [1, 3], showing: [1, 3, 4]), [[1, 3]],
+                "3e: a window covering only part of a grouped one is still left out")
+        c.equal(Snap.clusters([(8, right), (1, left), (3, right)], keep: [1, 3], showing: [1, 8]), [[1, 3]],
+                "3e: a minimized group window isn't pushed out by one in its place")
 
         c.equal(Snap.describe([left, right]), "Side by side", "a pair of halves reads Side by side")
         c.equal(Snap.describe([top, bottom]), "Stacked", "top and bottom halves read Stacked")

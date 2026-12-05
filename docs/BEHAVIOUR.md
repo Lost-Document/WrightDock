@@ -19,13 +19,21 @@ never surprises you.
 | Layout | A saved arrangement of windows | You, from a group |
 | Open layout | A layout whose windows are out | Opening it, or arranging windows just like it |
 
-## Rule 1 — Every window has exactly one home
+## Rule 1 — Every window has a home
 
-A window shows in one place only. Its home, by priority:
+A window shows under its app row only when it has no other home. Its homes:
 
-1. an **open layout** it belongs to,
-2. else a **group** it's in,
+1. an **open layout** it belongs to (one layout at most),
+2. a **group** it's in, unless that group is made only of one open
+   layout's windows (then the group *is* that layout, shown once),
 3. else its **app row**.
+
+A window can be in an open layout and in a group at the same time: snap Mail
+over Obsidian's half of "Work" (Zen | Obsidian), and Zen is in "Work" and in
+the Zen | Mail group. Each is its own card. Clicking "Work" brings Obsidian
+back over Mail; the Zen | Mail group then ends (Mail is covered, rule 3e).
+A group lasts only while it's on screen; to switch back and forth between
+two arrangements, save both as layouts.
 
 - 1a. An app row lists only the windows that aren't at home elsewhere. With
   one such window left, no list: the row stands for that window.
@@ -38,18 +46,23 @@ A window shows in one place only. Its home, by priority:
 
 ## Rule 2 — Clicks
 
-- 2a. A click on any row brings its windows forward **as they are**. It never
-  moves or resizes a window.
+- 2a. A click on an app, window or group row brings its windows forward
+  **as they are**. It never moves or resizes a window.
 - 2b. With "Click again to minimize" on, a click on a row that is already in
   front minimizes the same windows.
-- 2c. Windows are moved only when you ask: opening a closed layout, or
-  "Put windows back in place".
+- 2c. A click on a layout (row or card) **brings it back as it was**: its
+  windows come out of the Dock and move back into the layout's arrangement,
+  then come forward together. That's the only click that moves windows.
 - 2d. A letter key or Return in search does the same as a click.
 
 ## Rule 3 — Groups
 
 - 3a. Windows form a group only when really snapped: edges touching (a gap
   of up to 16pt) along most of an edge. Overlapping never joins a group.
+- 3e. A window mostly covered (70% or more) by a window snapped in front of
+  it is out of the way: it doesn't count, so the one in front can be
+  grouped. Otherwise, of two overlapping windows, the one already grouped
+  stays and the newcomer is left out.
 - 3b. A group forms or breaks only after holding for two checks, and never
   while a mouse button is down.
 - 3c. Minimizing or hiding windows keeps their group; closing one doesn't.
@@ -62,8 +75,12 @@ A window shows in one place only. Its home, by priority:
   each window in place.
 - 4b. A layout opens when you open it, or when a group is arranged exactly as
   it is. From then on it holds **those windows** (not positions).
-- 4c. An open layout is **one card in the layout's own place**: its windows,
-  plus any group one of them has joined. That group isn't shown again.
+- 4c. An open layout is **one card in the layout's own place**, holding its
+  own windows. A group that's only its windows is that card, not another.
+- 4g. While an open layout's windows are snapped together by themselves, it
+  remembers their arrangement as you change it (resizing at the seam,
+  moving them together). Bringing it back uses that last arrangement;
+  "Update layout" saves it for good. A closed layout opens as saved.
 - 4d. It closes when none of its windows is snapped to anything any more, or
   they're all closed, or you choose Close layout. Just opened, it gets a few
   seconds for its group to be noticed.
