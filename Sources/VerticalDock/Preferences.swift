@@ -76,6 +76,7 @@ final class Preferences: ObservableObject {
         static let pinnedPerSpace = "pinnedPerSpace"
         static let windowTitles = "windowTitles"
         static let docked = "docked"
+        static let snapGroups = "snapGroups"
     }
 
     /// Keeps a strip of the screen for the dock. Moving windows out of it
@@ -93,6 +94,15 @@ final class Preferences: ObservableObject {
         didSet {
             UserDefaults.standard.set(windowTitles, forKey: Key.windowTitles)
             if windowTitles && !Windows.isAllowed { Windows.requestPermission() }
+        }
+    }
+
+    /// Windows snapped side by side become one row that shows and minimizes
+    /// them together. On by default; needs Accessibility.
+    @Published var snapGroups: Bool {
+        didSet {
+            UserDefaults.standard.set(snapGroups, forKey: Key.snapGroups)
+            if snapGroups && !Windows.isAllowed { Windows.requestPermission() }
         }
     }
 
@@ -170,6 +180,7 @@ final class Preferences: ObservableObject {
         pinnedPerSpace = d.object(forKey: Key.pinnedPerSpace) as? Bool ?? true
         windowTitles = d.bool(forKey: Key.windowTitles)
         docked = DockedStyle(rawValue: d.string(forKey: Key.docked) ?? "") ?? .off
+        snapGroups = d.object(forKey: Key.snapGroups) as? Bool ?? true
     }
 }
 
@@ -256,7 +267,11 @@ struct PreferencesView: View {
                     Text("Show window titles")
                     Text("Apps with two or more windows on this Space list them under their name. Click one to bring it forward. Also lets you switch Spaces from the Desktop row.")
                 }
-                if prefs.windowTitles {
+                Toggle(isOn: $prefs.snapGroups) {
+                    Text("Group snapped windows")
+                    Text("Windows snapped side by side, by macOS or a tool like Rectangle, share one row that shows or minimizes them together. Their apps leave their usual place until the windows are moved apart.")
+                }
+                if prefs.windowTitles || prefs.snapGroups {
                     LabeledContent("Accessibility") {
                         if prefs.accessibilityAllowed {
                             Text("Allowed").foregroundStyle(.secondary)
@@ -268,7 +283,7 @@ struct PreferencesView: View {
             } header: {
                 Text("Windows")
             } footer: {
-                if prefs.windowTitles && !prefs.accessibilityAllowed {
+                if (prefs.windowTitles || prefs.snapGroups) && !prefs.accessibilityAllowed {
                     Text("macOS needs to allow Vertical Dock under Privacy & Security → Accessibility. It reads window titles and presses macOS's Space keys for you, nothing else.")
                         .font(.caption)
                         .foregroundStyle(.orange)

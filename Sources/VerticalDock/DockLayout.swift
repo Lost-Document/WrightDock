@@ -190,6 +190,21 @@ enum DockLayout {
     /// apps inside closed folders get none.
     /// `keeping` holds letters already on screen: rows still listed keep theirs,
     /// so a folder opening or an app quitting never moves anyone else's letter.
+    /// The list as shown while some apps sit in a snapped group instead:
+    /// those apps leave their place (pinned, or in a folder), and a folder left
+    /// with none of its apps goes too. Nothing is saved this way: the real
+    /// list keeps them, so they're back where they were once the group splits.
+    static func hiding(_ keys: Set<String>, in entries: [DockEntry]) -> [DockEntry] {
+        guard !keys.isEmpty else { return entries }
+        return entries.compactMap { e in
+            if let a = e.app { return keys.contains(a.key) ? nil : e }
+            guard e.isFolder, !e.children.isEmpty else { return e }
+            var f = e
+            f.children = e.children.filter { !($0.app.map { keys.contains($0.key) } ?? false) }
+            return f.children.isEmpty ? nil : f
+        }
+    }
+
     static func hints(entries: [DockEntry], open: [AppRef], reserved: Set<Character> = [],
                       keeping: [HintTarget: Character] = [:]) -> [HintTarget: Character] {
         var rows: [(target: HintTarget, name: String)] = []

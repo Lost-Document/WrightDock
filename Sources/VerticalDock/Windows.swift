@@ -186,6 +186,28 @@ enum Windows {
         return s
     }
 
+    /// The Accessibility window with this window server id, if the app has it.
+    static func element(pid: pid_t, windowID: CGWindowID) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let list = value as? [AXUIElement] else { return nil }
+        return list.first { w in
+            var id: CGWindowID = 0
+            return getWindowID?(w, &id) == .success && id == windowID
+        }
+    }
+
+    static func setMinimized(_ w: AXUIElement, _ minimized: Bool) {
+        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, minimized ? kCFBooleanTrue : kCFBooleanFalse)
+    }
+
+    static func raise(_ w: AXUIElement) {
+        AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+    }
+
     /// Brings a window forward (un-minimizing it first), then its app.
     static func focus(_ w: WindowItem) {
         if w.minimized { AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }

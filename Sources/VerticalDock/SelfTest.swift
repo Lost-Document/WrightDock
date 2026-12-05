@@ -17,6 +17,7 @@ enum SelfTest {
         switcher(&c)
         spaces(&c)
         windowTitles(&c)
+        snapGroups(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -266,6 +267,40 @@ enum SelfTest {
     }
 
     // MARK: Window titles
+
+    private static func snapGroups(_ c: inout Checker) {
+        let left = CGRect(x: 0, y: 25, width: 720, height: 875)
+        let right = CGRect(x: 720, y: 25, width: 720, height: 875)
+        c.expect(Snap.adjacent(left, right), "two halves of the screen are snapped")
+        c.expect(Snap.adjacent(right, left), "…in either order")
+        c.expect(Snap.adjacent(left, right.offsetBy(dx: 10, dy: 0)), "a small gap, as tiling tools leave, still counts")
+        c.expect(!Snap.adjacent(left, right.offsetBy(dx: 80, dy: 0)), "windows far apart aren't snapped")
+        c.expect(!Snap.adjacent(left, CGRect(x: 300, y: 100, width: 700, height: 600)),
+                 "a window on top of another isn't snapped to it")
+        c.expect(!Snap.adjacent(left, CGRect(x: 720, y: 850, width: 500, height: 300)),
+                 "edges that touch only at a corner don't count")
+        let top = CGRect(x: 0, y: 25, width: 1440, height: 437)
+        let bottom = CGRect(x: 0, y: 462, width: 1440, height: 438)
+        c.expect(Snap.adjacent(top, bottom), "top and bottom halves are snapped")
+
+        let far = CGRect(x: 100, y: 100, width: 400, height: 300)
+        c.equal(Snap.clusters([(3, right), (1, left), (9, far)]), [[1, 3]],
+                "a pair forms one group, left window first; a loose window stays out")
+        let thirds: [(CGWindowID, CGRect)] = [(5, CGRect(x: 960, y: 25, width: 480, height: 875)),
+                      (6, CGRect(x: 0, y: 25, width: 480, height: 875)),
+                      (7, CGRect(x: 480, y: 25, width: 480, height: 875))]
+        c.equal(Snap.clusters(thirds.map { ($0.0, $0.1) }), [[6, 7, 5]], "three snapped in a row are one group")
+        c.equal(Snap.clusters([(1, left)]), [], "one window alone is no group")
+
+        let a = pin("Zen"), b = pin("Ghostty"), d = pin("Mail")
+        let folder = DockEntry.newFolder("Dev", [pin("Xcode"), pin("Tower")])
+        let solo = DockEntry.newFolder("Chat", [pin("Slack")])
+        let list = [a, b, folder, solo, d]
+        let keys = Set(["Zen", "Xcode", "Slack"].map { app($0).key })
+        c.equal(names(DockLayout.hiding(keys, in: list)), ["Ghostty", "Dev[Tower]", "Mail"],
+                "grouped apps leave the dock and their folders; a folder left empty goes too")
+        c.equal(names(DockLayout.hiding([], in: list)), names(list), "with no groups the dock is unchanged")
+    }
 
     private static func windowTitles(_ c: inout Checker) {
         c.equal(Windows.cleanTitle("README.md — Visual Studio Code", appName: "Visual Studio Code"), "README.md",

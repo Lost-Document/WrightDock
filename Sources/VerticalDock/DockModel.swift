@@ -217,6 +217,7 @@ final class DockStore: ObservableObject {
 
         observeWorkspace()
         refreshRunning()
+        setUpSnapGroups()
         scanInstalled()
         Preferences.shared.$pinnedPerSpace.removeDuplicates().dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.reloadLayout() }
@@ -672,12 +673,12 @@ final class DockStore: ObservableObject {
 
     /// One letter per visible row: the frozen ones while showing, else fresh.
     var hints: [HintTarget: Character] {
-        frozenHints ?? DockLayout.hints(entries: entries, open: openNotInDock)
+        frozenHints ?? DockLayout.hints(entries: visibleEntries, open: openNotInDock)
     }
 
     /// Freezes the letters, keeping any already on screen.
     func freezeHints() {
-        frozenHints = DockLayout.hints(entries: entries, open: openNotInDock, keeping: frozenHints ?? [:])
+        frozenHints = DockLayout.hints(entries: visibleEntries, open: openNotInDock, keeping: frozenHints ?? [:])
     }
 
     func unfreezeHints() { frozenHints = nil }
@@ -747,10 +748,106 @@ final class DockStore: ObservableObject {
     /// The Open section: running apps that aren't pinned and have a window on
     /// this Space, plus the app in front. With one shared pinned list, all of them.
     var openNotInDock: [AppRef] {
-        let all = allOpenNotInDock
+        let all = allOpenNotInDock.filter { !groupedKeys.contains($0.key) }
         guard layoutKey != "shared" else { return all }
         let withPIDs = all.compactMap { r in running[r.key].map { (app: r, pid: $0.processIdentifier) } }
         return DockLayout.onThisSpace(withPIDs, onScreen: onSpacePIDs.union(minimizedPIDs))
+    }
+
+    // MARK: Snapped groups
+
+    /// Snapped windows on this Space, each group shown as one row.
+    @Published private(set) var snapGroups: [SnapGroup] = []
+    /// Apps in a group: they leave their usual place while it lasts.
+    @Published private(set) var groupedKeys: Set<String> = []
+    private let snaps = SnapTracker()
+
+    /// The pinned list as drawn: without apps that are in a group.
+    var visibleEntries: [DockEntry] { DockLayout.hiding(groupedKeys, in: entries) }
+
+    private func setUpSnapGroups() {
+        snaps.apps = { [weak self] in
+            guard let self else { return [:] }
+            var out: [pid_t: AppRef] = [:]
+            for (key, app) in self.running {
+                out[app.processIdentifier] = AppRef(path: app.bundleURL?.path ?? key,
+                                                    name: app.localizedName ?? AppRef.displayName(key))
+            }
+            return out
+        }
+        snaps.onChange = { [weak self] groups in
+            guard let self else { return }
+            self.snapGroups = groups
+            let keys = Set(groups.flatMap { $0.members.map(\.app.key) })
+            if keys != self.groupedKeys { self.groupedKeys = keys }
+        }
+        Preferences.shared.$snapGroups.combineLatest(Preferences.shared.$accessibilityAllowed)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] on, allowed in
+                if on && allowed { self?.snaps.start() } else { self?.snaps.stop() }
+            }
+            .store(in: &bag)
+    }
+
+    /// Brings every window of the group forward together, the app you were
+    /// in (if it's one of them) last, so it keeps the keyboard.
+    func reveal(_ g: SnapGroup) {
+        pickedAt = Date()
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let last = g.members.first { $0.pid == frontPID }?.pid ?? g.members[0].pid
+        let members = g.members
+        DispatchQueue.global(qos: .userInteractive).async {
+            let found = members.compactMap { m in Windows.element(pid: m.pid, windowID: m.windowID).map { (pid: m.pid, window: $0) } }
+            found.forEach { Windows.setMinimized($0.window, false) }
+            Task { @MainActor in
+                // Each other app to the front in turn, then the last one, so
+                // all of the group ends up above every other window.
+                var pids: [pid_t] = []
+                for f in found where f.pid != last && !pids.contains(f.pid) { pids.append(f.pid) }
+                pids.append(last)
+                for (i, pid) in pids.enumerated() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06 * Double(i)) {
+                        let own = found.filter { $0.pid == pid }.map(\.window)
+                        own.forEach(Windows.raise)
+                        Windows.bringForward(pid: pid) { own.forEach(Windows.raise) }
+                    }
+                }
+            }
+        }
+        collapseAfterChoice()
+    }
+
+    func minimize(_ g: SnapGroup) {
+        let members = g.members
+        DispatchQueue.global(qos: .userInteractive).async {
+            DispatchQueue.concurrentPerform(iterations: members.count) { i in
+                if let w = Windows.element(pid: members[i].pid, windowID: members[i].windowID) {
+                    Windows.setMinimized(w, true)
+                }
+            }
+            Task { @MainActor [weak self] in self?.snaps.check() }
+        }
+    }
+
+    /// Splits a group by hand. It stays apart until its windows move apart.
+    func ungroup(_ g: SnapGroup) { snaps.ungroup(g) }
+
+    private var groupIcons: [String: NSImage] = [:]
+
+    /// The group's first two app icons, overlapping, in one icon's space.
+    func icon(for g: SnapGroup) -> NSImage {
+        let apps = g.apps
+        let key = apps.map(\.key).joined(separator: "|")
+        if let cached = groupIcons[key] { return cached }
+        guard apps.count >= 2 else { return icon(for: apps[0]) }
+        let a = icon(for: apps[0]), b = icon(for: apps[1])
+        let image = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in
+            b.draw(in: NSRect(x: 22, y: 0, width: 42, height: 42))
+            a.draw(in: NSRect(x: 0, y: 22, width: 42, height: 42))
+            return true
+        }
+        groupIcons[key] = image
+        return image
     }
 
     // MARK: Installed apps and search

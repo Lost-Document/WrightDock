@@ -263,7 +263,13 @@ struct DockView: View {
 
     @ViewBuilder private var dockList: some View {
         spacesRow
-        ForEach(store.entries) { entry in
+        if !store.snapGroups.isEmpty {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(store.snapGroups) { SnapGroupRow(group: $0) }
+            }
+            .padding(.bottom, 6)
+        }
+        ForEach(store.visibleEntries) { entry in
             if entry.isFolder {
                 // A folder is its header plus its apps on one faint shared
                 // background, instead of a folder icon and an indent: every
@@ -771,6 +777,40 @@ struct AppRow: View {
                     store.addDivider(after: entryID)
                 }
             }
+        }
+    }
+}
+
+/// Windows snapped together: one row, both icons, showing and minimizing
+/// them as one.
+struct SnapGroupRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let group: SnapGroup
+
+    var body: some View {
+        RowLabel(
+            name: group.title,
+            running: true,
+            front: group.members.contains { $0.app.key == store.frontKey },
+            dimmed: group.minimized,
+            icon: prefs.iconsShown ? store.icon(for: group) : nil,
+            showsIcon: prefs.iconsShown,
+            hoverable: !store.isDragging,
+            hoverButtons: group.minimized ? nil : AnyView(
+                WindowButton(symbol: "minus", label: "Minimize together") { store.minimize(group) }
+            )
+        )
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+            if hypot(v.translation.width, v.translation.height) < 12 { store.reveal(group) }
+        })
+        .help(group.title)
+        .contextMenu {
+            Button("Show together") { store.reveal(group) }
+            Button("Minimize together") { store.minimize(group) }
+            Divider()
+            Button("Ungroup") { store.ungroup(group) }
         }
     }
 }

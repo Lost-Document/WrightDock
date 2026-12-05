@@ -1,0 +1,191 @@
+import AppKit
+
+/// Windows snapped side by side (by macOS tiling, Rectangle, or any other
+/// tool): edges touching, or a small gap apart, along most of their length.
+enum Snap {
+    /// Gap allowed between two snapped windows. Tiling tools leave 0 to ~20pt.
+    static let maxGap: CGFloat = 24
+    /// How much of the shorter edge has to be shared.
+    static let minShared: CGFloat = 0.6
+
+    /// True if `a` and `b` sit next to each other: left and right, or above
+    /// and below. Overlapping windows (one on top of the other) don't count.
+    static func adjacent(_ a: CGRect, _ b: CGRect) -> Bool {
+        func shared(_ a0: CGFloat, _ a1: CGFloat, _ b0: CGFloat, _ b1: CGFloat) -> Bool {
+            let overlap = min(a1, b1) - max(a0, b0)
+            return overlap >= minShared * min(a1 - a0, b1 - b0)
+        }
+        func touching(_ end: CGFloat, _ start: CGFloat) -> Bool {
+            let gap = start - end
+            return gap >= -2 && gap <= maxGap
+        }
+        let sideBySide = (touching(a.maxX, b.minX) || touching(b.maxX, a.minX))
+            && shared(a.minY, a.maxY, b.minY, b.maxY)
+        let stacked = (touching(a.maxY, b.minY) || touching(b.maxY, a.minY))
+            && shared(a.minX, a.maxX, b.minX, b.maxX)
+        return sideBySide || stacked
+    }
+
+    /// Windows that are snapped together, directly or through each other, as
+    /// groups of two or more. Each group runs left to right, then top to
+    /// bottom; groups in the same order by their first window.
+    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)]) -> [[CGWindowID]] {
+        var parent = Array(windows.indices)
+        func root(_ i: Int) -> Int {
+            var i = i
+            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
+            return i
+        }
+        for i in windows.indices {
+            for j in windows.indices where j > i && adjacent(windows[i].frame, windows[j].frame) {
+                parent[root(i)] = root(j)
+            }
+        }
+        let byRoot = Dictionary(grouping: windows.indices, by: root)
+        func before(_ a: CGRect, _ b: CGRect) -> Bool { a.minX != b.minX ? a.minX < b.minX : a.minY < b.minY }
+        return byRoot.values
+            .filter { $0.count >= 2 }
+            .map { $0.sorted { before(windows[$0].frame, windows[$1].frame) } }
+            .sorted { before(windows[$0[0]].frame, windows[$1[0]].frame) }
+            .map { $0.map { windows[$0].id } }
+    }
+}
+
+/// A group of snapped windows, shown as one row in place of their apps.
+struct SnapGroup: Identifiable, Equatable {
+    struct Member: Equatable {
+        let windowID: CGWindowID
+        let pid: pid_t
+        let app: AppRef
+    }
+
+    let members: [Member]
+    /// All of its windows are put away (minimized, or their app hidden).
+    let minimized: Bool
+
+    var id: String { members.map { String($0.windowID) }.joined(separator: "-") }
+    var apps: [AppRef] {
+        var seen = Set<String>()
+        return members.map(\.app).filter { seen.insert($0.key).inserted }
+    }
+    /// "Zen + Ghostty", or "Zen · 2 windows" when both are the same app's.
+    var title: String {
+        let a = apps
+        return a.count == 1 ? "\(a[0].name) · \(members.count) windows" : a.map(\.name).joined(separator: " + ")
+    }
+}
+
+/// Watches window positions (the window server's list: no Accessibility
+/// call, cheap) and keeps the snapped groups. A group forms or breaks only
+/// once it has held for two checks in a row, and never while a mouse button
+/// is down, so dragging a window past another doesn't flicker the dock.
+/// A window that's minimized or hidden stays in its group, where it was.
+@MainActor
+final class SnapTracker {
+    /// Called with the groups on the Space in front whenever they change.
+    var onChange: (([SnapGroup]) -> Void)?
+    /// Running apps by process id, from the store.
+    var apps: () -> [pid_t: AppRef] = { [:] }
+
+    private var timer: Timer?
+    private var committed: [[CGWindowID]] = []
+    private var pending: Set<Set<CGWindowID>>?
+    /// Groups you split by hand: left apart until they come apart for real.
+    private var dismissed: Set<Set<CGWindowID>> = []
+    /// Each window's frame and Space when last on screen.
+    private var lastFrame: [CGWindowID: CGRect] = [:]
+    private var lastSpace: [CGWindowID: UInt64] = [:]
+    private var owner: [CGWindowID: pid_t] = [:]
+    private var published: [SnapGroup] = []
+
+    func start() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.check() }
+        }
+        check()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        committed = []
+        pending = nil
+        publish([])
+    }
+
+    func ungroup(_ g: SnapGroup) {
+        let set = Set(g.members.map(\.windowID))
+        dismissed.insert(set)
+        committed.removeAll { Set($0) == set }
+        publishCommitted()
+    }
+
+    func check() {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let apps = apps()
+        let all = Spaces.realWindows(Spaces.screenWindows(onScreenOnly: false))
+            .filter { $0.pid != own && apps[$0.pid] != nil }
+        let onScreen = Set(Spaces.screenWindows(onScreenOnly: true).map(\.id))
+        let here = Spaces.activeSpaceID() ?? 0
+        let exists = Set(all.map(\.id))
+        for w in all where onScreen.contains(w.id) {
+            lastFrame[w.id] = w.bounds
+            lastSpace[w.id] = here
+        }
+        owner = Dictionary(all.map { ($0.id, $0.pid) }, uniquingKeysWith: { a, _ in a })
+        lastFrame = lastFrame.filter { exists.contains($0.key) }
+        lastSpace = lastSpace.filter { exists.contains($0.key) }
+
+        // Windows showing now, plus group members that are put away.
+        let members = Set(committed.joined())
+        let pool = all.filter { onScreen.contains($0.id) || members.contains($0.id) }
+            .compactMap { w -> (id: CGWindowID, frame: CGRect, space: UInt64)? in
+                guard let f = lastFrame[w.id], f.width >= 150, f.height >= 100 else { return nil }
+                return (w.id, f, lastSpace[w.id] ?? here)
+            }
+        // Only windows on the same Space can be snapped together.
+        var found: [[CGWindowID]] = []
+        for (_, list) in Dictionary(grouping: pool, by: \.space) {
+            found += Snap.clusters(list.map { ($0.id, $0.frame) })
+        }
+        let foundSets = Set(found.map(Set.init))
+        dismissed = dismissed.filter { foundSets.contains($0) }
+        found.removeAll { dismissed.contains(Set($0)) }
+        let next = Set(found.map(Set.init))
+
+        let closed = committed.contains { !$0.allSatisfy(exists.contains) }
+        if next == Set(committed.map(Set.init)) {
+            pending = nil
+            committed = found // same groups; keeps their left-to-right order fresh
+        } else if closed || (pending == next && NSEvent.pressedMouseButtons == 0) {
+            committed = found
+            pending = nil
+        } else {
+            pending = next
+        }
+        publishCommitted(onScreen: onScreen, here: here)
+    }
+
+    private func publishCommitted(onScreen: Set<CGWindowID>? = nil, here: UInt64? = nil) {
+        let onScreen = onScreen ?? Set(Spaces.screenWindows(onScreenOnly: true).map(\.id))
+        let here = here ?? Spaces.activeSpaceID() ?? 0
+        let apps = apps()
+        let groups = committed.compactMap { ids -> SnapGroup? in
+            guard ids.allSatisfy({ (lastSpace[$0] ?? here) == here }) else { return nil }
+            let members = ids.compactMap { id -> SnapGroup.Member? in
+                guard let pid = owner[id], let app = apps[pid] else { return nil }
+                return SnapGroup.Member(windowID: id, pid: pid, app: app)
+            }
+            guard members.count == ids.count else { return nil }
+            return SnapGroup(members: members, minimized: !ids.contains(where: onScreen.contains))
+        }
+        publish(groups)
+    }
+
+    private func publish(_ groups: [SnapGroup]) {
+        guard groups != published else { return }
+        published = groups
+        onChange?(groups)
+    }
+}
