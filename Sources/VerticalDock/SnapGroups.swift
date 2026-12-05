@@ -230,13 +230,17 @@ final class SnapTracker {
                 return (w.id, f, lastSpace[w.id] ?? here)
             }
         // Only windows on the same Space can be snapped together.
-        var found: [[CGWindowID]] = []
-        for (_, list) in Dictionary(grouping: pool, by: \.space) {
-            found += Snap.clusters(list.map { ($0.id, $0.frame) }, keep: members)
+        // Snapped sets before leaving out the ones you split by hand.
+        var snapped: Set<Set<CGWindowID>> = []
+        func grouping(_ pool: [(id: CGWindowID, frame: CGRect, space: UInt64)]) -> [[CGWindowID]] {
+            var found: [[CGWindowID]] = []
+            for (_, list) in Dictionary(grouping: pool, by: \.space) {
+                found += Snap.clusters(list.map { ($0.id, $0.frame) }, keep: members)
+            }
+            snapped = Set(found.map(Set.init))
+            return found.filter { !dismissed.contains(Set($0)) }
         }
-        let foundSets = Set(found.map(Set.init))
-        dismissed = dismissed.filter { foundSets.contains($0) }
-        found.removeAll { dismissed.contains(Set($0)) }
+        var found = grouping(pool)
         let next = Set(found.map(Set.init))
 
         // Closed: gone from the list two checks running.
@@ -247,11 +251,25 @@ final class SnapTracker {
             pending = nil
             committed = found // same groups; keeps their left-to-right order fresh
         } else if closed || (pending == next && NSEvent.pressedMouseButtons == 0) {
+            // About to change the groups: first ask each window involved where
+            // it really is. The window server's positions can be something
+            // else for a while: in Mission Control they're the thumbnails',
+            // laid out neatly side by side, which would look snapped.
+            let involved = Set(found.joined()).union(members)
+            let checked = pool.map { w -> (id: CGWindowID, frame: CGRect, space: UInt64) in
+                guard involved.contains(w.id), let pid = owner[w.id],
+                      let f = Windows.frame(pid: pid, windowID: w.id) else { return w }
+                lastFrame[w.id] = f
+                return (w.id, f, w.space)
+            }
+            found = grouping(checked)
             committed = found
             pending = nil
         } else {
             pending = next
         }
+        // A group split by hand is forgotten once its windows are apart.
+        dismissed = dismissed.filter { snapped.contains($0) }
         publishCommitted(onScreen: onScreen, here: here)
     }
 

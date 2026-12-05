@@ -194,6 +194,14 @@ enum Windows {
         }
     }
 
+    /// Where the window really is (screen coordinates, top left), as its
+    /// app reports it.
+    static func frame(pid: pid_t, windowID: CGWindowID) -> CGRect? {
+        guard let w = element(pid: pid, windowID: windowID),
+              let p = point(w, kAXPositionAttribute), let s = size(w, kAXSizeAttribute) else { return nil }
+        return CGRect(origin: p, size: s)
+    }
+
     static func setMinimized(_ w: AXUIElement, _ minimized: Bool) {
         AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, minimized ? kCFBooleanTrue : kCFBooleanFalse)
     }
