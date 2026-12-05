@@ -45,8 +45,10 @@ struct DockView: View {
             // the names appear.
             let icons = prefs.docked == .icons
             let compact = icons && !store.cardShown
-            card(visibleWidth: compact ? DockPanelController.iconCardWidth : Self.cardWidth)
+            let visible = compact ? DockPanelController.iconCardWidth : Self.cardWidth
+            card(visibleWidth: visible)
                 .environment(\.compactDock, compact)
+                .environment(\.dockVisibleWidth, visible)
                 .padding(.leading, Self.edgeGap)
                 .padding(.vertical, prefs.height == .full ? 6 : 0)
                 .opacity(store.cardShown || icons ? 1 : 0)
@@ -211,7 +213,8 @@ struct DockView: View {
         }
         .padding(.horizontal, 9)
         .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .cardFill(Color.primary.opacity(0.06), radius: 8, inset: 8, compact: compact,
+                  visible: DockPanelController.iconCardWidth)
         .padding(.horizontal, 8)
         .padding(.top, 8)
         .padding(.bottom, 6)
@@ -255,19 +258,33 @@ struct DockView: View {
         spacesRow
         ForEach(store.entries) { entry in
             if entry.isFolder {
-                FolderRow(folder: entry)
-                if entry.isOpen {
-                    if entry.children.isEmpty {
-                        emptyFolder(entry.id)
-                    }
-                    ForEach(entry.children) { child in
-                        if let app = child.app {
-                            AppRow(ref: app, entryID: child.id, parentID: entry.id,
-                                   isLastChild: child.id == entry.children.last?.id)
-                            WindowRows(ref: app, indented: true)
+                // A folder is its header plus its apps on one faint shared
+                // background, instead of a folder icon and an indent: every
+                // icon stays in the same column.
+                VStack(alignment: .leading, spacing: 1) {
+                    FolderRow(folder: entry)
+                    if entry.isOpen {
+                        if entry.children.isEmpty {
+                            emptyFolder(entry.id)
+                        }
+                        ForEach(entry.children) { child in
+                            if let app = child.app {
+                                AppRow(ref: app, entryID: child.id, parentID: entry.id,
+                                       isLastChild: child.id == entry.children.last?.id)
+                                WindowRows(ref: app, indented: false)
+                            }
                         }
                     }
                 }
+                .padding(.bottom, entry.isOpen ? 3 : 0)
+                .background(alignment: .leading) {
+                    // 4pt in from the card's sides; ends inside the card when cut short.
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(entry.isOpen ? 0.035 : 0))
+                        .frame(width: compact ? DockPanelController.iconCardWidth - 8 : nil)
+                        .padding(.horizontal, 4)
+                }
+                .padding(.vertical, 2)
             } else if entry.isDivider {
                 DividerRow(divider: entry)
             } else if let app = entry.app {
@@ -275,7 +292,7 @@ struct DockView: View {
                 WindowRows(ref: app, indented: false)
             }
         }
-        endZone(height: 14, showsLine: true)
+        endZone(height: 8, showsLine: true)
         openSection
     }
 
@@ -288,7 +305,7 @@ struct DockView: View {
     }
 
     private func emptyFolder(_ fid: UUID) -> some View {
-        placeholder("Drop apps here", indent: 38)
+        placeholder("Drop apps here", indent: 18)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(store.dropSpot == .into(fid) ? Color.accentColor.opacity(0.18) : .clear)
@@ -410,8 +427,8 @@ struct DesktopFooter: View {
         .padding(.leading, 10)
         .frame(height: 24)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(Color.primary.opacity(hovering ? 0.07 : 0)))
+        .cardFill(Color.primary.opacity(hovering ? 0.07 : 0), radius: 7, inset: 8,
+                  compact: compact, visible: DockPanelController.iconCardWidth)
         .contentShape(Rectangle())
         .padding(.horizontal, 8)
         .frame(height: DockView.footerHeight - 4, alignment: .center)
@@ -434,10 +451,30 @@ struct DesktopFooter: View {
 /// True while icons mode shows the dock cut short to its icons: everything
 /// keeps its place and size, and text is hidden.
 private struct CompactDockKey: EnvironmentKey { static let defaultValue = false }
+/// How much of the card is showing: its full width, or the icon edge when
+/// docked as icons. Highlights and pills use it so they end inside the card
+/// instead of being cut off at its edge.
+private struct VisibleWidthKey: EnvironmentKey { static let defaultValue = DockView.cardWidth }
 extension EnvironmentValues {
     var compactDock: Bool {
         get { self[CompactDockKey.self] }
         set { self[CompactDockKey.self] = newValue }
+    }
+    var dockVisibleWidth: CGFloat {
+        get { self[VisibleWidthKey.self] }
+        set { self[VisibleWidthKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// A rounded fill behind a row that's `inset` in from each side of the
+    /// card: full width normally, ending inside the card when it's cut short.
+    func cardFill(_ color: Color, radius: CGFloat, inset: CGFloat, compact: Bool, visible: CGFloat) -> some View {
+        background(alignment: .leading) {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(color)
+                .frame(width: compact ? max(visible - inset * 2, 0) : nil)
+        }
     }
 }
 
@@ -547,6 +584,9 @@ struct RowLabel: View {
     var hoverButtons: AnyView? = nil
     @ObservedObject private var prefs = Preferences.shared
     @Environment(\.compactDock) private var compact
+    @Environment(\.dockVisibleWidth) private var visibleWidth
+    /// A folder's heading: shorter and quieter than an app row.
+    var header = false
     @State private var hovering = false
 
     private var size: TextSize { prefs.textSize }
@@ -576,15 +616,17 @@ struct RowLabel: View {
                     if let icon {
                         Image(nsImage: icon).resizable().interpolation(.high)
                     } else if let symbol {
-                        Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Image(systemName: symbol)
+                            .font(.system(size: header ? 9 : 12, weight: header ? .semibold : .regular))
+                            .foregroundStyle(header ? .tertiary : .secondary)
                     }
                 }
                 .frame(width: size.icon, height: size.icon)
                 .opacity(dimmed ? 0.7 : 1)
             }
             nameText
-                .font(.system(size: size.font, weight: front ? .medium : .regular))
-                .foregroundStyle(dimmed ? HierarchicalShapeStyle.secondary : .primary)
+                .font(.system(size: header ? size.font - 2 : size.font, weight: header || front ? .medium : .regular))
+                .foregroundStyle(header || dimmed ? HierarchicalShapeStyle.secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1) // the name first; trailing text gives way
@@ -613,10 +655,10 @@ struct RowLabel: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 10)
-        .frame(height: size.row)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill))
+        .frame(height: header ? size.row - 6 : size.row)
+        .cardFill(fill, radius: 7, inset: 6, compact: compact, visible: visibleWidth)
         .overlay(alignment: .leading) {
-            if running {
+            if running && !header {
                 Capsule()
                     .fill(front ? Color.primary : Color.primary.opacity(0.35))
                     .frame(width: 3, height: front ? 14 : 10)
@@ -668,7 +710,7 @@ struct AppRow: View {
             dimmed: !running || store.allMinimizedKeys.contains(ref.key),
             icon: prefs.iconsShown ? store.icon(for: ref) : nil,
             showsIcon: prefs.iconsShown,
-            indent: parentID != nil,
+            indent: false,
             lineAbove: entryID.map { spot == .before($0) } ?? false,
             lineBelow: below || belowFolder,
             isBeingDragged: store.dragPayload == payload,
@@ -714,21 +756,24 @@ struct FolderRow: View {
                 RenameField(initial: folder.title) { store.rename(folder.id, to: $0) }
                     .padding(.leading, prefs.iconsShown ? 42 : 18)
                     .padding(.trailing, 16)
-                    .frame(height: prefs.textSize.row)
+                    .frame(height: prefs.textSize.row - 6)
             } else {
                 RowLabel(
                     name: folder.title,
-                    running: folder.children.contains { c in c.app.map { store.isRunning($0) } ?? false },
-                    symbol: "folder",
+                    running: false,
+                    // The open/closed chevron sits in the icon column; text-only
+                    // keeps it at the end of the row instead.
+                    symbol: folder.isOpen ? "chevron.down" : "chevron.right",
                     showsIcon: prefs.iconsShown,
-                    folderOpen: folder.isOpen,
+                    folderOpen: prefs.iconsShown ? nil : folder.isOpen,
                     trailing: "\(folder.children.count)",
                     highlighted: spot == .into(folder.id),
                     lineAbove: spot == .before(folder.id),
                     lineBelow: spot == .after(folder.id) && !hasOpenChildren,
                     isBeingDragged: store.dragPayload == .entry(folder.id),
                     hoverable: !store.isDragging,
-                    hint: store.showHints ? store.hints[.folder(folder.id)] : nil
+                    hint: store.showHints ? store.hints[.folder(folder.id)] : nil,
+                    header: true
                 )
                 .modifier(ClickOrDrag(payload: .entry(folder.id), title: folder.title) { store.toggle(folder.id) })
             }

@@ -60,9 +60,9 @@ final class DockPanelController {
     static let peekWidth: CGFloat = 8
     /// The icon column's card, in icons mode: an icon with room either side.
     /// How much of the card shows when docked as icons. The card itself is
-    /// laid out exactly as when open and only cut shorter: up to just past
-    /// the icons of apps inside folders (38pt in), plus a margin.
-    static var iconCardWidth: CGFloat { 38 + Preferences.shared.textSize.icon + 10 }
+    /// laid out exactly as when open and only cut shorter: every icon sits
+    /// 18pt in (folders don't indent), so 18pt after it centers the column.
+    static var iconCardWidth: CGFloat { 18 + Preferences.shared.textSize.icon + 18 }
     static var iconWidth: CGFloat { DockView.edgeGap + iconCardWidth + DockView.outerTrailing }
     /// Width when collapsed: the icon column, or the thin edge strip.
     static var collapsedWidth: CGFloat { Preferences.shared.docked == .icons ? iconWidth : peekWidth }
