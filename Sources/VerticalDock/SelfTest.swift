@@ -291,6 +291,31 @@ enum SelfTest {
                       (7, CGRect(x: 480, y: 25, width: 480, height: 875))]
         c.equal(Snap.clusters(thirds.map { ($0.0, $0.1) }), [[6, 7, 5]], "three snapped in a row are one group")
         c.equal(Snap.clusters([(1, left)]), [], "one window alone is no group")
+        let overlapping = right.offsetBy(dx: -30, dy: 0)
+        c.equal(Snap.clusters([(1, left), (3, overlapping)]), [],
+                "loose windows overlapping at their edges don't group")
+        c.equal(Snap.clusters([(1, left), (3, overlapping)], grouped: [1]), [[1, 3]],
+                "a window reaching over a group window's edge joins it")
+
+        let pair: [CGWindowID: CGRect] = [1: CGRect(x: 0, y: 25, width: 716, height: 875),
+                                          3: CGRect(x: 724, y: 25, width: 716, height: 875)]
+        let seams = Snap.seams(pair)
+        c.equal(seams.count, 1, "two windows side by side meet at one seam")
+        c.equal(seams.first?.position, 720, "…in the middle of the gap between them")
+        if let seam = seams.first {
+            let moved = Snap.moving(seam, to: 900, frames: pair)
+            c.equal(moved[1], CGRect(x: 0, y: 25, width: 896, height: 875), "dragging it right widens the left window")
+            c.equal(moved[3], CGRect(x: 904, y: 25, width: 536, height: 875),
+                    "…and narrows the right one, keeping the gap and its right edge")
+            let far = Snap.moving(seam, to: 1400, frames: pair)
+            c.equal(far[3]?.width, 240, "it stops before a window gets too narrow")
+        }
+        let three: [CGWindowID: CGRect] = [1: CGRect(x: 0, y: 0, width: 720, height: 900),
+                                           2: CGRect(x: 720, y: 0, width: 720, height: 450),
+                                           3: CGRect(x: 720, y: 450, width: 720, height: 450)]
+        let vertical = Snap.seams(three).filter(\.vertical)
+        c.equal(vertical.count, 1, "a window beside two stacked ones shares one up-and-down seam")
+        c.equal(vertical.first?.after, [2, 3], "…which resizes both stacked windows")
 
         let a = pin("Zen"), b = pin("Ghostty"), d = pin("Mail")
         let folder = DockEntry.newFolder("Dev", [pin("Xcode"), pin("Tower")])

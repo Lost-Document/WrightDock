@@ -144,8 +144,14 @@ enum Windows {
     static func setFrame(pid: pid_t, windowID: CGWindowID, to frame: CGRect) -> Bool {
         guard let w = element(pid: pid, windowID: windowID),
               string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
-              bool(w, "AXFullScreen") != true,
-              let size = size(w, kAXSizeAttribute) else { return false }
+              bool(w, "AXFullScreen") != true else { return false }
+        return setFrame(w, to: frame)
+    }
+
+    /// Gives a window a new frame (screen coordinates, top left).
+    @discardableResult
+    static func setFrame(_ w: AXUIElement, to frame: CGRect) -> Bool {
+        guard let size = size(w, kAXSizeAttribute) else { return false }
         var newSize = frame.size
         var newPos = frame.origin
         guard let sizeValue = AXValueCreate(.cgSize, &newSize),

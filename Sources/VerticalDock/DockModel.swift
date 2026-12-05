@@ -761,6 +761,7 @@ final class DockStore: ObservableObject {
     /// Apps in a group: they leave their usual place while it lasts.
     @Published private(set) var groupedKeys: Set<String> = []
     private let snaps = SnapTracker()
+    private let seams = SeamHandles()
 
     /// The pinned list as drawn: without apps that are in a group.
     var visibleEntries: [DockEntry] { DockLayout.hiding(groupedKeys, in: entries) }
@@ -781,10 +782,21 @@ final class DockStore: ObservableObject {
             let keys = Set(groups.flatMap { $0.members.map(\.app.key) })
             if keys != self.groupedKeys { self.groupedKeys = keys }
         }
+        seams.groups = { [weak self] in self?.snapGroups ?? [] }
+        seams.frames = { [weak self] g in self?.snaps.frames(of: g) ?? [:] }
+        seams.didResize = { [weak self] frames in
+            frames.forEach { self?.snaps.note($0.key, frame: $0.value) }
+        }
         Preferences.shared.$snapGroups.combineLatest(Preferences.shared.$accessibilityAllowed)
             .receive(on: RunLoop.main)
             .sink { [weak self] on, allowed in
-                if on && allowed { self?.snaps.start() } else { self?.snaps.stop() }
+                if on && allowed {
+                    self?.snaps.start()
+                    self?.seams.start()
+                } else {
+                    self?.snaps.stop()
+                    self?.seams.stop()
+                }
             }
             .store(in: &bag)
     }

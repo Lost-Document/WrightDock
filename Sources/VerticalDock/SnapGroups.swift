@@ -5,19 +5,23 @@ import AppKit
 enum Snap {
     /// Gap allowed between two snapped windows. Tiling tools leave 0 to ~20pt.
     static let maxGap: CGFloat = 24
+    /// How far a window may reach over a group window's edge and still join
+    /// it: dragged roughly into place counts. Loose windows must just touch.
+    static let joinOverlap: CGFloat = 48
     /// How much of the shorter edge has to be shared.
     static let minShared: CGFloat = 0.6
 
     /// True if `a` and `b` sit next to each other: left and right, or above
-    /// and below. Overlapping windows (one on top of the other) don't count.
-    static func adjacent(_ a: CGRect, _ b: CGRect) -> Bool {
+    /// and below. Overlapping windows (one on top of the other) don't count;
+    /// edges may overlap by up to `overlap`.
+    static func adjacent(_ a: CGRect, _ b: CGRect, overlap: CGFloat = 2) -> Bool {
         func shared(_ a0: CGFloat, _ a1: CGFloat, _ b0: CGFloat, _ b1: CGFloat) -> Bool {
             let overlap = min(a1, b1) - max(a0, b0)
             return overlap >= minShared * min(a1 - a0, b1 - b0)
         }
         func touching(_ end: CGFloat, _ start: CGFloat) -> Bool {
             let gap = start - end
-            return gap >= -2 && gap <= maxGap
+            return gap >= -overlap && gap <= maxGap
         }
         let sideBySide = (touching(a.maxX, b.minX) || touching(b.maxX, a.minX))
             && shared(a.minY, a.maxY, b.minY, b.maxY)
@@ -28,8 +32,9 @@ enum Snap {
 
     /// Windows that are snapped together, directly or through each other, as
     /// groups of two or more. Each group runs left to right, then top to
-    /// bottom; groups in the same order by their first window.
-    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)]) -> [[CGWindowID]] {
+    /// bottom; groups in the same order by their first window. A window next
+    /// to one in `grouped` may overlap its edge by up to `joinOverlap`.
+    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)], grouped: Set<CGWindowID> = []) -> [[CGWindowID]] {
         var parent = Array(windows.indices)
         func root(_ i: Int) -> Int {
             var i = i
@@ -37,8 +42,11 @@ enum Snap {
             return i
         }
         for i in windows.indices {
-            for j in windows.indices where j > i && adjacent(windows[i].frame, windows[j].frame) {
-                parent[root(i)] = root(j)
+            for j in windows.indices where j > i {
+                let sticky = grouped.contains(windows[i].id) || grouped.contains(windows[j].id)
+                if adjacent(windows[i].frame, windows[j].frame, overlap: sticky ? joinOverlap : 2) {
+                    parent[root(i)] = root(j)
+                }
             }
         }
         let byRoot = Dictionary(grouping: windows.indices, by: root)
@@ -96,6 +104,21 @@ final class SnapTracker {
     private var lastFrame: [CGWindowID: CGRect] = [:]
     private var lastSpace: [CGWindowID: UInt64] = [:]
     private var owner: [CGWindowID: pid_t] = [:]
+    /// Each showing window's frame at the last check.
+    private var sample: [CGWindowID: CGRect] = [:]
+
+    /// Where the group's windows are (screen coordinates, top left).
+    func frames(of g: SnapGroup) -> [CGWindowID: CGRect] {
+        var out: [CGWindowID: CGRect] = [:]
+        for m in g.members { out[m.windowID] = lastFrame[m.windowID] }
+        return out
+    }
+
+    /// Takes a window's new frame at once: after a resize the dock did itself.
+    func note(_ id: CGWindowID, frame: CGRect) {
+        lastFrame[id] = frame
+        sample[id] = frame
+    }
     private var published: [SnapGroup] = []
 
     func start() {
@@ -129,16 +152,24 @@ final class SnapTracker {
         let onScreen = Set(Spaces.screenWindows(onScreenOnly: true).map(\.id))
         let here = Spaces.activeSpaceID() ?? 0
         let exists = Set(all.map(\.id))
+        let members = Set(committed.joined())
         for w in all where onScreen.contains(w.id) {
-            lastFrame[w.id] = w.bounds
             lastSpace[w.id] = here
+            // A group's window counts where it has stayed for two checks: while
+            // it shrinks into the Dock (or grows back out), it's in between
+            // places for a moment, and that moment mustn't split the group.
+            let previous = sample[w.id]
+            sample[w.id] = w.bounds
+            if !members.contains(w.id) || previous == w.bounds || lastFrame[w.id] == nil {
+                lastFrame[w.id] = w.bounds
+            }
         }
+        sample = sample.filter { onScreen.contains($0.key) }
         owner = Dictionary(all.map { ($0.id, $0.pid) }, uniquingKeysWith: { a, _ in a })
         lastFrame = lastFrame.filter { exists.contains($0.key) }
         lastSpace = lastSpace.filter { exists.contains($0.key) }
 
         // Windows showing now, plus group members that are put away.
-        let members = Set(committed.joined())
         let pool = all.filter { onScreen.contains($0.id) || members.contains($0.id) }
             .compactMap { w -> (id: CGWindowID, frame: CGRect, space: UInt64)? in
                 guard let f = lastFrame[w.id], f.width >= 150, f.height >= 100 else { return nil }
@@ -147,7 +178,7 @@ final class SnapTracker {
         // Only windows on the same Space can be snapped together.
         var found: [[CGWindowID]] = []
         for (_, list) in Dictionary(grouping: pool, by: \.space) {
-            found += Snap.clusters(list.map { ($0.id, $0.frame) })
+            found += Snap.clusters(list.map { ($0.id, $0.frame) }, grouped: members)
         }
         let foundSets = Set(found.map(Set.init))
         dismissed = dismissed.filter { foundSets.contains($0) }
