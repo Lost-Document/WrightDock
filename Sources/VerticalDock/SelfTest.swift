@@ -291,6 +291,10 @@ enum SelfTest {
         c.equal(picked[1]?.id, 6, "the title picks among an app's windows")
         let short = Layouts.pick(slots, from: [zen.key: [LayoutCandidate(id: 1, title: "Docs", order: 0)]])
         c.equal(short.count, 1, "an app with too few windows fills what it can")
+        let later = Layouts.pick(slots, from: candidates, filled: [2: 2])
+        c.equal(later[2]?.id, nil, "a slot filled on an earlier look is left alone")
+        c.equal(later[0]?.id, 1, "…and its window isn't used twice, the next window goes to the next slot")
+        c.equal(later[1]?.id, 6, "…while other apps' slots still match by title")
         c.equal(Layouts.suggestedName([zen, notes, zen]), "Zen + Obsidian", "the suggested name lists each app once")
 
         var e = [pin("Finder"), DockEntry(folderName: "Writing", layout: SavedLayout(slots: slots))]

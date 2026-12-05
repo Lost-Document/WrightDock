@@ -50,19 +50,22 @@ enum Layouts {
     /// Which window fills each slot (by slot index). Each window is used once.
     /// A window whose title matches the slot's wins; otherwise the frontmost
     /// one left. Slots with no window left are missing from the result.
-    static func pick(_ slots: [SavedLayout.Slot], from candidates: [String: [LayoutCandidate]]) -> [Int: LayoutCandidate] {
-        var used = Set<CGWindowID>()
+    /// `filled` are slots already given a window on an earlier look: they and
+    /// their windows are left out, and only new picks are returned.
+    static func pick(_ slots: [SavedLayout.Slot], from candidates: [String: [LayoutCandidate]],
+                     filled: [Int: CGWindowID] = [:]) -> [Int: LayoutCandidate] {
+        var used = Set(filled.values)
         var out: [Int: LayoutCandidate] = [:]
         // Title matches first, so a later slot's exact match isn't taken by an
         // earlier slot that would have been happy with any window.
-        for (i, slot) in slots.enumerated() {
+        for (i, slot) in slots.enumerated() where filled[i] == nil {
             guard let title = slot.title,
                   let match = candidates[slot.app.key]?.first(where: { $0.title == title && !used.contains($0.id) })
             else { continue }
             used.insert(match.id)
             out[i] = match
         }
-        for (i, slot) in slots.enumerated() where out[i] == nil {
+        for (i, slot) in slots.enumerated() where out[i] == nil && filled[i] == nil {
             let left = (candidates[slot.app.key] ?? []).filter { !used.contains($0.id) }
             if let best = left.min(by: { $0.order < $1.order }) {
                 used.insert(best.id)

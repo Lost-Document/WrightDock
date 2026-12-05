@@ -927,16 +927,68 @@ final class DockStore: ObservableObject {
         beginRename(entry.id)
     }
 
-    /// Puts each of the layout's apps' windows where the layout says, then
-    /// brings them forward together, the first one in front. An app that isn't
-    /// running, or has no window for its slot, is left out for now.
+    /// Puts each of the layout's windows where the layout says, then brings
+    /// them forward together, the first one in front. Apps that aren't
+    /// running are started, and running apps with no window are asked for
+    /// one, as clicking them in the Dock would; their windows are placed as
+    /// they appear, for up to ten seconds.
     func openLayout(_ entry: DockEntry) {
         guard let layout = entry.layout, !layout.slots.isEmpty else { return }
         pickedAt = Date()
-        let area = Layouts.usableArea()
+        layoutRun += 1
+        var started = Set<String>()
+        for slot in layout.slots where running[slot.app.key] == nil && !started.contains(slot.app.key) {
+            guard FileManager.default.fileExists(atPath: slot.app.path) else { continue }
+            started.insert(slot.app.key)
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            NSWorkspace.shared.openApplication(at: slot.app.url, configuration: config) { _, _ in }
+        }
+        var run = LayoutRun(layout: layout, area: Layouts.usableArea(), id: layoutRun)
+        run.started = started
+        placeLayout(run)
+        collapseAfterChoice()
+    }
+
+    /// Bumped by each layout opened, so an older one still waiting on its
+    /// apps stops.
+    private var layoutRun = 0
+
+    /// One opening of a layout, carried from look to look.
+    private struct LayoutRun {
+        let layout: SavedLayout
+        let area: CGRect
+        let id: Int
+        /// Apps started or asked for a window by this run.
+        var started: Set<String> = []
+        var reopened: Set<String> = []
+        /// Slot to window, and which look it was placed on.
+        var placed: [Int: (window: WindowItem, look: Int)] = [:]
+        var look = 0
+        var raised = false
+
+        static let looks = 34       // about ten seconds
+        static let interval = 0.3
+        /// A started app gets this many looks to show all of its windows
+        /// before its slots take what's there, so restored windows can be
+        /// told apart by title.
+        static let patience = 8
+        /// Started apps can move a window again as they finish launching:
+        /// it's put back for this many looks after.
+        static let settle = 4
+    }
+
+    /// One look: finds windows for the empty slots and places them, then
+    /// looks again while slots are empty or newly started apps settle.
+    private func placeLayout(_ r: LayoutRun) {
+        var run = r
+        guard run.id == layoutRun else { return }
+        let slots = run.layout.slots
         var apps: [String: (pid: pid_t, name: String)] = [:]
-        for slot in layout.slots {
-            if let app = running[slot.app.key] { apps[slot.app.key] = (app.processIdentifier, app.localizedName ?? slot.app.name) }
+        for slot in slots {
+            if let app = running[slot.app.key], !app.isTerminated {
+                apps[slot.app.key] = (app.processIdentifier, app.localizedName ?? slot.app.name)
+            }
         }
         let onScreen = Spaces.windowIDsOnScreen()
         let here = Spaces.activeSpaceID()
@@ -944,31 +996,78 @@ final class DockStore: ObservableObject {
         let own = ProcessInfo.processInfo.processIdentifier
         let order = Dictionary(Spaces.screenWindows().filter { $0.pid != own }.enumerated().map { ($1.id, $0) },
                                uniquingKeysWith: { a, _ in a })
-        let firstPID = apps[layout.slots[0].app.key]?.pid
+        let wanted = Dictionary(slots.map { ($0.app.key, 1) }, uniquingKeysWith: +)
+        let snapshot = run
         DispatchQueue.global(qos: .userInteractive).async {
+            var run = snapshot
             var candidates: [String: [LayoutCandidate]] = [:]
             var items: [CGWindowID: WindowItem] = [:]
+            var counts: [String: Int] = [:]
             for (key, app) in apps {
                 let windows = Windows.windows(pid: app.pid, appName: app.name, onScreen: onScreen, here: here, seen: seen)
+                counts[key] = windows.count
+                // A just-started app waits until all its windows are back, or
+                // it has had its time.
+                if run.started.contains(key), windows.count < wanted[key, default: 1],
+                   run.look < LayoutRun.patience { continue }
                 candidates[key] = windows.map { w in
                     items[w.id] = w
                     return LayoutCandidate(id: w.id, title: w.title, order: order[w.id] ?? (10_000 + Int(w.id % 10_000)))
                 }
             }
-            var found: [(pid: pid_t, window: AXUIElement)] = []
-            for (i, c) in Layouts.pick(layout.slots, from: candidates).sorted(by: { $0.key < $1.key }) {
+            let filled = run.placed.mapValues { $0.window.id }
+            for (i, c) in Layouts.pick(slots, from: candidates, filled: filled) {
                 guard let w = items[c.id] else { continue }
                 Windows.setMinimized(w.element, false)
-                Windows.setFrame(w.element, to: Layouts.place(layout.slots[i].frame, in: area))
-                found.append((w.pid, w.element))
+                Windows.setFrame(w.element, to: Layouts.place(slots[i].frame, in: run.area))
+                run.placed[i] = (w, run.look)
+            }
+            // Put back windows of started apps that moved while launching.
+            for (i, p) in run.placed where run.started.contains(slots[i].app.key)
+                && p.look < run.look && run.look - p.look <= LayoutRun.settle {
+                let target = Layouts.place(slots[i].frame, in: run.area)
+                if let now = Windows.frame(pid: p.window.pid, windowID: p.window.id), now != target {
+                    Windows.setFrame(p.window.element, to: target)
+                }
             }
             Task { @MainActor [weak self] in
-                guard let self, let last = firstPID ?? found.first?.pid else { return }
-                self.raiseTogether(found, last: last)
-                self.recheckGroupsSoon()
+                guard let self, run.id == self.layoutRun else { return }
+                self.layoutLooked(run, counts: counts)
             }
         }
-        collapseAfterChoice()
+    }
+
+    private func layoutLooked(_ r: LayoutRun, counts: [String: Int]) {
+        var run = r
+        let slots = run.layout.slots
+        let empty = slots.indices.filter { run.placed[$0] == nil }
+        let found = run.placed.sorted { $0.key < $1.key }.map { (pid: $0.value.window.pid, window: $0.value.window.element) }
+        let front = run.placed[0]?.window.pid ?? found.first?.pid
+        let newSinceRaise = run.placed.values.contains { $0.look == run.look }
+        // Bring forward what's there at once; again when more arrives.
+        if let front, !found.isEmpty, !run.raised || newSinceRaise {
+            raiseTogether(found, last: front)
+            run.raised = true
+            recheckGroupsSoon()
+        }
+        // A running app with none of its windows here is asked for one.
+        for i in empty {
+            let app = slots[i].app
+            guard running[app.key] != nil, counts[app.key] == 0, !run.started.contains(app.key),
+                  !run.reopened.contains(app.key) else { continue }
+            run.reopened.insert(app.key)
+            run.started.insert(app.key)
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            NSWorkspace.shared.openApplication(at: app.url, configuration: config) { _, _ in }
+        }
+        let settling = run.placed.contains { run.started.contains(slots[$0.key].app.key) && run.look - $0.value.look < LayoutRun.settle }
+        let waitingOn = empty.contains { running[slots[$0].app.key] != nil || run.started.contains(slots[$0].app.key) }
+        run.look += 1
+        guard run.look < LayoutRun.looks, waitingOn || settling else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + LayoutRun.interval) { [weak self] in
+            MainActor.assumeIsolated { self?.placeLayout(run) }
+        }
     }
 
     /// When each group's last reveal is done, so a quick second click waits.
