@@ -951,6 +951,14 @@ final class DockStore: ObservableObject {
         return layoutEntries.first { Layouts.matches($0.layout!, windows: windows, area: area) }
     }
 
+    /// Groups arranged as a saved layout, by that layout: such a group is
+    /// shown in the layout's place instead of at the top, so it's one row.
+    var activeLayouts: [UUID: SnapGroup] {
+        var out: [UUID: SnapGroup] = [:]
+        for g in snapGroups { if let e = layoutShown(by: g), out[e.id] == nil { out[e.id] = g } }
+        return out
+    }
+
     /// A saved layout with the same apps as this group, arranged differently:
     /// the group can update it.
     func layoutWithSameApps(as g: SnapGroup) -> DockEntry? {
@@ -1052,11 +1060,22 @@ final class DockStore: ObservableObject {
                 }
             }
             let filled = run.placed.mapValues { $0.window.id }
-            for (i, c) in Layouts.pick(slots, from: candidates, filled: filled) {
-                guard let w = items[c.id] else { continue }
-                Windows.setMinimized(w.element, false)
-                Windows.setFrame(w.element, to: Layouts.place(slots[i].frame, in: run.area))
-                run.placed[i] = (w, run.look)
+            let picked = Layouts.pick(slots, from: candidates, filled: filled).compactMap { i, c in
+                items[c.id].map { (slot: i, window: $0) }
+            }
+            // Minimized ones come back first: a window can't be moved while
+            // it's drawn growing out of the Dock, so it's placed once it's out.
+            let down = picked.filter { $0.window.minimized }
+            down.forEach { Windows.setMinimized($0.window.element, false) }
+            if !down.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
+            for p in picked {
+                Windows.setFrame(p.window.element, to: Layouts.place(slots[p.slot].frame, in: run.area))
+                run.placed[p.slot] = (p.window, run.look)
+            }
+            // …and again a moment later, in case it was still settling.
+            if !down.isEmpty {
+                Thread.sleep(forTimeInterval: 0.2)
+                for p in down { Windows.setFrame(p.window.element, to: Layouts.place(slots[p.slot].frame, in: run.area)) }
             }
             // Put back windows of started apps that moved while launching.
             for (i, p) in run.placed where run.started.contains(slots[i].app.key)

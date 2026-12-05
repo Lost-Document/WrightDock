@@ -263,9 +263,12 @@ struct DockView: View {
 
     @ViewBuilder private var dockList: some View {
         spacesRow
-        if !store.snapGroups.isEmpty {
+        let active = store.activeLayouts
+        let inPlace = Set(active.values.map(\.id))
+        let loose = store.snapGroups.filter { !inPlace.contains($0.id) }
+        if !loose.isEmpty {
             VStack(alignment: .leading, spacing: 1) {
-                ForEach(store.snapGroups) { SnapGroupCard(group: $0) }
+                ForEach(loose) { SnapGroupCard(group: $0) }
             }
             .padding(.bottom, 6)
         }
@@ -298,6 +301,11 @@ struct DockView: View {
                         .padding(.horizontal, 4)
                 }
                 .padding(.vertical, 2)
+            } else if let g = active[entry.id], store.renamingID != entry.id {
+                // Open: the layout's row becomes its live group, in its place.
+                SnapGroupCard(group: g)
+                    .modifier(ReportFrame(key: .row(entry.id)))
+                    .padding(.vertical, 1)
             } else if entry.layout != nil {
                 LayoutRow(entry: entry)
             } else if entry.isDivider {
@@ -862,7 +870,12 @@ struct SnapGroupCard: View {
             if let similar {
                 Button("Update “\(similar.title)” to this arrangement") { store.updateLayout(similar.id, from: group) }
             }
-            if saved == nil { Button("Save as layout…") { store.saveLayout(group) } }
+            if let saved {
+                Button("Rename layout") { store.beginRename(saved.id) }
+                Button("Remove layout") { store.remove(saved.id) }
+            } else {
+                Button("Save as layout…") { store.saveLayout(group) }
+            }
             Button("Ungroup") { store.ungroup(group) }
         }
     }

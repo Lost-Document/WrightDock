@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Keeps the dock's strip of the screen free of windows, when "Keep space for
 /// it" is on.
@@ -26,6 +27,20 @@ final class SpaceReserver {
     /// When each window was last moved, to notice an app moving it straight back.
     private var recentMoves: [CGWindowID: [Date]] = [:]
     private var leftAlone: [CGWindowID: Date] = [:]
+
+    /// Until when nothing is moved. A window minimizing or coming back is
+    /// drawn shrinking into the macOS Dock, through the dock's strip:
+    /// moving it then would stop it halfway (a minimize undone, a window
+    /// sent back down).
+    nonisolated private static let quiet = OSAllocatedUnfairLock(initialState: Date.distantPast)
+
+    /// Leaves windows alone for a moment. Safe from any thread.
+    nonisolated static func holdStill(for seconds: TimeInterval = 1.0) {
+        let until = Date().addingTimeInterval(seconds)
+        quiet.withLock { $0 = max($0, until) }
+    }
+
+    nonisolated static var isHoldingStill: Bool { quiet.withLock { $0 > Date() } }
 
     func start() {
         guard timer == nil else { return }
@@ -75,15 +90,20 @@ final class SpaceReserver {
         guard app.activationPolicy == .regular, pid != ProcessInfo.processInfo.processIdentifier,
               observers[pid] == nil, Windows.isAllowed else { return }
         var made: AXObserver?
-        let callback: AXObserverCallback = { _, _, _, refcon in
+        let callback: AXObserverCallback = { _, _, name, refcon in
             guard let refcon else { return }
+            let n = name as String
+            if n == kAXWindowMiniaturizedNotification || n == kAXWindowDeminiaturizedNotification {
+                SpaceReserver.holdStill()
+            }
             let me = Unmanaged<SpaceReserver>.fromOpaque(refcon).takeUnretainedValue()
             MainActor.assumeIsolated { me.sweepSoon() }
         }
         guard AXObserverCreate(pid, callback, &made) == .success, let observer = made else { return }
         let element = AXUIElementCreateApplication(pid)
         let me = Unmanaged.passUnretained(self).toOpaque()
-        for name in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXWindowCreatedNotification] {
+        for name in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXWindowCreatedNotification,
+                     kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification] {
             AXObserverAddNotification(observer, element, name as CFString, me)
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
@@ -109,6 +129,13 @@ final class SpaceReserver {
     private func sweep() {
         let reserved = DockPanelController.reservedWidth
         guard reserved > 0, Windows.isAllowed, NSEvent.pressedMouseButtons == 0 else { return }
+        if SpaceReserver.isHoldingStill {
+            // Look again once it's over, rather than wait for the timer.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                MainActor.assumeIsolated { self?.sweepSoon() }
+            }
+            return
+        }
         // Allowed only after starting: start listening now.
         if observers.isEmpty { NSWorkspace.shared.runningApplications.forEach(observe) }
         // The dock is on the main display; window positions are in screen
@@ -123,6 +150,8 @@ final class SpaceReserver {
                 // A few points' overlap is left: where the macOS Dock holds the
                 // space it can fall just short, and moving a window for that
                 // would bring back the jump this avoids.
+                // Tiny: a window mid-minimize, drawn as a small square.
+                && w.bounds.width > 60 && w.bounds.height > 60
                 && w.bounds.minX < edge - 3 && w.bounds.maxX > display.minX
                 && display.intersects(w.bounds)
         }

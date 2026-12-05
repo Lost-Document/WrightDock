@@ -144,6 +144,7 @@ enum Windows {
     static func setFrame(pid: pid_t, windowID: CGWindowID, to frame: CGRect) -> Bool {
         guard let w = element(pid: pid, windowID: windowID),
               string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
+              bool(w, kAXMinimizedAttribute) != true,
               bool(w, "AXFullScreen") != true else { return false }
         return setFrame(w, to: frame)
     }
@@ -203,6 +204,7 @@ enum Windows {
     }
 
     static func setMinimized(_ w: AXUIElement, _ minimized: Bool) {
+        SpaceReserver.holdStill()
         AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, minimized ? kCFBooleanTrue : kCFBooleanFalse)
     }
 
