@@ -50,7 +50,10 @@ struct DockView: View {
                 .padding(.leading, Self.edgeGap)
                 .padding(.vertical, prefs.height == .full ? 6 : 0)
                 .opacity(store.cardShown || icons ? 1 : 0)
-                .allowsHitTesting(store.expanded)
+                // Icons mode: the column is always on screen, so it always
+                // takes clicks, even before the dock has finished opening or
+                // while it closes. Otherwise a quick click was lost.
+                .allowsHitTesting(store.expanded || icons)
             // The fade is the whole window's (macOS animates that itself), not
             // SwiftUI's: a SwiftUI animation in this background panel can stall
             // until the next click, leaving the dock open but invisible.
@@ -555,13 +558,22 @@ struct ClickOrDrag: ViewModifier {
         content.gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named(DockView.space))
                 .onChanged { v in
-                    let moved = hypot(v.translation.width, v.translation.height) > 4
+                    // A click on a trackpad, or with pointer smoothing, often
+                    // moves a few points: only a clear move starts a drag.
+                    let moved = hypot(v.translation.width, v.translation.height) > 8
                     if store.isDragging || moved {
                         store.dragChanged(payload, title: title, at: v.location)
                     }
                 }
-                .onEnded { _ in
-                    if store.isDragging { store.dragEnded() } else { onClick() }
+                .onEnded { v in
+                    // Let go about where it started: that was a click after all.
+                    let distance = hypot(v.translation.width, v.translation.height)
+                    if store.isDragging && distance > 12 {
+                        store.dragEnded()
+                    } else {
+                        if store.isDragging { store.cancelDrag() }
+                        onClick()
+                    }
                 }
         )
     }
