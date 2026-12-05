@@ -360,6 +360,16 @@ enum SelfTest {
         let wB = Spaces.ScreenWindow(id: 2, pid: 9, owner: "B", bounds: .zero, alpha: 1)
         c.equal(SpaceReserver.toMove([wA, wB], refused: [2: 3]).map(\.id), [1],
                 "a window that wouldn't move after three tries is left alone")
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        c.equal(SpaceReserver.target(for: CGRect(x: 0, y: 25, width: 720, height: 875), edge: 61, screen: screen),
+                CGRect(x: 61, y: 25, width: 659, height: 875),
+                "a window snapped to the left half keeps its right edge, so it still meets its neighbour")
+        c.equal(SpaceReserver.target(for: CGRect(x: 0, y: 25, width: 1440, height: 875), edge: 61, screen: screen),
+                CGRect(x: 61, y: 25, width: 1379, height: 875), "a zoomed window fills the rest of the screen")
+        c.equal(SpaceReserver.target(for: CGRect(x: 30, y: 100, width: 500, height: 400), edge: 61, screen: screen),
+                CGRect(x: 61, y: 100, width: 500, height: 400), "a loose window just slides out of the way")
+        c.equal(SpaceReserver.target(for: CGRect(x: 0, y: 25, width: 300, height: 875), edge: 61, screen: screen),
+                CGRect(x: 61, y: 25, width: 300, height: 875), "one too narrow to trim slides instead")
 
         // A watchdog only acts on a file its own process claimed.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vd-selftest-\(UUID().uuidString)")

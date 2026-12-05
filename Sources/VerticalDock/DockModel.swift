@@ -790,31 +790,63 @@ final class DockStore: ObservableObject {
     }
 
     /// Brings every window of the group forward together, the app you were
-    /// in (if it's one of them) last, so it keeps the keyboard.
+    /// in (if it's one of them) last, so it keeps the keyboard. Already on top
+    /// of everything, it only hands that app the keyboard: clicking again
+    /// changes nothing on screen.
     func reveal(_ g: SnapGroup) {
         pickedAt = Date()
+        // A click while the last one is still bringing them forward.
+        if let until = revealing[g.id], until > Date() { return }
+        revealing[g.id] = Date().addingTimeInterval(0.45)
+        let ids = Set(g.members.map(\.windowID))
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let last = g.members.first { $0.pid == frontPID }?.pid ?? g.members[0].pid
+        defer { collapseAfterChoice() }
+
+        let own = ProcessInfo.processInfo.processIdentifier
+        let topmost = Spaces.realWindows(Spaces.screenWindows())
+            .filter { $0.pid != own && $0.alpha > 0.01 }
+            .prefix(ids.count)
+        if !g.minimized && Set(topmost.map(\.id)) == ids {
+            if frontPID != last { Windows.bringForward(pid: last) }
+            return
+        }
+
         let members = g.members
         DispatchQueue.global(qos: .userInteractive).async {
             let found = members.compactMap { m in Windows.element(pid: m.pid, windowID: m.windowID).map { (pid: m.pid, window: $0) } }
             found.forEach { Windows.setMinimized($0.window, false) }
-            Task { @MainActor in
-                // Each other app to the front in turn, then the last one, so
-                // all of the group ends up above every other window.
-                var pids: [pid_t] = []
-                for f in found where f.pid != last && !pids.contains(f.pid) { pids.append(f.pid) }
-                pids.append(last)
-                for (i, pid) in pids.enumerated() {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06 * Double(i)) {
-                        let own = found.filter { $0.pid == pid }.map(\.window)
-                        own.forEach(Windows.raise)
-                        Windows.bringForward(pid: pid) { own.forEach(Windows.raise) }
-                    }
+            Task { @MainActor [weak self] in
+                // The other apps forward once each (no retry, which would pull
+                // one back over the next), then the last one, made sure of.
+                var others: [pid_t] = []
+                for f in found where f.pid != last && !others.contains(f.pid) { others.append(f.pid) }
+                for pid in others {
+                    let own = found.filter { $0.pid == pid }.map(\.window)
+                    own.forEach(Windows.raise)
+                    if let app = NSRunningApplication(processIdentifier: pid) { Windows.activate(app) }
                 }
+                let lastWindows = found.filter { $0.pid == last }.map(\.window)
+                DispatchQueue.main.asyncAfter(deadline: .now() + (others.isEmpty ? 0 : 0.05)) {
+                    lastWindows.forEach(Windows.raise)
+                    Windows.bringForward(pid: last) { lastWindows.forEach(Windows.raise) }
+                }
+                self?.recheckGroupsSoon()
             }
         }
-        collapseAfterChoice()
+    }
+
+    /// When each group's last reveal is done, so a quick second click waits.
+    private var revealing: [String: Date] = [:]
+
+    /// The row greys or brightens as soon as its windows have moved, not at
+    /// the next regular check.
+    private func recheckGroupsSoon() {
+        for delay in [0.25, 0.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated { self?.snaps.check() }
+            }
+        }
     }
 
     func minimize(_ g: SnapGroup) {
@@ -825,7 +857,7 @@ final class DockStore: ObservableObject {
                     Windows.setMinimized(w, true)
                 }
             }
-            Task { @MainActor [weak self] in self?.snaps.check() }
+            Task { @MainActor [weak self] in self?.recheckGroupsSoon() }
         }
     }
 

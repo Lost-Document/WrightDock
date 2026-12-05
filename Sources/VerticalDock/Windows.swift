@@ -139,35 +139,24 @@ enum Windows {
         AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
     }
 
-    /// Moves the window with this id so its left edge is at `minX`, narrowing
-    /// it if it would then run past `maxX`. Coordinates are the screen's, top
-    /// left. Only normal, non-full-screen windows. False if it couldn't.
-    static func moveRight(pid: pid_t, windowID: CGWindowID, minX: CGFloat, maxX: CGFloat) -> Bool {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.25)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-              let list = value as? [AXUIElement] else { return false }
-        for w in list {
-            var id: CGWindowID = 0
-            guard getWindowID?(w, &id) == .success, id == windowID else { continue }
-            guard string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
-                  bool(w, "AXFullScreen") != true,
-                  let pos = point(w, kAXPositionAttribute), let size = size(w, kAXSizeAttribute) else { return false }
-            var newSize = size
-            if minX + size.width > maxX { newSize.width = max(maxX - minX, 200) }
-            var newPos = CGPoint(x: minX, y: pos.y)
-            // Narrow first, so the move can't push the window off screen;
-            // then move; then move again, for apps that adjust after a resize.
-            if newSize != size, let v = AXValueCreate(.cgSize, &newSize) {
-                AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, v)
-            }
-            guard let v = AXValueCreate(.cgPoint, &newPos),
-                  AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, v) == .success else { return false }
-            AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, v)
-            return true
-        }
-        return false
+    /// Gives the window with this id a new frame (screen coordinates, top
+    /// left). Only normal, non-full-screen windows. False if it couldn't.
+    static func setFrame(pid: pid_t, windowID: CGWindowID, to frame: CGRect) -> Bool {
+        guard let w = element(pid: pid, windowID: windowID),
+              string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
+              bool(w, "AXFullScreen") != true,
+              let size = size(w, kAXSizeAttribute) else { return false }
+        var newSize = frame.size
+        var newPos = frame.origin
+        guard let sizeValue = AXValueCreate(.cgSize, &newSize),
+              let posValue = AXValueCreate(.cgPoint, &newPos) else { return false }
+        // Narrowing: resize first, so the move can't push it past the screen.
+        // Then once more each, for apps that adjust after the other.
+        if newSize.width < size.width { AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, sizeValue) }
+        guard AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, posValue) == .success else { return false }
+        AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, sizeValue)
+        AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, posValue)
+        return true
     }
 
     private static func point(_ e: AXUIElement, _ attribute: String) -> CGPoint? {
@@ -219,6 +208,18 @@ enum Windows {
         }
     }
 
+    /// One request to make an app active, through Accessibility when allowed.
+    /// No retry: for apps brought forward on the way to another one.
+    static func activate(_ app: NSRunningApplication) {
+        if app.isHidden { app.unhide() }
+        if AXIsProcessTrusted() {
+            let ax = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(ax, 0.5)
+            AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+        app.activate(options: [.activateAllWindows])
+    }
+
     /// Makes an app the active one, reliably. The dock is never the active app
     /// itself, and macOS may quietly ignore a request to activate another app
     /// from an app in the background (so a click needed repeating). Through
@@ -226,15 +227,7 @@ enum Windows {
     /// later in case the app was still busy. `again` runs with that retry.
     static func bringForward(pid: pid_t, again: (() -> Void)? = nil) {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return }
-        if app.isHidden { app.unhide() }
-        let attempt = {
-            if AXIsProcessTrusted() {
-                let ax = AXUIElementCreateApplication(pid)
-                AXUIElementSetMessagingTimeout(ax, 0.5)
-                AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-            }
-            app.activate(options: [.activateAllWindows])
-        }
+        let attempt = { activate(app) }
         attempt()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid,
