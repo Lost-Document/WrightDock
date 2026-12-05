@@ -80,6 +80,16 @@ enum Layouts {
         a.map(\.key).sorted() == b.map(\.key).sorted()
     }
 
+    /// Every app of `part`, as many times as it has it, is in `whole`.
+    static func contains(_ whole: [AppRef], _ part: [AppRef]) -> Bool {
+        var left = Dictionary(whole.map { ($0.key, 1) }, uniquingKeysWith: +)
+        for a in part {
+            guard let n = left[a.key], n > 0 else { return false }
+            left[a.key] = n - 1
+        }
+        return true
+    }
+
     /// Whether these windows are where the layout puts them: each slot has a
     /// window of its app within `tolerance` (a fraction of the usable area) of
     /// its spot, and no window is left over.

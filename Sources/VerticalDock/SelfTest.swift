@@ -318,6 +318,8 @@ enum SelfTest {
                  "a group with an extra window isn't the layout")
         c.expect(Layouts.sameApps([zen, notes], [notes, zen]) && !Layouts.sameApps([zen, zen], [zen, notes]),
                  "same apps means the same apps the same number of times")
+        c.expect(Layouts.contains([zen, app("Mail"), notes], [notes, zen]), "a bigger group holds a layout's apps")
+        c.expect(!Layouts.contains([zen, notes], [zen, zen]), "…only as many times as it has them")
 
         // Search and letters.
         let work = DockEntry(folderName: "Work", layout: halves)

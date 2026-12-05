@@ -981,6 +981,8 @@ struct LayoutRow: View {
     var body: some View {
         let spot = store.dropSpot
         let slots = entry.layout?.slots ?? []
+        // Its windows are together in a bigger group: still open.
+        let joined = inResults ? nil : store.layoutsInBiggerGroups[entry.id]
         Group {
             if store.renamingID == entry.id && !inResults {
                 RenameField(initial: entry.title, placeholder: "Layout name") { store.rename(entry.id, to: $0) }
@@ -990,7 +992,8 @@ struct LayoutRow: View {
             } else {
                 RowLabel(
                     name: entry.title,
-                    running: false,
+                    running: joined != nil,
+                    front: joined.map { $0.members.contains { $0.app.key == store.frontKey } } ?? false,
                     showsIcon: prefs.iconsShown,
                     highlighted: selected,
                     lineAbove: !inResults && spot == .before(entry.id),
@@ -1005,7 +1008,7 @@ struct LayoutRow: View {
                     store.openLayout(entry)
                     if inResults { store.query = "" }
                 })
-                .help(LayoutRow.apps(slots))
+                .help(joined.map { "Open, in a group with \($0.names)" } ?? LayoutRow.apps(slots))
                 .accessibilityLabel("Layout \(entry.title): \(LayoutRow.apps(slots))")
             }
         }

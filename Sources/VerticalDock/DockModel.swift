@@ -959,6 +959,20 @@ final class DockStore: ObservableObject {
         return out
     }
 
+    /// Layouts whose apps are all in one bigger group (another app joined
+    /// them): the layout row stays marked as open, while the group card
+    /// shows at the top.
+    var layoutsInBiggerGroups: [UUID: SnapGroup] {
+        let active = activeLayouts
+        var out: [UUID: SnapGroup] = [:]
+        for e in layoutEntries where active[e.id] == nil {
+            let apps = e.layout!.slots.map(\.app)
+            if let g = snapGroups.first(where: { $0.members.count > apps.count
+                && Layouts.contains($0.members.map(\.app), apps) }) { out[e.id] = g }
+        }
+        return out
+    }
+
     /// A saved layout with the same apps as this group, arranged differently:
     /// the group can update it.
     func layoutWithSameApps(as g: SnapGroup) -> DockEntry? {
