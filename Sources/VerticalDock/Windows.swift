@@ -93,8 +93,7 @@ enum Windows {
     /// Needs Accessibility.
     static func minimizeAll(pid: pid_t, onScreen: Set<CGWindowID>) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
-        // A busy app (Electron ones especially) can take a while to answer.
-        AXUIElementSetMessagingTimeout(app, 1.0)
+        AXUIElementSetMessagingTimeout(app, 0.25)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let list = value as? [AXUIElement] else { return [] }
@@ -104,33 +103,16 @@ enum Windows {
                   bool(w, kAXMinimizedAttribute) != true else { continue }
             var id: CGWindowID = 0
             if getWindowID?(w, &id) == .success, !onScreen.contains(id) { continue }
-            AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
-            done.append(w)
+            if AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success {
+                done.append(w)
+            }
         }
-        settle(done, minimized: true)
         return done
     }
 
     static func unminimize(_ windows: [AXUIElement]) {
         for w in windows.reversed() {
             AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-        }
-        settle(windows, minimized: false)
-    }
-
-    /// Asks again until each window is minimized (or back), for up to about a
-    /// second: some apps ignore the first request, or answer late (BEHAVIOUR.md 6b).
-    static func settle(_ windows: [AXUIElement], minimized: Bool) {
-        guard !windows.isEmpty else { return }
-        SpaceReserver.holdStill(for: 2)
-        var left = windows
-        for _ in 0..<4 {
-            Thread.sleep(forTimeInterval: 0.25)
-            left = left.filter { bool($0, kAXMinimizedAttribute) != minimized }
-            if left.isEmpty { return }
-            for w in left {
-                AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, minimized ? kCFBooleanTrue : kCFBooleanFalse)
-            }
         }
     }
 

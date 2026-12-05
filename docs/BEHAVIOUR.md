@@ -107,15 +107,3 @@ clicking either brings that one back.
 - 5b. Never while a mouse button is down, and never a window that is
   minimizing, coming back, or minimized.
 - 5c. An app that keeps moving its window back is left alone for a while.
-
-## Rule 6 — Show desktop
-
-- 6a. One click minimizes every window on this desktop; the button then
-  reads "Bring windows back", and the next click un-minimizes exactly those.
-- 6b. Every window really goes, and really comes back: each is checked
-  and asked again if its app was slow or ignored it, and any window still
-  showing after that is swept up too.
-- 6c. A click while windows are still going away isn't lost: it brings them
-  back as soon as they're all away.
-- 6d. Bringing an app forward yourself, or switching desktops, ends it: the
-  button reads "Show desktop" again.
