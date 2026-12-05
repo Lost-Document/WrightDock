@@ -100,6 +100,38 @@ enum SelfTest {
         })
         c.equal(o.looseGroups, [], "3f: Mail left somewhere loose ends its group")
         c.expect(o.cards[L] != nil, "3f: …but not Work, whose windows are still in place")
+        o = Ownership.compose(input {
+            $0.open = movedOff.open; $0.kept = movedOff.kept; $0.snapped = [zenNotes]; $0.current[3] = elsewhere
+            $0.now = now.addingTimeInterval(2); $0.settling = [3]
+        })
+        c.equal(o.looseGroups, ["1-3"], "3f: a window that just moved is still settling: what's snapped may not have caught up")
+        c.equal(o.kept.first?.straySince, nil, "3f: …and the loose clock starts again once it has")
+        // Your TickTick story: Work is Claude | ChatGPT | Obsidian; Obsidian is
+        // dragged next to TickTick (5) and snapped there.
+        let W = UUID()
+        let workThree = [W: Ownership.OpenLayout(id: W, slots: [0: 1, 1: 4, 2: 2], frames: [1: leftHalf, 4: leftHalf, 2: rightHalf], since: old)]
+        let tick = CGRect(x: 66, y: 500, width: 600, height: 400)
+        let obsidianNext = CGRect(x: 666, y: 500, width: 600, height: 400)
+        o = Ownership.compose(input {
+            $0.layouts = [W]; $0.open = workThree; $0.exists = [1, 2, 3, 4, 5]; $0.here = [1, 2, 3, 4, 5]
+            $0.appOf[5] = "ticktick"; $0.appWindows["ticktick"] = [5]
+            $0.away = [1, 4]                       // the rest of the layout minimized
+            $0.current[2] = obsidianNext; $0.current[5] = tick
+            $0.settling = [2]                      // just let go, not snapped yet
+        })
+        c.expect(o.open[W] != nil, "TickTick: Obsidian just let go next to TickTick: the layout stays open")
+        let afterSnap = o
+        o = Ownership.compose(input {
+            $0.layouts = [W]; $0.open = afterSnap.open; $0.kept = afterSnap.kept; $0.exists = [1, 2, 3, 4, 5]; $0.here = [1, 2, 3, 4, 5]
+            $0.appOf[5] = "ticktick"; $0.appWindows["ticktick"] = [5]
+            $0.away = [1, 4]
+            $0.current[2] = obsidianNext; $0.current[5] = tick
+            $0.snapped = [snapped([5, 2], [tick, obsidianNext])]
+            $0.now = now.addingTimeInterval(5)
+        })
+        c.equal(o.cards[W], [1, 4, 2], "TickTick: once snapped, the layout is still open, Obsidian still in its card")
+        c.equal(o.looseGroups, ["5-2"], "TickTick: …and TickTick | Obsidian is a group of its own")
+        c.expect(o.hiddenApps.contains("ticktick"), "TickTick: …and TickTick steps out of its row (pinned, folder or Open)")
         o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.current[3] = elsewhere; $0.mouseDown = true })
         c.equal(o.looseGroups, ["1-3"], "3c: nothing ends while a window is being dragged")
         o = Ownership.compose(input { $0.kept = [keptZenMail]; $0.current[3] = elsewhere; $0.holdUntil = now.addingTimeInterval(1) })
@@ -497,12 +529,13 @@ enum SelfTest {
                 "nor can it bring others into a group through it")
         c.equal(Snap.clusters([(3, right), (4, lyingOver), (1, left), (5, below)], keep: [1, 3]), [[1, 3]],
                 "a group stays when its window is brought in front of the one lying over it")
-        c.equal(Snap.clusters([(8, right), (1, left), (3, right)], keep: [1, 3], showing: [1, 3, 8]), [[1, 8]],
+        c.equal(Snap.clusters([(8, right), (1, left), (3, right)], keep: [1, 3]), [[1, 8]],
                 "3e: a window snapped over a grouped one's place takes it: the covered one is out of the way")
-        c.equal(Snap.clusters([(4, lyingOver), (1, left), (3, right)], keep: [1, 3], showing: [1, 3, 4]), [[1, 3]],
-                "3e: a window covering only part of a grouped one is still left out")
-        c.equal(Snap.clusters([(8, right), (1, left), (3, right)], keep: [1, 3], showing: [1, 8]), [[1, 3]],
-                "3e: a minimized group window isn't pushed out by one in its place")
+        c.equal(Snap.clusters([(4, lyingOver), (1, left), (3, right)], keep: [1, 3]), [[1, 3]],
+                "3b: a window covering only part of a grouped one is still left out")
+        let pairOver: [(CGWindowID, CGRect)] = [(6, CGRect(x: 100, y: 500, width: 400, height: 300)), (7, CGRect(x: 500, y: 500, width: 400, height: 300))]
+        c.equal(Snap.clusters(pairOver.map { ($0.0, $0.1) } + [(1, left), (3, right)], keep: [1, 3]), [[1, 3], [6, 7]],
+                "3b: two windows snapped together partly over another group are a group of their own (TickTick | Obsidian over Claude)")
 
         c.equal(Snap.describe([left, right]), "Side by side", "a pair of halves reads Side by side")
         c.equal(Snap.describe([top, bottom]), "Stacked", "top and bottom halves read Stacked")

@@ -64,6 +64,8 @@ enum Ownership {
         var current: [CGWindowID: CGRect] = [:]
         /// Minimized, or their app hidden.
         var away: Set<CGWindowID> = []
+        /// Moved a moment ago: what's snapped hasn't caught up with them.
+        var settling: Set<CGWindowID> = []
         /// Nothing ends before this (4g), nor while a mouse button is down.
         var holdUntil = Date.distantPast
         var mouseDown = false
@@ -115,7 +117,8 @@ enum Ownership {
 
         /// 3e: where the arrangement put it, put away, elsewhere, or snapped into something.
         func accountedFor(_ w: CGWindowID, _ frames: [CGWindowID: CGRect]) -> Bool {
-            if !input.here.contains(w) || input.away.contains(w) || snappedWindows.contains(w) { return true }
+            if !input.here.contains(w) || input.away.contains(w) || snappedWindows.contains(w)
+                || input.settling.contains(w) { return true }
             guard let now = input.current[w], let then = frames[w] else { return true }
             return near(now, then)
         }

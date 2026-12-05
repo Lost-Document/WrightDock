@@ -442,13 +442,18 @@ final class DockStore: ObservableObject {
                            frames: [CGWindowID: CGRect]? = nil) -> Bool {
         guard !minimized, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
               pids.contains(front) else { return false }
+        // In front: no other window lies over any of them (an app's other
+        // windows, like a panel off to the side, don't matter).
         let own = ProcessInfo.processInfo.processIdentifier
-        let topmost = Array(Spaces.realWindows(Spaces.screenWindows())
-            .filter { $0.pid != own && $0.alpha > 0.01 }
-            .prefix(ids.count))
-        guard Set(topmost.map(\.id)) == Set(ids) else { return false }
+        let stack = Spaces.realWindows(Spaces.screenWindows()).filter { $0.pid != own && $0.alpha > 0.01 }
+        let wanted = Set(ids)
+        let mine = stack.filter { wanted.contains($0.id) }
+        guard mine.count == wanted.count else { return false }
+        for (i, w) in stack.enumerated() where wanted.contains(w.id) {
+            if stack[..<i].contains(where: { !wanted.contains($0.id) && Snap.overlaps($0.bounds, w.bounds) }) { return false }
+        }
         guard let frames else { return true }
-        return topmost.allSatisfy { w in frames[w.id].map { Ownership.near(w.bounds, $0) } ?? true }
+        return mine.allSatisfy { w in frames[w.id].map { Ownership.near(w.bounds, $0) } ?? true }
     }
 
     // MARK: Window buttons
@@ -1028,6 +1033,7 @@ final class DockStore: ObservableObject {
         input.holdUntil = arrangementsHoldUntil
         input.mouseDown = NSEvent.pressedMouseButtons != 0
         input.current = snaps.currentFrames
+        input.settling = snaps.settling()
         input.snapped = snapGroups.map { g in
             Ownership.Group(id: g.id, windows: g.members.map(\.windowID),
                             frames: Dictionary(g.members.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a }))

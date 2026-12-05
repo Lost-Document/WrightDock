@@ -54,9 +54,12 @@ clicking either brings that one back.
 
 - 3a. Windows form a group only when really snapped: edges touching (a gap
   of up to 16pt) along most of an edge. Overlapping never joins a group.
-- 3b. A window mostly covered (70% or more) by a window snapped in front of
-  it doesn't count for snapping, so the one in front can be grouped.
-  Otherwise, of two overlapping windows, the one already grouped stays.
+- 3b. Snapping looks only at windows showing now. A window mostly covered
+  (70% or more) by a window in front of it doesn't count, so a window
+  snapped over another's place takes it. Within a cluster of touching
+  windows, of two lying over each other, the one already grouped stays and
+  the newcomer is left out. Separate groups may overlap each other: two
+  windows snapped together partly over another group are a group too.
 - 3c. Snapping forms or changes only after holding for two checks, and
   never while a mouse button is down. Mission Control and other animations
   never snap anything.
@@ -69,7 +72,9 @@ clicking either brings that one back.
 - 3f. A group ends when one of its windows is closed, or is left somewhere
   loose (not where the group had it, and not snapped into anything) for
   1.5 seconds, or you choose Ungroup. The wait lets a tool that resizes two
-  windows move one, then the other.
+  windows move one, then the other. A window that moved in the last few
+  seconds is still settling (snapping takes a moment to notice where it
+  went), so the 1.5 seconds start only once it has settled.
 - 3g. A group only learns where its windows are while they really are
   snapped there, and not while windows are on the move.
 

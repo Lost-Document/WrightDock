@@ -29,33 +29,30 @@ enum Snap {
     }
 
     /// Windows that are snapped together, directly or through each other, as
-    /// groups of two or more. Each group runs left to right, then top to
-    /// bottom; groups in the same order by their first window. Snapped
-    /// windows lie side by side, never over each other: of two grouped
-    /// windows that overlap, the newcomer is left out (the one not in `keep`,
-    /// the groups already formed; if neither is, the one in front, as
-    /// `windows` runs front to back), and the rest are grouped without it.
-    /// But a showing window mostly covered by one in front of it (`showing`:
-    /// on screen now) is out of the way, and it's the one left out: a window
-    /// snapped over another's place takes that place (BEHAVIOUR.md 3e).
-    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)], keep: Set<CGWindowID> = [],
-                         showing: Set<CGWindowID> = []) -> [[CGWindowID]] {
-        var pool = windows
+    /// groups of two or more, from the windows showing now, front to back.
+    /// Each group runs left to right, then top to bottom; groups in the same
+    /// order by their first window (BEHAVIOUR.md 3a, 3b):
+    /// - a window mostly covered by one in front of it is out of the way and
+    ///   doesn't count (a window snapped over another's place takes it);
+    /// - within one cluster, of two windows lying over each other, the one
+    ///   already grouped (`keep`) stays and the newcomer is left out; if
+    ///   neither is, the one in front. Windows of separate clusters may
+    ///   overlap: each stays its own group.
+    static func clusters(_ windows: [(id: CGWindowID, frame: CGRect)], keep: Set<CGWindowID> = []) -> [[CGWindowID]] {
+        var pool = windows.enumerated().filter { i, w in
+            !windows[..<i].contains { covered(w.frame, by: $0.frame) >= hiddenShare }
+        }.map(\.element)
         while true {
             let found = connected(pool)
             var dropped = Set<CGWindowID>()
             let frame = Dictionary(pool.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
-            let grouped = Set(found.joined())
             let order = Dictionary(pool.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-            for a in grouped {
-                for b in grouped where order[a]! < order[b]! && overlaps(frame[a]!, frame[b]!) {
-                    // a is in front of b.
-                    if showing.contains(a) && showing.contains(b) && covered(frame[b]!, by: frame[a]!) >= hiddenShare {
-                        dropped.insert(b)
-                        continue
+            for cluster in found {
+                for a in cluster {
+                    for b in cluster where order[a]! < order[b]! && overlaps(frame[a]!, frame[b]!) {
+                        let aKept = keep.contains(a), bKept = keep.contains(b)
+                        dropped.insert(aKept && !bKept ? b : a)
                     }
-                    let aKept = keep.contains(a), bKept = keep.contains(b)
-                    dropped.insert(aKept && !bKept ? b : a)
                 }
             }
             if dropped.isEmpty { return found }
@@ -179,6 +176,16 @@ final class SnapTracker {
         }
     }
 
+    private var lastMoved: [CGWindowID: Date] = [:]
+
+    /// Windows that moved or resized lately: what's snapped hasn't caught
+    /// up with them yet (BEHAVIOUR.md 3f).
+    func settling(within seconds: TimeInterval = 3) -> Set<CGWindowID> {
+        let now = Date()
+        lastMoved = lastMoved.filter { now.timeIntervalSince($0.value) < seconds }
+        return Set(lastMoved.keys)
+    }
+
     /// Where each window showing now is (steady frames, as for groups).
     var currentFrames: [CGWindowID: CGRect] { lastFrame.filter { lastOnScreen.contains($0.key) } }
 
@@ -258,6 +265,7 @@ final class SnapTracker {
             // places for a moment, and that moment mustn't split the group.
             let previous = sample[w.id]
             sample[w.id] = w.bounds
+            if let previous, previous != w.bounds { lastMoved[w.id] = Date() }
             if !members.contains(w.id) || previous == w.bounds || lastFrame[w.id] == nil {
                 lastFrame[w.id] = w.bounds
             }
@@ -272,7 +280,9 @@ final class SnapTracker {
         // list of every window isn't), and which window covers which
         // decides who's snapped (BEHAVIOUR.md 3b). Put away windows last.
         let depth = Dictionary(frontToBack.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        let pool = all.filter { onScreen.contains($0.id) || members.contains($0.id) }
+        // Only windows showing: a group whose window is put away is kept by
+        // the dock's remembered groups (Ownership), not by snapping.
+        let pool = all.filter { onScreen.contains($0.id) }
             .sorted { (depth[$0.id] ?? Int.max) < (depth[$1.id] ?? Int.max) }
             .compactMap { w -> (id: CGWindowID, frame: CGRect, space: UInt64)? in
                 guard let f = lastFrame[w.id], f.width >= 150, f.height >= 100 else { return nil }
@@ -284,7 +294,7 @@ final class SnapTracker {
         func grouping(_ pool: [(id: CGWindowID, frame: CGRect, space: UInt64)]) -> [[CGWindowID]] {
             var found: [[CGWindowID]] = []
             for (_, list) in Dictionary(grouping: pool, by: \.space) {
-                found += Snap.clusters(list.map { ($0.id, $0.frame) }, keep: members, showing: onScreen)
+                found += Snap.clusters(list.map { ($0.id, $0.frame) }, keep: members)
             }
             snapped = Set(found.map(Set.init))
             return found.filter { !dismissed.contains(Set($0)) }
