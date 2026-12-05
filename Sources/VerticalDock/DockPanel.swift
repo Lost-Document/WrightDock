@@ -54,6 +54,108 @@ final class HoverView: NSView {
     }
 }
 
+/// The part of the desktop picture behind `strip`, drawn the way macOS draws
+/// it (fill, fit, stretch, or centered, over its fill colour). The picture is
+/// read once at screen size and only the strip's slice is kept.
+final class WallpaperStrip: NSView {
+    private var slice: NSImage?
+    private var key = ""
+    private var fill: NSColor = .black
+
+    /// The wallpaper as set in System Settings, read from its own settings
+    /// file: newer macOS tells apps the default picture's file even when the
+    /// wallpaper is a colour. Nil for kinds it can't show (Aerials, dynamic
+    /// ones); then the picture macOS reports is used.
+    static func chosen() -> (color: NSColor?, url: URL?)? {
+        let file = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
+        guard let data = try? Data(contentsOf: file),
+              let index = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let all = index["AllSpacesAndDisplays"] as? [String: Any],
+              let linked = (all["Linked"] ?? all["Desktop"]) as? [String: Any],
+              let content = linked["Content"] as? [String: Any],
+              let choice = (content["Choices"] as? [[String: Any]])?.first,
+              let provider = choice["Provider"] as? String else { return nil }
+        switch provider {
+        case "com.apple.wallpaper.choice.color":
+            guard let raw = choice["Configuration"] as? Data,
+                  let config = try? PropertyListSerialization.propertyList(from: raw, format: nil) as? [String: Any]
+            else { return nil }
+            if let named = (config["systemColor"] as? [String: Any])?.keys.first {
+                let colors: [String: NSColor] = ["black": .black, "white": .white]
+                return colors[named].map { ($0, nil) }
+            }
+            if let c = config["customColor"] as? [String: Any] ?? config["color"] as? [String: Any],
+               let r = c["red"] as? Double, let g = c["green"] as? Double, let b = c["blue"] as? Double {
+                return (NSColor(srgbRed: r, green: g, blue: b, alpha: 1), nil)
+            }
+            return nil
+        case "com.apple.wallpaper.choice.image":
+            let first = (choice["Files"] as? [[String: Any]])?.first
+            return (first?["relative"] as? String).flatMap(URL.init(string:)).map { (nil, $0) }
+        default:
+            return nil
+        }
+    }
+
+    func show(screen: NSScreen, strip: NSRect) {
+        let ws = NSWorkspace.shared
+        let chosen = Self.chosen()
+        let url = chosen.map { $0.url } ?? ws.desktopImageURL(for: screen)
+        let options = ws.desktopImageOptions(for: screen) ?? [:]
+        let scaling = (options[.imageScaling] as? NSNumber).flatMap { NSImageScaling(rawValue: $0.uintValue) }
+            ?? .scaleProportionallyUpOrDown
+        let clipping = (options[.allowClipping] as? NSNumber)?.boolValue ?? true
+        let newFill = chosen?.color ?? (options[.fillColor] as? NSColor) ?? .black
+        let newKey = "\(url?.path ?? "")|\(scaling.rawValue)|\(clipping)|\(newFill)|\(screen.frame)|\(strip)|\(screen.backingScaleFactor)"
+        guard newKey != key else { return }
+        key = newKey
+        fill = newFill
+        slice = url.flatMap { Self.slice(of: $0, screen: screen, strip: strip, scaling: scaling, clipping: clipping, fill: newFill) }
+        needsDisplay = true
+    }
+
+    private static func slice(of url: URL, screen: NSScreen, strip: NSRect, scaling: NSImageScaling,
+                              clipping: Bool, fill: NSColor) -> NSImage? {
+        let scale = screen.backingScaleFactor
+        let s = screen.frame.size
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: max(s.width, s.height) * scale,
+              ] as CFDictionary) else { return nil }
+        // The full picture's size as shown on screen, in points.
+        let natural = NSSize(width: CGFloat(picture.width) / scale, height: CGFloat(picture.height) / scale)
+        var size: NSSize
+        switch scaling {
+        case .scaleAxesIndependently: size = s
+        case .scaleNone: size = natural
+        default:
+            let r = clipping ? max(s.width / natural.width, s.height / natural.height)
+                             : min(s.width / natural.width, s.height / natural.height)
+            size = NSSize(width: natural.width * r, height: natural.height * r)
+        }
+        let onScreen = NSRect(x: (s.width - size.width) / 2, y: (s.height - size.height) / 2,
+                              width: size.width, height: size.height)
+        let offset = NSPoint(x: strip.minX - screen.frame.minX, y: strip.minY - screen.frame.minY)
+        let image = NSImage(size: strip.size)
+        image.lockFocus()
+        fill.setFill()
+        NSRect(origin: .zero, size: strip.size).fill()
+        NSImage(cgImage: picture, size: natural)
+            .draw(in: onScreen.offsetBy(dx: -offset.x, dy: -offset.y), from: .zero, operation: .copy, fraction: 1)
+        image.unlockFocus()
+        return image
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        fill.setFill()
+        bounds.fill()
+        slice?.draw(in: bounds)
+    }
+}
+
 @MainActor
 final class DockPanelController {
     static let width: CGFloat = DockView.edgeGap + DockView.cardWidth + DockView.outerTrailing
@@ -610,47 +712,66 @@ final class DockPanelController {
 
     private var shrinkWork: DispatchWorkItem?
 
+    /// The wallpaper changes with the Space, and when you pick another one;
+    /// macOS doesn't announce the latter, so it's also checked now and then.
+    private func watchWallpaper() {
+        if wallpaperWatch.isEmpty {
+            wallpaperWatch.append(NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshWallpaper() }
+            })
+        }
+        if wallpaperTimer == nil {
+            wallpaperTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshWallpaper() }
+            }
+        }
+    }
+
+    private func refreshWallpaper() {
+        guard backdrop.isVisible, let screen = NSScreen.screens.first else { return }
+        wallpaper.show(screen: screen, strip: backdrop.frame)
+    }
+
     // MARK: Over the macOS Dock
 
     /// While the macOS Dock holds the space (see `SystemDock.Style`), it sits
-    /// under Vertical Dock: this plain strip covers it from the bottom of the
-    /// screen to the menu bar, and Vertical Dock floats above both. The Dock's
-    /// own windows are on a higher level than ordinary floating ones, so both
-    /// go just above it.
+    /// under Vertical Dock: this strip covers it, from the bottom of the screen
+    /// to the menu bar, by drawing that part of your wallpaper. The strip is
+    /// kept free of windows, so wallpaper is all that would show there anyway:
+    /// the dock looks as it does floating over the desktop. The Dock's own
+    /// window is on a higher level than ordinary floating ones, so the strip
+    /// and Vertical Dock both go just above it.
     private lazy var backdrop: NSPanel = {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
         p.isOpaque = true
-        p.backgroundColor = .windowBackgroundColor
+        p.backgroundColor = .black
         p.hasShadow = false
         p.animationBehavior = .none
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        let effect = NSVisualEffectView()
-        effect.material = .sidebar
-        effect.blendingMode = .withinWindow
-        effect.state = .active
-        let edge = NSBox()
-        edge.boxType = .separator
-        edge.autoresizingMask = [.minXMargin, .height]
-        effect.addSubview(edge)
-        p.contentView = effect
+        p.contentView = wallpaper
         return p
     }()
+    private let wallpaper = WallpaperStrip()
+    private var wallpaperWatch: [NSObjectProtocol] = []
+    private var wallpaperTimer: Timer?
 
     func updateBackdrop() {
         let dockLevel = Int(CGWindowLevelForKey(.dockWindow))
         guard SystemDock.shared.isPlaceholder, let screen = NSScreen.screens.first else {
             panel.level = .floating
             if backdrop.isVisible { backdrop.orderOut(nil) }
+            wallpaperTimer?.invalidate()
+            wallpaperTimer = nil
             return
         }
         let width = Self.iconWidth
         let top = screen.visibleFrame.maxY
-        backdrop.setFrame(NSRect(x: screen.frame.minX, y: screen.frame.minY, width: width, height: top - screen.frame.minY),
-                          display: true)
-        if let edge = backdrop.contentView?.subviews.first {
-            edge.frame = NSRect(x: width - 1, y: 0, width: 1, height: top - screen.frame.minY)
-        }
+        let frame = NSRect(x: screen.frame.minX, y: screen.frame.minY, width: width, height: top - screen.frame.minY)
+        backdrop.setFrame(frame, display: false)
+        wallpaper.show(screen: screen, strip: frame)
+        watchWallpaper()
         backdrop.level = NSWindow.Level(rawValue: dockLevel + 1)
         panel.level = NSWindow.Level(rawValue: dockLevel + 2)
         if !backdrop.isVisible { backdrop.orderFrontRegardless() }
