@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var termSource: DispatchSourceSignal?
     private let reserver = SpaceReserver()
     private var dockedWatch: Any?
+    private var textSizeWatch: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store = DockStore()
@@ -39,7 +40,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         reserver.apply()
         dockedWatch = Preferences.shared.$docked.dropFirst().receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.reserver.apply() }
+            .sink { [weak self] _ in
+                self?.reserver.apply()
+                SystemDock.shared.settingsChanged()
+            }
+        textSizeWatch = Preferences.shared.$textSize.dropFirst().removeDuplicates().receive(on: RunLoop.main)
+            .sink { _ in SystemDock.shared.settingsChanged() }
 
         SystemDock.shared.applyPreferenceAtLaunch()
         // Registers the switcher shortcut, and turns the macOS ⌘Tab switcher off

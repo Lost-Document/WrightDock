@@ -401,6 +401,10 @@ enum SelfTest {
         let wB = Spaces.ScreenWindow(id: 2, pid: 9, owner: "B", bounds: .zero, alpha: 1)
         c.equal(SpaceReserver.toMove([wA, wB], refused: [2: 3]).map(\.id), [1],
                 "a window that wouldn't move after three tries is left alone")
+        c.equal(SystemDock.tilesize(forWidth: 60), 40, "the Dock keeps its icon size + 20pt: 60pt needs icon size 40")
+        c.equal(SystemDock.tilesize(forWidth: 63), 43, "…63pt needs 43")
+        c.equal(SystemDock.tilesize(forWidth: 66), 44, "between 64 and 74pt (a jump) the closest below, 44")
+        c.equal(SystemDock.tilesize(forWidth: 20), 16, "never below the Dock's smallest size")
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
         c.equal(SpaceReserver.target(for: CGRect(x: 0, y: 25, width: 720, height: 875), edge: 61, screen: screen),
                 CGRect(x: 61, y: 25, width: 659, height: 875),

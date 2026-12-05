@@ -120,7 +120,10 @@ final class SpaceReserver {
         leftAlone = leftAlone.filter { $0.value > now }
         let overlapping = Spaces.realWindows(Spaces.screenWindows()).filter { w in
             w.pid != own && w.alpha > 0.01 && leftAlone[w.id] == nil
-                && w.bounds.minX < edge - 1 && w.bounds.maxX > display.minX
+                // A few points' overlap is left: where the macOS Dock holds the
+                // space it can fall just short, and moving a window for that
+                // would bring back the jump this avoids.
+                && w.bounds.minX < edge - 3 && w.bounds.maxX > display.minX
                 && display.intersects(w.bounds)
         }
         for w in SpaceReserver.toMove(overlapping, refused: refused) {

@@ -138,9 +138,17 @@ final class DockPanelController {
                 self.relayout(animated: true)
             }
             .store(in: &bag)
+        NotificationCenter.default.addObserver(forName: SystemDock.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateBackdrop() }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateBackdrop() }
+        }
         prefs.$docked.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.updateBackdrop()
                 self.instantLayout = true
                 self.store.expanded = self.store.mode == .full
                 self.instantLayout = false
@@ -148,7 +156,10 @@ final class DockPanelController {
             }
             .store(in: &bag)
         prefs.$textSize.dropFirst().receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.relayout(animated: false) }
+            .sink { [weak self] _ in
+                self?.updateBackdrop()
+                self?.relayout(animated: false)
+            }
             .store(in: &bag)
         prefs.$height.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.relayout(animated: true) }
@@ -598,6 +609,52 @@ final class DockPanelController {
     }
 
     private var shrinkWork: DispatchWorkItem?
+
+    // MARK: Over the macOS Dock
+
+    /// While the macOS Dock holds the space (see `SystemDock.Style`), it sits
+    /// under Vertical Dock: this plain strip covers it from the bottom of the
+    /// screen to the menu bar, and Vertical Dock floats above both. The Dock's
+    /// own windows are on a higher level than ordinary floating ones, so both
+    /// go just above it.
+    private lazy var backdrop: NSPanel = {
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+        p.isOpaque = true
+        p.backgroundColor = .windowBackgroundColor
+        p.hasShadow = false
+        p.animationBehavior = .none
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        let effect = NSVisualEffectView()
+        effect.material = .sidebar
+        effect.blendingMode = .withinWindow
+        effect.state = .active
+        let edge = NSBox()
+        edge.boxType = .separator
+        edge.autoresizingMask = [.minXMargin, .height]
+        effect.addSubview(edge)
+        p.contentView = effect
+        return p
+    }()
+
+    func updateBackdrop() {
+        let dockLevel = Int(CGWindowLevelForKey(.dockWindow))
+        guard SystemDock.shared.isPlaceholder, let screen = NSScreen.screens.first else {
+            panel.level = .floating
+            if backdrop.isVisible { backdrop.orderOut(nil) }
+            return
+        }
+        let width = Self.iconWidth
+        let top = screen.visibleFrame.maxY
+        backdrop.setFrame(NSRect(x: screen.frame.minX, y: screen.frame.minY, width: width, height: top - screen.frame.minY),
+                          display: true)
+        if let edge = backdrop.contentView?.subviews.first {
+            edge.frame = NSRect(x: width - 1, y: 0, width: 1, height: top - screen.frame.minY)
+        }
+        backdrop.level = NSWindow.Level(rawValue: dockLevel + 1)
+        panel.level = NSWindow.Level(rawValue: dockLevel + 2)
+        if !backdrop.isVisible { backdrop.orderFrontRegardless() }
+    }
 
     // MARK: Reveal
 

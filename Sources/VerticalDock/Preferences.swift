@@ -234,6 +234,13 @@ struct PreferencesView: View {
                 }
                 .pickerStyle(.radioGroup)
 
+                if prefs.docked == .icons {
+                    Text(prefs.hideSystemDock
+                         ? "The macOS Dock holds this space, underneath Vertical Dock, so apps and snapping tools leave it free on their own."
+                         : "Turn on Hide the macOS Dock (below) to have macOS hold this space itself. Until then, windows are moved out of it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if prefs.docked == .off {
                     Picker("When not in use", selection: $prefs.visibility) {
                         Text("Hide until hovered").tag(DockMode.peek)

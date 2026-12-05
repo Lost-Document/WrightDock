@@ -4,7 +4,10 @@ import AppKit
 ///
 /// The Dock is never disabled. Its settings are changed so it stays out of sight
 /// (auto-hide with a very long delay, on Vertical Dock's edge, at its smallest
-/// size), after the user's own values are saved
+/// size), or, docked as icons, so it holds Vertical Dock's space: on its edge,
+/// always showing, exactly as wide, underneath Vertical Dock. Only the macOS
+/// Dock can set screen space aside, so then apps, zooming, and every tiling
+/// tool leave that strip free by themselves. The user's own values are saved
 /// to a restore script. That script runs when Vertical Dock quits, from a
 /// watchdog process if Vertical Dock crashes, or by hand from Terminal.
 @MainActor
@@ -16,6 +19,53 @@ final class SystemDock {
         "orientation", "autohide", "autohide-delay", "autohide-time-modifier", "no-bouncing", "launchanim",
         "tilesize", "magnification",
     ]
+    /// How the Dock is kept out of the way.
+    enum Style: Equatable {
+        /// Auto-hidden with a delay so long it never shows.
+        case hidden
+        /// Showing, under Vertical Dock, sized so macOS keeps `width` points free.
+        case placeholder(width: CGFloat)
+    }
+
+    /// The style for the current settings: docked as icons, the Dock holds the
+    /// space. Full mode is wider than the Dock can be, so it's hidden there.
+    var style: Style {
+        Preferences.shared.docked == .icons ? .placeholder(width: DockPanelController.iconWidth) : .hidden
+    }
+    private(set) var appliedStyle: Style?
+
+    /// True while the Dock is holding Vertical Dock's space.
+    var isPlaceholder: Bool {
+        if case .placeholder = appliedStyle { return isHidden }
+        return false
+    }
+
+    /// The Dock's icon size that sets `width` points aside on its edge. Measured
+    /// on macOS 26-27: icon size + 20pt up to 44 (64pt), then it jumps to
+    /// + 26pt from 48. In the jump, the closest below; the rest is left to
+    /// moving windows.
+    nonisolated static func tilesize(forWidth width: CGFloat) -> CGFloat {
+        if width <= 64 { return max(16, width - 20) }
+        if width < 74 { return 44 }
+        return min(128, width - 26)
+    }
+
+    private func values(for style: Style) -> [(String, CFPropertyList)] {
+        guard case .placeholder(let width) = style else { return hiddenValues }
+        return [
+            ("orientation", "left" as CFString),
+            ("autohide", false as CFBoolean),
+            ("no-bouncing", true as CFBoolean),
+            ("launchanim", false as CFBoolean),
+            ("tilesize", (tilesizeOverride ?? Self.tilesize(forWidth: width)) as CFNumber),
+            ("magnification", false as CFBoolean),
+        ]
+    }
+
+    /// A corrected icon size, if the Dock turned out wider or narrower than
+    /// the measurements say (another macOS version).
+    private var tilesizeOverride: CGFloat?
+
     private let hiddenValues: [(String, CFPropertyList)] = [
         // Same edge as Vertical Dock, so windows minimize toward it. (Dragging
         // a file to that edge can still pop the Dock out: drags skip the delay.)
@@ -67,15 +117,51 @@ final class SystemDock {
     func hide() {
         // Save the user's values only once: if the script exists, it already holds them.
         if !isHidden { writeRestoreScript() } else { addMissingRestoreLines() }
-        for (key, value) in hiddenValues {
+        let style = self.style
+        if style != appliedStyle { tilesizeOverride = nil }
+        for (key, value) in values(for: style) {
             CFPreferencesSetAppValue(key as CFString, value, domain)
         }
         CFPreferencesAppSynchronize(domain)
         restartDock()
         startWatchdog()
+        appliedStyle = style
+        NotificationCenter.default.post(name: Self.changed, object: nil)
+        if case .placeholder(let width) = style { checkWidth(width, correcting: tilesizeOverride == nil) }
+    }
+
+    /// Posted when the Dock is hidden, put back, or changes style.
+    static let changed = Notification.Name("SystemDockChanged")
+
+    /// The settings changed (docked style, text size): use the Dock style that
+    /// fits now, if it's different.
+    func settingsChanged() {
+        guard wantsHidden else { return }
+        if style != appliedStyle || !isHidden { hide() }
+    }
+
+    /// Once the Dock has restarted, checks how much space macOS keeps for it,
+    /// and corrects the icon size once if that's off by more than a point.
+    private func checkWidth(_ width: CGFloat, correcting: Bool, tries: Int = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.appliedStyle == .placeholder(width: width), let screen = NSScreen.screens.first else { return }
+                let kept = screen.visibleFrame.minX - screen.frame.minX
+                // The Dock takes a moment to come back.
+                if kept < 1 && tries < 8 { return self.checkWidth(width, correcting: correcting, tries: tries + 1) }
+                let wanted = min(width, 64) // in the jump above 64, 64 is the closest
+                guard correcting, kept >= 1, abs(kept - wanted) > 1 else { return }
+                self.tilesizeOverride = max(16, Self.tilesize(forWidth: width) + (wanted - kept))
+                self.hide()
+            }
+        }
     }
 
     func restore() {
+        defer {
+            appliedStyle = nil
+            NotificationCenter.default.post(name: Self.changed, object: nil)
+        }
         guard isHidden else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
