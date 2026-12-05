@@ -152,7 +152,9 @@ final class DockStore: ObservableObject {
         // to be measured.
         if let apps = switcherApps {
             let n = CGFloat(apps.count)
-            return DockView.headerHeight + n * Preferences.shared.textSize.row + max(n - 1, 0) + 6
+            let w = CGFloat(switcherWindowCounts.reduce(0, +))
+            let row = Preferences.shared.textSize.row
+            return DockView.headerHeight + n * row + w * (row - 6) + max(n + w - 1, 0) + 6
                 + DockView.switcherLegendHeight
         }
         let chrome = DockView.headerHeight + DockView.footerHeight
@@ -542,10 +544,17 @@ final class DockStore: ObservableObject {
     private(set) var recentKeys: [String] = []
     /// The switcher's list while it's showing, nil otherwise.
     @Published private(set) var switcherApps: [AppRef]?
-    @Published var switcherIndex = 0
+    @Published var switcherIndex = 0 {
+        didSet { if switcherIndex != oldValue { switcherWindow = nil } }
+    }
+    /// A window of the selected app picked with ` or the arrows; nil for the app itself.
+    @Published var switcherWindow: Int?
+    /// The windows listed under each app while switching (apps with two or
+    /// more on this desktop, as in the dock). Taken when the switcher opens.
+    @Published private(set) var switcherWindows: [String: [WindowItem]] = [:]
     var isSwitching: Bool { switcherApps != nil }
     /// Set by `AppSwitcher`: a click on a switcher row picks it.
-    var pickSwitcherRow: ((Int) -> Void)?
+    var pickSwitcherRow: ((Int, Int?) -> Void)?
 
     /// Shows running apps, most recent first, with the previous app selected
     /// (the one a single tap of Tab switches back to). False if nothing is open.
@@ -555,24 +564,53 @@ final class DockStore: ObservableObject {
         }
         let apps = DockLayout.switcherOrder(open, recent: recentKeys)
         guard !apps.isEmpty else { return false }
+        switcherWindows = windowsByApp.filter { key, _ in apps.contains { $0.key == key } }
         switcherApps = apps
         switcherHints = DockLayout.hints(entries: [], open: apps, reserved: Self.switcherActionKeys)
         switcherIndex = backwards ? apps.count - 1 : min(1, apps.count - 1)
+        switcherWindow = nil
         return true
     }
 
+    /// Tab and ⇧Tab: app to app, skipping windows.
     func moveSwitcher(_ delta: Int) {
         guard let n = switcherApps?.count, n > 0 else { return }
         switcherIndex = (switcherIndex + delta + n) % n
+        switcherWindow = nil
+    }
+
+    private var switcherWindowCounts: [Int] {
+        (switcherApps ?? []).map { switcherWindows[$0.key]?.count ?? 0 }
+    }
+
+    /// ↓ and ↑: row by row, windows included.
+    func stepSwitcherRow(_ delta: Int) {
+        guard isSwitching else { return }
+        let to = DockLayout.stepRow(app: switcherIndex, window: switcherWindow, by: delta, windowCounts: switcherWindowCounts)
+        switcherIndex = to.app
+        switcherWindow = to.window
+    }
+
+    /// `: the selected app's windows in turn.
+    func cycleSwitcherWindow() {
+        guard let apps = switcherApps, apps.indices.contains(switcherIndex) else { return }
+        let count = switcherWindows[apps[switcherIndex].key]?.count ?? 0
+        switcherWindow = DockLayout.cycleWindow(switcherWindow, count: count)
     }
 
     /// Hides the switcher, switching to the selected app if `confirm`.
     func endSwitcher(confirm: Bool) {
         guard let apps = switcherApps else { return }
         let index = switcherIndex
+        let window = apps.indices.contains(index)
+            ? switcherWindow.flatMap { w in switcherWindows[apps[index].key].flatMap { $0.indices.contains(w) ? $0[w] : nil } }
+            : nil
         switcherApps = nil
         switcherHints = [:]
-        if confirm, apps.indices.contains(index) { open(apps[index]) }
+        switcherWindows = [:]
+        switcherWindow = nil
+        guard confirm, apps.indices.contains(index) else { return }
+        if let window { focus(window) } else { open(apps[index]) }
     }
 
     /// Q and H quit and hide in the switcher, so no row gets them.

@@ -322,4 +322,25 @@ enum DockLayout {
         let keptSet = Set(kept)
         return kept + ids.filter { !keptSet.contains($0) }
     }
+
+    /// One step through the switcher's rows: each app, then its windows.
+    /// `window` nil means the app's own row. Wraps around at either end.
+    static func stepRow(app: Int, window: Int?, by delta: Int, windowCounts: [Int]) -> (app: Int, window: Int?) {
+        var rows: [(Int, Int?)] = []
+        for (a, n) in windowCounts.enumerated() {
+            rows.append((a, nil))
+            for w in 0..<n { rows.append((a, w)) }
+        }
+        guard !rows.isEmpty else { return (app, window) }
+        let here = rows.firstIndex { $0.0 == app && $0.1 == window } ?? 0
+        let next = ((here + delta) % rows.count + rows.count) % rows.count
+        return rows[next]
+    }
+
+    /// ` in the switcher: the selected app's next window, round and round.
+    static func cycleWindow(_ window: Int?, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        guard let w = window else { return 0 }
+        return (w + 1) % count
+    }
 }

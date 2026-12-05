@@ -308,6 +308,19 @@ enum SelfTest {
         c.equal(DockLayout.stableOrder([3, 1, 2], known: [1, 2, 3]), [1, 2, 3], "bringing a window forward doesn't reorder the list")
         c.equal(DockLayout.stableOrder([4, 2, 1], known: [1, 2, 3]), [1, 2, 4], "a closed window drops out and a new one goes last")
 
+        let r1 = DockLayout.stepRow(app: 0, window: nil, by: 1, windowCounts: [2, 0, 1])
+        c.equal(r1.app, 0, "↓ from an app with windows stays on that app")
+        c.equal(r1.window, 0, "and goes to its first window")
+        let r2 = DockLayout.stepRow(app: 0, window: 1, by: 1, windowCounts: [2, 0, 1])
+        c.equal(r2.app, 1, "↓ past an app's last window goes to the next app")
+        c.equal(r2.window, nil, "on the app's own row")
+        let r3 = DockLayout.stepRow(app: 0, window: nil, by: -1, windowCounts: [2, 0, 1])
+        c.equal(r3.app, 2, "↑ from the top wraps to the bottom")
+        c.equal(r3.window, 0, "which is the last app's last window")
+        c.equal(DockLayout.cycleWindow(nil, count: 3), 0, "` picks the first window")
+        c.equal(DockLayout.cycleWindow(2, count: 3), 0, "and goes round")
+        c.equal(DockLayout.cycleWindow(nil, count: 0), nil, "an app without listed windows stays on its row")
+
         // A watchdog only acts on a file its own process claimed.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vd-selftest-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

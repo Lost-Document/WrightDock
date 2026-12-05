@@ -82,7 +82,7 @@ struct DockView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 1) { switcherList(apps) }
                             .padding(.bottom, 6)
-                        Text("Q quit · H hide · Esc cancel")
+                        Text("` windows · Q quit · H hide")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
@@ -154,11 +154,16 @@ struct DockView: View {
                 front: store.isFront(r),
                 icon: prefs.showIcons ? store.icon(for: r) : nil,
                 showsIcon: prefs.showIcons,
-                highlighted: i == store.switcherIndex,
+                highlighted: i == store.switcherIndex && store.switcherWindow == nil,
                 hoverable: false,
                 hint: hints[.app(r.key)]
             )
-            .onTapGesture { store.pickSwitcherRow?(i) }
+            .onTapGesture { store.pickSwitcherRow?(i, nil) }
+            ForEach(Array((store.switcherWindows[r.key] ?? []).enumerated()), id: \.element.id) { w, window in
+                SwitcherWindowRow(window: window,
+                                  selected: i == store.switcherIndex && store.switcherWindow == w)
+                    .onTapGesture { store.pickSwitcherRow?(i, w) }
+            }
         }
     }
 
@@ -764,6 +769,37 @@ struct WindowRow: View {
             if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.focus(window) }
         })
         .help(window.title)
+    }
+}
+
+/// A window under its app in the switcher. Same height as the dock's window
+/// rows, so the switcher's size can be worked out before it's drawn.
+struct SwitcherWindowRow: View {
+    @ObservedObject private var prefs = Preferences.shared
+    let window: WindowItem
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(window.title)
+                .font(.system(size: prefs.textSize.font - 1))
+                .foregroundStyle(selected ? HierarchicalShapeStyle.primary : window.minimized ? .tertiary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if window.minimized {
+                Image(systemName: "minus")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.leading, 12 + (prefs.showIcons ? prefs.textSize.icon + 8 : 0) + 10)
+        .padding(.trailing, 10)
+        .frame(height: prefs.textSize.row - 6)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(selected ? Color.accentColor.opacity(0.18) : .clear))
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
     }
 }
 

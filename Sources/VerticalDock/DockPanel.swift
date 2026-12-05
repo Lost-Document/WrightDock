@@ -106,7 +106,7 @@ final class DockPanelController {
             .sink { [weak self] e in
                 guard let self else { return }
                 self.layout(expanded: e, animated: !self.instantLayout)
-                if e { self.startWatchingPointer() } else { self.stopWatchingPointer() }
+                if !e { self.openedByKeyboard = false }
             }
             .store(in: &bag)
         // Settings and content changes. `receive(on:)` runs these after the new
@@ -164,6 +164,7 @@ final class DockPanelController {
 
         layout(expanded: store.expanded, animated: false)
         panel.orderFrontRegardless()
+        startWatchingPointer()
     }
 
     // MARK: App switcher
@@ -336,11 +337,11 @@ final class DockPanelController {
 
     // MARK: Hover expand and collapse
     //
-    // Opening uses the tracking area (the pointer touching the edge strip).
-    // Closing doesn't trust a single "pointer left" event, which macOS drops
-    // when the window changes size under the pointer: while the dock is open,
-    // every pointer movement anywhere is checked against the dock's frame,
-    // and a slow timer catches anything that still slips through.
+    // Neither opening nor closing trusts macOS's "pointer entered/left"
+    // events, which get lost when the window changes size under the pointer.
+    // Every pointer movement anywhere is checked against the dock's frame (a
+    // rectangle test, nothing more), and a slow timer catches anything that
+    // still slips through. The tracking area stays as one more way in.
 
     private var pointerMonitors: [Any] = []
     /// Opened by ⌥Space rather than by the pointer.
@@ -360,7 +361,7 @@ final class DockPanelController {
     }
 
     private func startWatchingPointer() {
-        guard store.mode == .peek, pointerMonitors.isEmpty else { return }
+        guard pointerMonitors.isEmpty else { return }
         let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         if let m = NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.pointerMoved() }
@@ -374,20 +375,19 @@ final class DockPanelController {
         }
     }
 
-    private func stopWatchingPointer() {
-        openedByKeyboard = false
-        pointerMonitors.forEach(NSEvent.removeMonitor)
-        pointerMonitors = []
-        pointerCheck?.invalidate()
-        pointerCheck = nil
-    }
-
     /// Where the pointer is now decides: on the dock, stay; just off it, close
     /// after a short grace period (a slip of the hand); well away, close now.
     private func pointerMoved() {
-        guard store.mode == .peek, store.expanded, !store.isSwitching else { return }
+        guard store.mode == .peek, !store.isSwitching else { return }
         let p = NSEvent.mouseLocation
         let f = panel.frame
+        guard store.expanded else {
+            // Collapsed: touching the edge strip opens it. Not while a mouse
+            // button is down (dragging a window across the edge), except for
+            // a file drag, which the strip's drag handling takes care of.
+            if f.contains(p), NSEvent.pressedMouseButtons == 0 { mouseEntered() }
+            return
+        }
         if f.contains(p) {
             mouseInside = true
             // Once the pointer has been on it, it's a hovered dock like any other.

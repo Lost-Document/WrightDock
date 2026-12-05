@@ -22,8 +22,9 @@ final class AppSwitcher {
     init(store: DockStore, panel: DockPanelController) {
         self.store = store
         self.panel = panel
-        store.pickSwitcherRow = { [weak self] index in
+        store.pickSwitcherRow = { [weak self] index, window in
             self?.store.switcherIndex = index
+            self?.store.switcherWindow = window
             self?.finish(confirm: true)
         }
         Preferences.shared.$switcherShortcut.removeDuplicates().dropFirst().receive(on: RunLoop.main)
@@ -145,8 +146,9 @@ final class AppSwitcher {
         let modifier = UInt32(heldFlag == .maskCommand ? cmdKey : optionKey)
         var ids: [UInt32?] = [
             HotKeys.shared.register(keyCode: UInt32(kVK_Escape), modifiers: modifier) { [weak self] in self?.finish(confirm: false) },
-            HotKeys.shared.register(keyCode: UInt32(kVK_DownArrow), modifiers: modifier) { [weak self] in self?.store.moveSwitcher(1) },
-            HotKeys.shared.register(keyCode: UInt32(kVK_UpArrow), modifiers: modifier) { [weak self] in self?.store.moveSwitcher(-1) },
+            HotKeys.shared.register(keyCode: UInt32(kVK_DownArrow), modifiers: modifier) { [weak self] in self?.store.stepSwitcherRow(1) },
+            HotKeys.shared.register(keyCode: UInt32(kVK_UpArrow), modifiers: modifier) { [weak self] in self?.store.stepSwitcherRow(-1) },
+            HotKeys.shared.register(keyCode: UInt32(kVK_ANSI_Grave), modifiers: modifier) { [weak self] in self?.store.cycleSwitcherWindow() },
             HotKeys.shared.register(keyCode: UInt32(kVK_RightArrow), modifiers: modifier) { [weak self] in self?.store.moveSwitcher(1) },
             HotKeys.shared.register(keyCode: UInt32(kVK_LeftArrow), modifiers: modifier) { [weak self] in self?.store.moveSwitcher(-1) },
         ]
