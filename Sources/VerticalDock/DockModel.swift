@@ -100,7 +100,13 @@ final class DockStore: ObservableObject {
     @Published private(set) var running: [String: NSRunningApplication] = [:]
     @Published private(set) var frontKey: String?
     @Published private(set) var installed: [AppRef] = []
-    var mode: DockMode { Preferences.shared.visibility }
+    var mode: DockMode {
+        switch Preferences.shared.docked {
+        case .full: .full
+        case .icons: .peek
+        case .off: Preferences.shared.visibility
+        }
+    }
     @Published var expanded = false {
         didSet {
             guard expanded != oldValue else { return }

@@ -139,6 +139,53 @@ enum Windows {
         AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
     }
 
+    /// Moves the window with this id so its left edge is at `minX`, narrowing
+    /// it if it would then run past `maxX`. Coordinates are the screen's, top
+    /// left. Only normal, non-full-screen windows. False if it couldn't.
+    static func moveRight(pid: pid_t, windowID: CGWindowID, minX: CGFloat, maxX: CGFloat) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let list = value as? [AXUIElement] else { return false }
+        for w in list {
+            var id: CGWindowID = 0
+            guard getWindowID?(w, &id) == .success, id == windowID else { continue }
+            guard string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
+                  bool(w, "AXFullScreen") != true,
+                  let pos = point(w, kAXPositionAttribute), let size = size(w, kAXSizeAttribute) else { return false }
+            var newSize = size
+            if minX + size.width > maxX { newSize.width = max(maxX - minX, 200) }
+            var newPos = CGPoint(x: minX, y: pos.y)
+            // Narrow first, so the move can't push the window off screen;
+            // then move; then move again, for apps that adjust after a resize.
+            if newSize != size, let v = AXValueCreate(.cgSize, &newSize) {
+                AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, v)
+            }
+            guard let v = AXValueCreate(.cgPoint, &newPos),
+                  AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, v) == .success else { return false }
+            AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, v)
+            return true
+        }
+        return false
+    }
+
+    private static func point(_ e: AXUIElement, _ attribute: String) -> CGPoint? {
+        var v: CFTypeRef?
+        var p = CGPoint.zero
+        guard AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success, let v,
+              CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetValue(v as! AXValue, .cgPoint, &p) else { return nil }
+        return p
+    }
+
+    private static func size(_ e: AXUIElement, _ attribute: String) -> CGSize? {
+        var v: CFTypeRef?
+        var s = CGSize.zero
+        guard AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success, let v,
+              CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetValue(v as! AXValue, .cgSize, &s) else { return nil }
+        return s
+    }
+
     /// Brings a window forward (un-minimizing it first), then its app.
     static func focus(_ w: WindowItem) {
         if w.minimized { AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }

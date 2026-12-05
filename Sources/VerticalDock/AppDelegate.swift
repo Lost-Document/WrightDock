@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Carbon.HIToolbox
 
 @MainActor
@@ -10,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let setup = SetupWindowController()
     private let settings = PreferencesWindowController()
     private var termSource: DispatchSourceSignal?
+    private let reserver = SpaceReserver()
+    private var dockedWatch: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store = DockStore()
@@ -33,6 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         source.setEventHandler { NSApp.terminate(nil) }
         source.resume()
         termSource = source
+
+        reserver.apply()
+        dockedWatch = Preferences.shared.$docked.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.reserver.apply() }
 
         SystemDock.shared.applyPreferenceAtLaunch()
         // Registers the switcher shortcut, and turns the macOS ⌘Tab switcher off

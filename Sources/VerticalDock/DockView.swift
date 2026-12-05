@@ -46,12 +46,20 @@ struct DockView: View {
             // The fade is the whole window's (macOS animates that itself), not
             // SwiftUI's: a SwiftUI animation in this background panel can stall
             // until the next click, leaving the dock open but invisible.
-            Capsule()
-                .fill(Color.primary.opacity(0.28))
-                .frame(width: 3, height: 36)
-                .padding(.leading, 2.5)
-                .frame(maxHeight: .infinity)
-                .opacity(store.cardShown ? 0 : 1)
+            if prefs.docked == .icons {
+                IconColumn()
+                    .padding(.leading, Self.edgeGap)
+                    .padding(.vertical, prefs.height == .full ? 6 : 0)
+                    .opacity(store.cardShown ? 0 : 1)
+                    .allowsHitTesting(false) // hovering it opens the full dock
+            } else {
+                Capsule()
+                    .fill(Color.primary.opacity(0.28))
+                    .frame(width: 3, height: 36)
+                    .padding(.leading, 2.5)
+                    .frame(maxHeight: .infinity)
+                    .opacity(store.cardShown ? 0 : 1)
+            }
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .onChange(of: store.searchFocusRequest) {
@@ -802,6 +810,90 @@ struct SwitcherWindowRow: View {
             .fill(selected ? Color.accentColor.opacity(0.18) : .clear))
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
+    }
+}
+
+/// Icons mode, collapsed: the dock as a column of icons, in the same order
+/// as the names (pinned, then Open). Hovering it opens the full dock.
+struct IconColumn: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DockView.cornerRadius, style: .continuous)
+        let open = store.openNotInDock
+        VStack(spacing: 1) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(height: DockView.headerHeight)
+            ForEach(store.entries) { entry in
+                if entry.isDivider {
+                    line
+                } else if entry.isFolder {
+                    Image(systemName: entry.isOpen ? "folder" : "folder.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(height: prefs.textSize.row)
+                    if entry.isOpen {
+                        ForEach(entry.children) { child in
+                            if let app = child.app { IconCell(ref: app) }
+                        }
+                    }
+                } else if let app = entry.app {
+                    IconCell(ref: app)
+                }
+            }
+            if !open.isEmpty {
+                line
+                ForEach(open, id: \.key) { IconCell(ref: $0) }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: DockPanelController.iconCardWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(VisualEffectBackground(cornerRadius: DockView.cornerRadius))
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
+        .clipShape(shape)
+    }
+
+    private var line: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(width: 16, height: 0.5)
+            .frame(height: 9)
+    }
+}
+
+/// One app in the icon column: greyed when not running, with the same
+/// running bar as the named rows.
+struct IconCell: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let ref: AppRef
+
+    var body: some View {
+        let running = store.isRunning(ref)
+        let front = store.isFront(ref)
+        Image(nsImage: store.icon(for: ref))
+            .resizable()
+            .interpolation(.high)
+            .frame(width: prefs.textSize.icon, height: prefs.textSize.icon)
+            .opacity(running && !store.allMinimizedKeys.contains(ref.key) ? 1 : 0.55)
+            .frame(maxWidth: .infinity)
+            .frame(height: prefs.textSize.row)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(front ? Color.primary.opacity(0.08) : .clear)
+                .padding(.horizontal, 4))
+            .overlay(alignment: .leading) {
+                if running {
+                    Capsule()
+                        .fill(front ? Color.primary : Color.primary.opacity(0.35))
+                        .frame(width: 3, height: front ? 14 : 10)
+                        .padding(.leading, 2)
+                }
+            }
+            .help(ref.name)
     }
 }
 

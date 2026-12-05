@@ -58,6 +58,19 @@ final class HoverView: NSView {
 final class DockPanelController {
     static let width: CGFloat = DockView.edgeGap + DockView.cardWidth + DockView.outerTrailing
     static let peekWidth: CGFloat = 8
+    /// The icon column's card, in icons mode: an icon with room either side.
+    static var iconCardWidth: CGFloat { Preferences.shared.textSize.icon + 22 }
+    static var iconWidth: CGFloat { DockView.edgeGap + iconCardWidth + DockView.outerTrailing }
+    /// Width when collapsed: the icon column, or the thin edge strip.
+    static var collapsedWidth: CGFloat { Preferences.shared.docked == .icons ? iconWidth : peekWidth }
+    /// The screen strip kept free of windows, or 0 when the dock floats.
+    static var reservedWidth: CGFloat {
+        switch Preferences.shared.docked {
+        case .off: 0
+        case .full: width
+        case .icons: iconWidth
+        }
+    }
 
     let store: DockStore
     let panel: DockPanel
@@ -120,6 +133,18 @@ final class DockPanelController {
                 self.store.expanded = v == .full
                 self.relayout(animated: true)
             }
+            .store(in: &bag)
+        prefs.$docked.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.instantLayout = true
+                self.store.expanded = self.store.mode == .full
+                self.instantLayout = false
+                self.relayout(animated: false)
+            }
+            .store(in: &bag)
+        prefs.$textSize.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.relayout(animated: false) }
             .store(in: &bag)
         prefs.$height.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.relayout(animated: true) }
@@ -453,7 +478,10 @@ final class DockPanelController {
     private func layout(expanded: Bool, animated: Bool) {
         guard let screen = NSScreen.screens.first else { return }
         let v = screen.visibleFrame
-        let w = (expanded || store.mode == .full) ? Self.width : Self.peekWidth
+        let w = (expanded || store.mode == .full) ? Self.width : Self.collapsedWidth
+        // The icon column is always on screen in icons mode: swapping it for
+        // the card is instant, since fading the window would blink the column.
+        let animated = animated && Preferences.shared.docked != .icons
 
         // Fit: as tall as the rows, centered. The collapsed strip gets the same
         // height, so the dock always opens under the pointer that opened it.

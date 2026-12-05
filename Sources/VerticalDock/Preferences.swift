@@ -6,6 +6,11 @@ import SwiftUI
 /// Whether the dock hides until hovered or stays on screen.
 enum DockMode: String, CaseIterable { case peek, full }
 
+/// Whether the dock keeps its own strip of the screen, so windows don't
+/// cover it: off (it floats over windows), full (always shown with names), or
+/// icons (an icon column that shows names on hover).
+enum DockedStyle: String, CaseIterable { case off, full, icons }
+
 /// How tall the dock is.
 enum DockHeight: String, CaseIterable { case fit, full }
 
@@ -70,6 +75,16 @@ final class Preferences: ObservableObject {
         static let switcher = "switcherShortcut"
         static let pinnedPerSpace = "pinnedPerSpace"
         static let windowTitles = "windowTitles"
+        static let docked = "docked"
+    }
+
+    /// Keeps a strip of the screen for the dock. Moving windows out of it
+    /// needs Accessibility.
+    @Published var docked: DockedStyle {
+        didSet {
+            UserDefaults.standard.set(docked.rawValue, forKey: Key.docked)
+            if docked != .off && !Windows.isAllowed { Windows.requestPermission() }
+        }
     }
 
     /// List window titles under apps with two or more windows, and switch
@@ -152,6 +167,7 @@ final class Preferences: ObservableObject {
         switcherShortcut = SwitcherShortcut(rawValue: d.string(forKey: Key.switcher) ?? "") ?? .off
         pinnedPerSpace = d.object(forKey: Key.pinnedPerSpace) as? Bool ?? true
         windowTitles = d.bool(forKey: Key.windowTitles)
+        docked = DockedStyle(rawValue: d.string(forKey: Key.docked) ?? "") ?? .off
     }
 }
 
@@ -190,11 +206,27 @@ struct PreferencesView: View {
                 }
                 .pickerStyle(.radioGroup)
 
-                Picker("When not in use", selection: $prefs.visibility) {
-                    Text("Hide until hovered").tag(DockMode.peek)
-                    Text("Always visible").tag(DockMode.full)
+                Picker("Keep space for it", selection: $prefs.docked) {
+                    Text("Off, floats over windows").tag(DockedStyle.off)
+                    Text("Full, with names").tag(DockedStyle.full)
+                    Text("Icons, names on hover").tag(DockedStyle.icons)
                 }
                 .pickerStyle(.radioGroup)
+
+                if prefs.docked == .off {
+                    Picker("When not in use", selection: $prefs.visibility) {
+                        Text("Hide until hovered").tag(DockMode.peek)
+                        Text("Always visible").tag(DockMode.full)
+                    }
+                    .pickerStyle(.radioGroup)
+                } else if !prefs.accessibilityAllowed {
+                    LabeledContent("Accessibility") {
+                        Button("Open Privacy Settings…") { Windows.openPermissionSettings() }
+                    }
+                    Text("macOS has no way to set screen space aside for an app, so Vertical Dock moves windows out of its strip when they overlap it. That needs Accessibility.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
 
                 Picker("Text size", selection: $prefs.textSize) {
                     Text("Small").tag(TextSize.small)

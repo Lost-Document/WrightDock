@@ -321,6 +321,11 @@ enum SelfTest {
         c.equal(DockLayout.cycleWindow(2, count: 3), 0, "and goes round")
         c.equal(DockLayout.cycleWindow(nil, count: 0), nil, "an app without listed windows stays on its row")
 
+        let wA = Spaces.ScreenWindow(id: 1, pid: 9, owner: "A", bounds: .zero, alpha: 1)
+        let wB = Spaces.ScreenWindow(id: 2, pid: 9, owner: "B", bounds: .zero, alpha: 1)
+        c.equal(SpaceReserver.toMove([wA, wB], refused: [2: 3]).map(\.id), [1],
+                "a window that wouldn't move after three tries is left alone")
+
         // A watchdog only acts on a file its own process claimed.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vd-selftest-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
