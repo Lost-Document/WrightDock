@@ -882,7 +882,11 @@ struct SnapGroupCard: View {
             } else {
                 Button("Save as layout…") { store.saveLayout(group) }
             }
-            if layoutEntry == nil { Button("Ungroup") { store.ungroup(group) } }
+            if let layoutEntry {
+                Button("Close layout") { store.closeLayout(layoutEntry.id) }
+            } else {
+                Button("Ungroup") { store.ungroup(group) }
+            }
         }
     }
 

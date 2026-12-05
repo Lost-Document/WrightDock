@@ -19,6 +19,7 @@ enum SelfTest {
         windowTitles(&c)
         snapGroups(&c)
         layouts(&c)
+        ownership(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -29,6 +30,84 @@ enum SelfTest {
         print("\(c.failures.count) of \(c.passed + c.failures.count) checks failed:")
         c.failures.forEach { print("  ✗ \($0)") }
         return 1
+    }
+
+    // MARK: docs/BEHAVIOUR.md rules 1 and 4
+
+    private static func ownership(_ c: inout Checker) {
+        // Windows: 1 and 4 are Zen's, 2 Obsidian's, 3 Mail's.
+        let zen = "zen", notes = "notes", mail = "mail"
+        let L = UUID(), M = UUID()
+        let now = Date()
+        let old = now.addingTimeInterval(-60)
+        func input(_ change: (inout Ownership.Input) -> Void) -> Ownership.Input {
+            var i = Ownership.Input()
+            i.layouts = [L, M]
+            i.appWindows = [zen: [1, 4], notes: [2], mail: [3]]
+            i.appOf = [1: zen, 4: zen, 2: notes, 3: mail]
+            i.exists = [1, 2, 3, 4]
+            i.here = [1, 2, 3, 4]
+            i.now = now
+            change(&i)
+            return i
+        }
+        let g13 = Ownership.Group(id: "1-3", windows: [1, 3])
+        let g12 = Ownership.Group(id: "1-2", windows: [1, 2])
+        let g23 = Ownership.Group(id: "2-3", windows: [2, 3])
+
+        // Rule 1
+        var o = Ownership.compose(input { $0.groups = [g13] })
+        c.equal(o.looseGroups, ["1-3"], "1: a group is shown as its own card")
+        c.equal(o.owned, [1, 3], "1: its windows are at home there")
+        c.expect(!o.hiddenApps.contains(zen), "1b: an app with a window outside the group keeps its row")
+        c.expect(o.hiddenApps.contains(mail), "1b: an app whose only window is grouped steps aside")
+        o = Ownership.compose(input { _ in })
+        c.equal(o.hiddenApps, [], "1c: with no groups, every app is back in its row")
+        o = Ownership.compose(input { $0.groups = [g13]; $0.appWindows[mail] = nil })
+        c.expect(o.hiddenApps.contains(mail), "1b: an app whose windows aren't known yet steps aside for its grouped one")
+
+        // Rule 4
+        o = Ownership.compose(input { $0.groups = [g12]; $0.arranged = [L: [1, 2]] })
+        c.equal(o.cards[L], [1, 2], "4b: a group arranged as a layout opens it")
+        c.equal(o.looseGroups, [], "4c: …shown once, as the layout's card")
+        c.expect(o.hiddenApps.contains(notes) && !o.hiddenApps.contains(zen), "4c: …and its apps step aside by rule 1b")
+
+        let openL = [L: Ownership.OpenLayout(id: L, windows: [1, 2], since: old)]
+        o = Ownership.compose(input { $0.open = openL; $0.groups = [g23] })
+        c.equal(o.cards[L], [1, 2, 3], "4c: a layout window that joins another window keeps the layout open, holding that group too")
+        c.equal(o.looseGroups, [], "4c: …and that group isn't shown again")
+        c.expect(o.hiddenApps.contains(mail), "4c: …and the joined window's app steps aside")
+        c.equal(o.open[L]?.windows, [1, 2], "4b: the joined window doesn't become the layout's own")
+
+        o = Ownership.compose(input { $0.open = openL; $0.groups = [g23, Ownership.Group(id: "4-9", windows: [4, 9])] })
+        c.equal(o.looseGroups, ["4-9"], "4c: groups the layout's windows aren't in stay their own cards")
+
+        o = Ownership.compose(input { $0.open = openL })
+        c.equal(o.cards[L], nil, "4d: none of its windows snapped to anything: it closes")
+        c.equal(o.open[L], nil, "4d: …and is forgotten")
+        o = Ownership.compose(input { $0.open = [L: Ownership.OpenLayout(id: L, windows: [1, 2], since: now)] })
+        c.equal(o.cards[L], [1, 2], "4d: just opened, it waits for its group to be noticed")
+        o = Ownership.compose(input { $0.open = openL; $0.groups = [g12]; $0.exists = [3, 4] })
+        c.equal(o.open[L], nil, "4d: its windows all closed: it closes")
+
+        o = Ownership.compose(input { $0.open = openL; $0.groups = []; $0.here = [3, 4] })
+        c.equal(o.cards[L], nil, "4e: on another desktop it has no card here")
+        c.expect(o.open[L] != nil, "4e: …but stays open")
+
+        o = Ownership.compose(input { $0.groups = [g12]; $0.arranged = [L: [1, 2]]; $0.closedByHand = [L] })
+        c.equal(o.cards[L], nil, "4f: closed by hand while still arranged, it stays closed")
+        c.equal(o.looseGroups, ["1-2"], "4f: …and its windows show as a plain group")
+        o = Ownership.compose(input { $0.groups = []; $0.closedByHand = [L] })
+        c.equal(o.closedByHand, [], "4f: once its windows are apart, it can open again")
+
+        o = Ownership.compose(input {
+            $0.open = [L: openL[L]!, M: Ownership.OpenLayout(id: M, windows: [1, 3], since: old)]
+            $0.groups = [g12, g13]
+        })
+        c.expect(Set(o.cards[L] ?? []).isDisjoint(with: o.cards[M] ?? []), "1: a window is in one card only, even if two layouts want it")
+
+        o = Ownership.compose(input { $0.layouts = [M]; $0.open = openL; $0.groups = [g12] })
+        c.equal(o.open[L], nil, "a removed layout is no longer open")
     }
 
     // MARK: Helpers

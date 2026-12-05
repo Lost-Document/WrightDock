@@ -309,6 +309,8 @@ final class DockStore: ObservableObject {
     /// Windows of running apps that have two or more on this Space. Empty
     /// unless Show window titles is on and macOS allows Accessibility.
     @Published private(set) var windowsByApp: [String: [WindowItem]] = [:]
+    /// Every app's windows on this Space as read, before cards take theirs.
+    private var allWindows: [String: [WindowItem]] = [:]
     /// Apps whose only sign on this Space may be a minimized window (they
     /// still belong in Open). Needs window titles on, like `windowsByApp`.
     @Published private(set) var minimizedPIDs: Set<pid_t> = []
@@ -325,10 +327,9 @@ final class DockStore: ObservableObject {
 
     func refreshWindows() {
         guard Preferences.shared.windowTitles, Windows.isAllowed else {
-            if !windowsByApp.isEmpty { windowsByApp = [:] }
+            allWindows = [:]
             if !minimizedPIDs.isEmpty { minimizedPIDs = [] }
-            if !allMinimizedKeys.isEmpty { allMinimizedKeys = [] }
-            if !soleWindow.isEmpty { soleWindow = [:] }
+            showFreeWindows()
             return
         }
         windowsGeneration += 1
@@ -345,16 +346,10 @@ final class DockStore: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             var found: [String: [WindowItem]] = [:]
             var minimizedHere: Set<pid_t> = []
-            var allMinimized: Set<String> = []
-            var sole: [String: WindowItem] = [:]
             for a in apps {
                 let w = Windows.windows(pid: a.pid, appName: a.name, onScreen: onScreen, here: here, seen: seen)
                 if w.contains(where: \.minimized) { minimizedHere.insert(a.pid) }
-                if !w.isEmpty, w.allSatisfy(\.minimized) { allMinimized.insert(a.key) }
-                // One window needs no list: the app row is enough, greyed
-                // out while that window is minimized.
-                if w.count >= 2 { found[a.key] = w }
-                if w.count == 1 { sole[a.key] = w[0] }
+                if !w.isEmpty { found[a.key] = w }
             }
             Task { @MainActor [weak self] in
                 guard let self, generation == self.windowsGeneration else { return }
@@ -366,9 +361,9 @@ final class DockStore: ObservableObject {
                     found[key] = list.sorted { (index[$0.id] ?? 0) < (index[$1.id] ?? 0) }
                 }
                 if minimizedHere != self.minimizedPIDs { self.minimizedPIDs = minimizedHere }
-                if allMinimized != self.allMinimizedKeys { self.allMinimizedKeys = allMinimized }
-                if sole != self.soleWindow { self.soleWindow = sole }
-                if found != self.windowsByApp { self.windowsByApp = found }
+                self.allWindows = found
+                // One window needs no list: the app row stands for it.
+                self.recompose()
             }
         }
     }
@@ -641,7 +636,7 @@ final class DockStore: ObservableObject {
         }
         let apps = DockLayout.switcherOrder(open, recent: recentKeys)
         guard !apps.isEmpty else { return false }
-        switcherWindows = windowsByApp.filter { key, _ in apps.contains { $0.key == key } }
+        switcherWindows = allWindows.filter { key, list in list.count >= 2 && apps.contains { $0.key == key } }
         switcherApps = apps
         switcherHints = DockLayout.hints(entries: [], open: apps, reserved: Self.switcherActionKeys)
         switcherIndex = backwards ? apps.count - 1 : min(1, apps.count - 1)
@@ -845,9 +840,11 @@ final class DockStore: ObservableObject {
         snaps.onChange = { [weak self] groups in
             guard let self else { return }
             self.snapGroups = groups
-            self.refreshLayoutCards()
+            self.recompose()
+            // Which windows are free under their apps changed: read them fresh.
+            self.refreshWindows()
         }
-        snaps.onCheck = { [weak self] in self?.refreshLayoutCards() }
+        snaps.onCheck = { [weak self] in self?.recompose() }
         seams.groups = { [weak self] in self?.snapGroups ?? [] }
         seams.frames = { [weak self] g in self?.snaps.frames(of: g) ?? [:] }
         seams.didResize = { [weak self] frames in
@@ -951,73 +948,96 @@ final class DockStore: ObservableObject {
         return layoutEntries.first { Layouts.matches($0.layout!, windows: windows, area: area) }
     }
 
-    /// Open layouts: the windows each holds, and since when. A layout opens
-    /// when you open it, or when a group is arranged just as it is. It stays
-    /// open while one of its windows is in a group, even one that took in
-    /// other windows, and closes once they're all on their own or gone.
-    private var openLayoutWindows: [UUID: (ids: [CGWindowID], since: Date)] = [:]
+    // MARK: Where each window shows (docs/BEHAVIOUR.md, rules 1 and 4)
 
-    /// Each open layout as one card: its windows, plus any group they've
-    /// joined. Shown in the layout's place; those groups aren't shown again.
+    private var openLayouts: [UUID: Ownership.OpenLayout] = [:]
+    private var closedByHand: Set<UUID> = []
+
+    /// Each open layout as one card, in the layout's place (rule 4c).
     @Published private(set) var layoutCards: [UUID: SnapGroup] = [:]
-
-    /// The groups not taken into an open layout's card.
-    var looseGroups: [SnapGroup] {
-        let taken = Set(layoutCards.values.flatMap { $0.members.map(\.windowID) })
-        return snapGroups.filter { g in !g.members.contains { taken.contains($0.windowID) } }
-    }
+    /// Groups shown as their own card, at the top.
+    @Published private(set) var looseGroups: [SnapGroup] = []
+    /// Windows at home in a card: not listed under their apps (rule 1a).
+    private var ownedWindows: Set<CGWindowID> = []
 
     private func noteLayoutOpened(_ id: UUID, windows: [CGWindowID]) {
         guard !windows.isEmpty else { return }
-        openLayoutWindows[id] = (windows, Date())
-        refreshLayoutCards()
+        openLayouts[id] = Ownership.OpenLayout(id: id, windows: windows, since: Date())
+        closedByHand.remove(id)
+        recompose()
     }
 
-    func refreshLayoutCards() {
-        let now = Date()
-        var records = openLayoutWindows
+    /// Closes an open layout by hand (rule 4d); it stays closed while its
+    /// windows are still arranged (4f).
+    func closeLayout(_ id: UUID) {
+        openLayouts[id] = nil
+        closedByHand.insert(id)
+        recompose()
+    }
+
+    /// Works out where every window shows, through `Ownership.compose`, and
+    /// publishes the answer. Runs at every group check and window refresh.
+    func recompose() {
+        var input = Ownership.Input()
+        input.layouts = layoutEntries.map(\.id)
+        input.open = openLayouts
+        input.closedByHand = closedByHand
+        input.now = Date()
         for g in snapGroups {
-            if let e = layoutShown(by: g) {
-                let ids = g.members.map(\.windowID)
-                if let r = records[e.id] {
-                    records[e.id] = (r.ids + ids.filter { !r.ids.contains($0) }, r.since)
-                } else {
-                    records[e.id] = (ids, now)
-                }
-            }
+            if let e = layoutShown(by: g), input.arranged[e.id] == nil { input.arranged[e.id] = g.members.map(\.windowID) }
         }
+        input.groups = snapGroups.map { Ownership.Group(id: $0.id, windows: $0.members.map(\.windowID)) }
+
+        // Each app's windows here: from Accessibility where read (exact),
+        // else from the window server.
+        var byPID: [pid_t: String] = [:]
+        for (key, app) in running { byPID[app.processIdentifier] = key }
+        for w in Spaces.windowsOnThisSpace() where w.alpha > 0.01 {
+            if let key = byPID[w.pid] { input.appWindows[key, default: []].append(w.id) }
+        }
+        for (key, list) in allWindows { input.appWindows[key] = list.map(\.id) }
+
+        // Windows in groups and open layouts: whose, and where.
+        var members: [CGWindowID: SnapGroup.Member] = [:]
+        for g in snapGroups { for m in g.members { members[m.windowID] = m } }
+        for o in openLayouts.values {
+            for m in snaps.members(o.windows) where members[m.windowID] == nil { members[m.windowID] = m }
+        }
+        input.appOf = members.mapValues(\.app.key)
+        input.exists = Set(members.keys)
+        input.here = Set(members.keys.filter(snaps.isOnThisSpace))
+
+        let out = Ownership.compose(input)
+        openLayouts = out.open
+        closedByHand = out.closedByHand
+        ownedWindows = out.owned
+
         var cards: [UUID: SnapGroup] = [:]
-        var claimed = Set<CGWindowID>()
-        for e in layoutEntries {
-            guard let r = records[e.id] else { continue }
-            // On another desktop: kept open, shown when you're back there.
-            if !r.ids.contains(where: snaps.isOnThisSpace) {
-                if snaps.members(r.ids).isEmpty { records[e.id] = nil }
-                continue
-            }
-            let own = snaps.members(r.ids.filter { !claimed.contains($0) })
-            let joined = snapGroups.filter { g in g.members.contains { r.ids.contains($0.windowID) } }
-            // Just opened: its group takes a moment to be noticed.
-            let settling = now.timeIntervalSince(r.since) < 4
-            if own.isEmpty || (joined.isEmpty && !settling) {
-                records[e.id] = nil
-                continue
-            }
-            var members = own
-            for g in joined {
-                for m in g.members where !claimed.contains(m.windowID) && !members.contains(where: { $0.windowID == m.windowID }) {
-                    members.append(m)
-                }
-            }
-            claimed.formUnion(members.map(\.windowID))
-            let away = members.allSatisfy { !snaps.isShowing($0.windowID) }
-            cards[e.id] = SnapGroup(members: members, minimized: away)
+        for (id, windows) in out.cards {
+            let list = windows.compactMap { members[$0] }
+            cards[id] = SnapGroup(members: list, minimized: list.allSatisfy { !snaps.isShowing($0.windowID) })
         }
-        openLayoutWindows = records
         if cards != layoutCards { layoutCards = cards }
-        let keys = Set(snapGroups.flatMap { $0.members.map(\.app.key) })
-            .union(cards.values.flatMap { $0.members.map(\.app.key) })
-        if keys != groupedKeys { groupedKeys = keys }
+        let loose = out.looseGroups.compactMap { id in snapGroups.first { $0.id == id } }
+        if loose != looseGroups { looseGroups = loose }
+        if out.hiddenApps != groupedKeys { groupedKeys = out.hiddenApps }
+        showFreeWindows()
+    }
+
+    /// Under each app, only its windows not at home in a card (rule 1a).
+    private func showFreeWindows() {
+        var lists: [String: [WindowItem]] = [:]
+        var sole: [String: WindowItem] = [:]
+        var allMinimized: Set<String> = []
+        for (key, list) in allWindows {
+            let free = list.filter { !ownedWindows.contains($0.id) }
+            if free.count >= 2 { lists[key] = free }
+            if free.count == 1 { sole[key] = free[0] }
+            if !free.isEmpty, free.allSatisfy(\.minimized) { allMinimized.insert(key) }
+        }
+        if lists != windowsByApp { windowsByApp = lists }
+        if sole != soleWindow { soleWindow = sole }
+        if allMinimized != allMinimizedKeys { allMinimizedKeys = allMinimized }
     }
 
     /// A saved layout with the same apps as this group, arranged differently:
@@ -1221,8 +1241,8 @@ final class DockStore: ObservableObject {
 
     /// A window's title, when window titles are being read.
     func windowTitle(_ id: CGWindowID) -> String? {
-        for list in windowsByApp.values { if let w = list.first(where: { $0.id == id }) { return w.title } }
-        return soleWindow.values.first { $0.id == id }?.title
+        for list in allWindows.values { if let w = list.first(where: { $0.id == id }) { return w.title } }
+        return nil
     }
 
     /// Splits a group by hand. It stays apart until its windows move apart.
