@@ -127,6 +127,8 @@ final class SnapTracker {
     private var lastFrame: [CGWindowID: CGRect] = [:]
     private var lastSpace: [CGWindowID: UInt64] = [:]
     private var owner: [CGWindowID: pid_t] = [:]
+    /// Group windows missing from the window list at the last check.
+    private var missing: Set<CGWindowID> = []
     /// Each showing window's frame at the last check.
     private var sample: [CGWindowID: CGRect] = [:]
 
@@ -170,13 +172,16 @@ final class SnapTracker {
     func check() {
         let own = ProcessInfo.processInfo.processIdentifier
         let apps = apps()
-        let all = Spaces.realWindows(Spaces.screenWindows(onScreenOnly: false))
-            .filter { $0.pid != own && apps[$0.pid] != nil }
+        // Every window, whatever its size: while minimizing, macOS reports a
+        // window as a tiny square for a moment, and it must not look closed.
+        let raw = Spaces.screenWindows(onScreenOnly: false).filter { $0.pid != own && apps[$0.pid] != nil }
+        let real = Set(Spaces.realWindows(raw).map(\.id))
         let onScreen = Set(Spaces.screenWindows(onScreenOnly: true).map(\.id))
         let here = Spaces.activeSpaceID() ?? 0
-        let exists = Set(all.map(\.id))
+        let exists = Set(raw.map(\.id))
         let members = Set(committed.joined())
-        for w in all where onScreen.contains(w.id) {
+        let all = raw.filter { real.contains($0.id) || members.contains($0.id) }
+        for w in all where onScreen.contains(w.id) && real.contains(w.id) {
             lastSpace[w.id] = here
             // A group's window counts where it has stayed for two checks: while
             // it shrinks into the Dock (or grows back out), it's in between
@@ -188,7 +193,7 @@ final class SnapTracker {
             }
         }
         sample = sample.filter { onScreen.contains($0.key) }
-        owner = Dictionary(all.map { ($0.id, $0.pid) }, uniquingKeysWith: { a, _ in a })
+        owner = Dictionary(raw.map { ($0.id, $0.pid) }, uniquingKeysWith: { a, _ in a })
         lastFrame = lastFrame.filter { exists.contains($0.key) }
         lastSpace = lastSpace.filter { exists.contains($0.key) }
 
@@ -208,7 +213,10 @@ final class SnapTracker {
         found.removeAll { dismissed.contains(Set($0)) }
         let next = Set(found.map(Set.init))
 
-        let closed = committed.contains { !$0.allSatisfy(exists.contains) }
+        // Closed: gone from the list two checks running.
+        let gone = Set(members.filter { !exists.contains($0) })
+        let closed = !gone.isEmpty && !gone.isDisjoint(with: missing)
+        missing = gone
         if next == Set(committed.map(Set.init)) {
             pending = nil
             committed = found // same groups; keeps their left-to-right order fresh
