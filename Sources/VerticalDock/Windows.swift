@@ -191,10 +191,34 @@ enum Windows {
         if w.minimized { AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
         AXUIElementSetAttributeValue(w.element, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementPerformAction(w.element, kAXRaiseAction as CFString)
-        if let url = NSRunningApplication(processIdentifier: w.pid)?.bundleURL {
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in }
+        bringForward(pid: w.pid) {
+            AXUIElementSetAttributeValue(w.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(w.element, kAXRaiseAction as CFString)
+        }
+    }
+
+    /// Makes an app the active one, reliably. The dock is never the active app
+    /// itself, and macOS may quietly ignore a request to activate another app
+    /// from an app in the background (so a click needed repeating). Through
+    /// Accessibility the request always counts; it's checked once more a moment
+    /// later in case the app was still busy. `again` runs with that retry.
+    static func bringForward(pid: pid_t, again: (() -> Void)? = nil) {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+        if app.isHidden { app.unhide() }
+        let attempt = {
+            if AXIsProcessTrusted() {
+                let ax = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(ax, 0.5)
+                AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            }
+            app.activate(options: [.activateAllWindows])
+        }
+        attempt()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid,
+                  !app.isTerminated else { return }
+            again?()
+            attempt()
         }
     }
 

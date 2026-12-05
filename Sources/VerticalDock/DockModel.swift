@@ -368,7 +368,12 @@ final class DockStore: ObservableObject {
         }
     }
 
+    /// When an app or window was last picked: the dock then mustn't hand the
+    /// keyboard back to the app you were in, or it could win over your pick.
+    private(set) var pickedAt = Date.distantPast
+
     func focus(_ w: WindowItem) {
+        pickedAt = Date()
         Windows.focus(w)
         collapseAfterChoice()
     }
@@ -794,6 +799,13 @@ final class DockStore: ObservableObject {
     // MARK: App actions
 
     func open(_ r: AppRef) {
+        pickedAt = Date()
+        // Running: bring it forward directly, then ask it to "reopen" as the
+        // Dock does, which brings back a minimized window or opens a new one
+        // when it has none.
+        if let app = running[r.key], !app.isTerminated {
+            Windows.bringForward(pid: app.processIdentifier)
+        }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         NSWorkspace.shared.openApplication(at: r.url, configuration: config) { _, _ in }

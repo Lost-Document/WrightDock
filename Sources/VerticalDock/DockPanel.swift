@@ -311,6 +311,8 @@ final class DockPanelController {
         guard panel.isKeyWindow else { return }
         panel.orderOut(nil)
         panel.orderFrontRegardless()
+        // Just picked something: that app is on its way to the front.
+        if Date().timeIntervalSince(store.pickedAt) < 1.5 { return }
         if let front = NSWorkspace.shared.frontmostApplication, front != .current {
             front.activate()
         }
