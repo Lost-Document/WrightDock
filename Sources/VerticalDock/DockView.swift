@@ -146,13 +146,16 @@ struct DockView: View {
             Image(systemName: "arrow.left.arrow.right")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
+                // Centered over the app icons below, open or docked.
+                .frame(width: prefs.iconsShown ? prefs.textSize.icon : nil)
             Text("Switch to")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)
             Keycap(text: prefs.switcherShortcut.label)
         }
-        .padding(.horizontal, 9)
+        .padding(.leading, 10)
+        .padding(.trailing, 9)
         .frame(height: 28)
         .padding(.horizontal, 8)
         .padding(.top, 8)
@@ -189,6 +192,8 @@ struct DockView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
+                // Centered over the app icons below, open or docked.
+                .frame(width: prefs.iconsShown ? prefs.textSize.icon : nil)
             TextField(store.panelIsKey ? "Search, or hold ⌥" : "Search", text: $store.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
@@ -211,7 +216,8 @@ struct DockView: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 9)
+        .padding(.leading, 10)
+        .padding(.trailing, 9)
         .frame(height: 28)
         .cardFill(Color.primary.opacity(0.06), radius: 8, inset: 8, compact: compact,
                   visible: DockPanelController.iconCardWidth)
@@ -344,6 +350,15 @@ struct DockView: View {
                     .padding(.leading, 18)
                     .padding(.top, 4)
                     .padding(.bottom, 3)
+                    .overlay(alignment: .leading) {
+                        // Docked, the heading's place shows where Open starts.
+                        if compact {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.18))
+                                .frame(width: prefs.textSize.icon, height: 1.5)
+                                .padding(.leading, 18)
+                        }
+                    }
                 ForEach(open, id: \.key) { r in
                     AppRow(ref: r, entryID: nil, parentID: nil, isLastChild: false)
                     WindowRows(ref: r, indented: false)
@@ -410,6 +425,7 @@ struct DockView: View {
 struct DesktopFooter: View {
     @EnvironmentObject var store: DockStore
     @Environment(\.compactDock) private var compact
+    @ObservedObject private var prefs = Preferences.shared
     @State private var hovering = false
 
     var body: some View {
@@ -417,6 +433,8 @@ struct DesktopFooter: View {
         HStack(spacing: 6) {
             Image(systemName: cleared ? "macwindow.on.rectangle" : "menubar.dock.rectangle")
                 .font(.system(size: 10, weight: .medium))
+                // Centered under the app icons.
+                .frame(width: prefs.iconsShown ? prefs.textSize.icon : nil)
             Text(cleared ? "Bring windows back" : "Show desktop")
                 .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
@@ -434,7 +452,11 @@ struct DesktopFooter: View {
         .frame(height: DockView.footerHeight - 4, alignment: .center)
         .padding(.bottom, 4)
         .overlay(alignment: .top) {
-            Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.horizontal, 12)
+            // Even margins on both sides, also when the card is cut short.
+            Rectangle().fill(Color.primary.opacity(0.06))
+                .frame(width: compact ? max(DockPanelController.iconCardWidth - 24, 0) : nil, height: 0.5)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onHover { hovering = $0 }
         // A press-and-release gesture, like the app rows: in this panel a tap
