@@ -49,6 +49,8 @@ clicking either brings that one back.
 - 2c. With "Click again to minimize" on, a click on something already in
   front minimizes the same windows.
 - 2d. A letter key or Return in search does the same as a click.
+- 2e. One click is always enough, even the first one right after pointing
+  opens the dock (the dock isn't the active window then).
 
 ## Rule 3 — Groups
 

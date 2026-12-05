@@ -10,6 +10,13 @@ final class DockPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The dock's content takes the first click even while the dock isn't the
+/// key window, so pointing at a row and pressing once is enough. Without this
+/// the first click only makes the dock key, and nothing happens.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Reports the mouse entering and leaving the panel, even when the app is inactive.
 final class HoverView: NSView {
     var onEnter: (() -> Void)?
@@ -207,7 +214,7 @@ final class DockPanelController {
         panel.acceptsMouseMovedEvents = true
 
         let hover = HoverView()
-        let host = NSHostingView(rootView: DockView().environmentObject(store))
+        let host = FirstClickHostingView(rootView: DockView().environmentObject(store))
         self.host = host
         host.autoresizingMask = [.width, .height]
         // The card is always full width, even while collapsed. Don't let its
