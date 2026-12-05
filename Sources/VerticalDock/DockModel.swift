@@ -114,22 +114,28 @@ final class DockStore: ObservableObject {
     @Published var expanded = false {
         didSet {
             guard expanded != oldValue else { return }
-            if expanded {
-                // Check everything fresh on open: which Space this is (and its
-                // pinned list), its windows, and Mission Control's desktops.
-                reloadLayout()
-                // Windows move, open, and close without telling anyone, so keep
-                // checking while the dock is showing. Cheap: no app is asked.
-                liveRefresh = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.reloadLayout() }
-                }
-            } else {
-                liveRefresh?.invalidate()
-                liveRefresh = nil
-            }
+            // Check everything fresh on open: which Space this is (and its
+            // pinned list), its windows, and Mission Control's desktops.
+            if expanded { reloadLayout() }
+            keepCurrent()
         }
     }
     private var liveRefresh: Timer?
+
+    /// Windows move, open, and close without telling anyone, so keep checking
+    /// while any of the dock is on screen: open, or its icon column in icons
+    /// mode (BEHAVIOUR.md 1f). Cheap: no app is asked.
+    private func keepCurrent() {
+        let showing = expanded || Preferences.shared.docked == .icons
+        if showing, liveRefresh == nil {
+            liveRefresh = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reloadLayout() }
+            }
+        } else if !showing {
+            liveRefresh?.invalidate()
+            liveRefresh = nil
+        }
+    }
     /// Whether the card is drawn. Follows `expanded`, except that on the way
     /// closed the panel keeps it until the window has faded out.
     @Published var cardShown = false
@@ -197,6 +203,10 @@ final class DockStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         layoutsURL = dir.appendingPathComponent("dock-spaces.json")
         expanded = Preferences.shared.visibility == .full
+        Preferences.shared.$docked.dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.keepCurrent() }
+            .store(in: &bag)
+        keepCurrent()
 
         if let data = try? Data(contentsOf: layoutsURL),
            let saved = try? JSONDecoder().decode([String: [DockEntry]].self, from: data) {
@@ -1098,6 +1108,7 @@ final class DockStore: ObservableObject {
         let watched = Set(keptGroups.flatMap(\.windows) + openLayouts.values.flatMap(\.windows))
         out += "\nnow: " + snaps.currentFrames.filter { watched.contains($0.key) }
             .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
+        out += "\nwindows: " + allWindows.map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")
         return out
     }
 

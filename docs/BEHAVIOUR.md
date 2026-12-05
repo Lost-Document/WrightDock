@@ -35,6 +35,8 @@ clicking either brings that one back.
   the app row comes back where it was.
 - 1d. A group made only of an open layout's windows is that layout, shown
   once, in the layout's place.
+- 1f. What the dock shows is kept up to date whenever any of it is on
+  screen (the icon column in icons mode too), not only once you point at it.
 - 1e. What shows where is decided in one place (`Ownership.compose`);
   views only draw its answer.
 
