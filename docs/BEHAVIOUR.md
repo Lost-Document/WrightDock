@@ -158,3 +158,40 @@ clicking either brings that one back.
   (minimized, or its app hidden) is dimmed with a dash. Otherwise plain.
 - 9c. A group or layout card: its windows out has the accent outline; put
   away is faint.
+
+## Rule 10 — Back
+
+- 10a. The dock remembers the windows you've been in on this desktop, most
+  recent first. A window counts once it has been in front for a second, so
+  passing through one on the way somewhere doesn't.
+- 10b. A **Back** row at the top of the dock names the window you were in
+  before this one ("Back to Obsidian — Notes"). Clicking it, or ⌥\`, takes
+  you there, minimized or not, as it is (2a). Pressing again goes back to the
+  one you just left, so two windows can be flipped between.
+- 10c. A closed window drops out of the trail; Back skips to the one before.
+
+## Rule 11 — Focus
+
+- 11a. ⌥-click (or "Focus" in the right-click menu) on any app, window,
+  group or layout brings it out the way a click does (2a, 2b), and puts
+  every other window on this desktop away.
+- 11b. The answer line says so, with Undo: the others come back as they were.
+  ⌥-clicking the same thing again does the same as Undo.
+
+## Rule 12 — Side by side
+
+- 12a. "Side by side with…" in a window's (or a single-window app's)
+  right-click menu lists the other windows on this desktop. Picking one puts
+  that one on the left half and this one on the right, both in front: a
+  group (rule 3), with Undo (rule 8).
+
+## Rule 13 — Search
+
+- 13a. Typing in search finds layouts, apps, and windows by their title, in
+  that order. Return or a click on a window brings it forward as it is (2a).
+
+## Rule 14 — Another window
+
+- 14a. ⌘-click on an app row opens a new window of it: its own "New Window"
+  (or "New Document") command, the one ⌘N does. An app that isn't running
+  just starts.

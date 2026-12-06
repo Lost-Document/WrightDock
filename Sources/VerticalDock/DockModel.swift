@@ -207,6 +207,7 @@ final class DockStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         layoutsURL = dir.appendingPathComponent("dock-spaces.json")
         expanded = Preferences.shared.visibility == .full
+        startTrail()
         Preferences.shared.$docked.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.keepCurrent() }
             .store(in: &bag)
@@ -405,6 +406,65 @@ final class DockStore: ObservableObject {
 
     /// Set by the panel controller: whether the pointer is over the dock.
     var pointerIsInside: (() -> Bool)?
+
+    // MARK: Back (rule 10)
+
+    struct BackTarget: Equatable {
+        let id: CGWindowID
+        let pid: pid_t
+        let app: String
+        let title: String
+    }
+
+    private var trail = Trail()
+    private var trailTimer: Timer?
+    private var trailTicks = 0
+    /// Where Back goes now, for its row.
+    @Published private(set) var backTarget: BackTarget?
+
+    private func startTrail() {
+        trailTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trailTick() }
+        }
+    }
+
+    private func trailTick() {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let showing = Spaces.realWindows(Spaces.screenWindows()).filter { $0.pid != own && $0.alpha > 0.01 }
+        let front = showing.first
+        if front?.id != frontWindow { frontWindow = front?.id }
+        trail.note(front: front?.id, at: Date())
+        trailTicks += 1
+        if trailTicks % 6 == 0 {
+            let exists = Set(Spaces.screenWindows(onScreenOnly: false).map(\.id))
+            trail.keep { exists.contains($0) }
+        }
+        updateBackTarget()
+    }
+
+    private func updateBackTarget() {
+        let known = Dictionary(allWindows.values.joined().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Only windows on this desktop the dock can bring forward (10c).
+        guard let id = trail.back(exists: { known[$0] != nil }), let w = known[id] else {
+            if backTarget != nil { backTarget = nil }
+            return
+        }
+        let app = NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? ""
+        let target = BackTarget(id: id, pid: w.pid, app: app, title: w.title)
+        if target != backTarget { backTarget = target }
+    }
+
+    /// The Back row or ⌥`: the window you were in before (10b).
+    func goBack() {
+        guard let b = backTarget,
+              let w = allWindows.values.joined().first(where: { $0.id == b.id }) else { return }
+        pickedAt = Date()
+        Windows.focus(w)
+        trail.went(to: w.id, at: Date())
+        updateBackTarget()
+        refreshWindowsSoon()
+        collapseAfterChoice()
+    }
 
     // MARK: The answer line and Undo (rule 8)
 
@@ -1218,6 +1278,7 @@ final class DockStore: ObservableObject {
         let watched = Set(keptGroups.flatMap(\.windows) + openLayouts.values.flatMap(\.windows))
         out += "\nnow: " + snaps.currentFrames.filter { watched.contains($0.key) }
             .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
+        out += "\nback: " + (backTarget.map { "\($0.app) \($0.id) \($0.title)" } ?? "-") + "  front: \(frontWindow ?? 0)"
         out += "\nanswer: " + (answer.map { "\($0.text)\($0.canUndo ? " [Undo]" : "")" } ?? "-")
         out += "\nshown open: " + openNotInDock.map(\.name).joined(separator: ",") + "  waiting: " + waiting.keys.sorted().joined(separator: ",")
         out += "\nwindows: " + allWindows.map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")

@@ -263,6 +263,7 @@ struct DockView: View {
 
     @ViewBuilder private var dockList: some View {
         spacesRow
+        BackRow()
         let active = store.layoutCards
         let loose = store.looseGroups
         if !loose.isEmpty {
@@ -487,6 +488,33 @@ struct DesktopFooter: View {
         .help(cleared ? "Un-minimize the windows Show desktop put away" : "Minimize every window on this desktop")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Rule 10b: the window you were in before this one. Always in the same
+/// place at the top; only its name changes.
+struct BackRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+
+    var body: some View {
+        // Always there, so nothing below it moves when there's nowhere to go back to.
+        let b = store.backTarget
+        RowLabel(
+                name: b.map { $0.title.isEmpty || $0.title == $0.app ? "Back to \($0.app)" : "Back to \($0.app) — \($0.title)" } ?? "Back",
+                dimmed: true,
+                symbol: "arrow.uturn.backward",
+                showsIcon: prefs.iconsShown,
+                hoverable: b != nil,
+                hint: store.showHints ? "`" : nil
+            )
+            .opacity(b == nil ? 0.5 : 1)
+            .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.goBack() }
+            })
+            .help("Back to the window you were in before (⌥`)")
+            .accessibilityAddTraits(.isButton)
+            .padding(.bottom, 4)
     }
 }
 

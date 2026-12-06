@@ -85,6 +85,10 @@ final class DebugChannel {
         case "say":
             store.say(p.dropFirst().joined(separator: " "), undo: {})
             reply("said")
+        case "back":
+            let to = store.backTarget.map { "\($0.app) \($0.id)" } ?? "nowhere"
+            store.goBack()
+            reply("back to \(to)")
         case "undo":
             let had = store.answer?.text ?? "nothing"
             store.undo()
