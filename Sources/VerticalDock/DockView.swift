@@ -428,7 +428,8 @@ struct DockView: View {
 
     @ViewBuilder private func resultList(_ results: [AppRef]) -> some View {
         let layouts = store.layoutResults
-        if results.isEmpty && layouts.isEmpty {
+        let windows = store.windowResults
+        if results.isEmpty && layouts.isEmpty && windows.isEmpty {
             placeholder("Nothing called “\(store.query)”", indent: 18)
         }
         ForEach(Array(layouts.enumerated()), id: \.element.id) { i, e in
@@ -436,6 +437,16 @@ struct DockView: View {
         }
         ForEach(Array(results.enumerated()), id: \.element.key) { i, r in
             ResultRow(ref: r, selected: i + layouts.count == store.selection)
+        }
+        if !windows.isEmpty {
+            Text("Windows")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .padding(.leading, 18)
+                .padding(.top, 6)
+            ForEach(Array(windows.enumerated()), id: \.element.id) { i, w in
+                WindowResultRow(window: w, selected: i + layouts.count + results.count == store.selection)
+            }
         }
     }
 }
@@ -871,6 +882,7 @@ struct AppRow: View {
         .contextMenu {
             Button(running ? "Show" : "Open") { store.open(ref) }
             Button("Focus (⌥-click)") { store.focusOn(ref) }
+            if running { Button("New window (⌘-click)") { store.newWindow(ref) } }
             if let w = store.soleWindow[ref.key] { SideBySideMenu(window: w) }
             if running { Button("Quit") { store.quit(ref) } }
             Divider()
@@ -1363,6 +1375,33 @@ struct ResultRow: View {
             if !inDock { Button("Keep in dock") { store.addToDock(ref) } }
             Button("Show in Finder") { store.reveal(ref) }
         }
+    }
+}
+
+/// Rule 13a: a window found by its title, with its app's name.
+struct WindowResultRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let window: WindowItem
+    let selected: Bool
+
+    var body: some View {
+        let app = NSRunningApplication(processIdentifier: window.pid)
+        RowLabel(
+            name: window.title,
+            dimmed: store.isAway(window),
+            icon: prefs.iconsShown ? app?.icon : nil,
+            showsIcon: prefs.iconsShown,
+            trailing: app?.localizedName,
+            highlighted: selected,
+            match: store.query
+        )
+        .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 {
+                store.focus(window)
+                store.query = ""
+            }
+        })
     }
 }
 

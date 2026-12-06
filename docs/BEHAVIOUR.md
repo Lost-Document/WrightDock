@@ -192,6 +192,7 @@ clicking either brings that one back.
 
 ## Rule 14 — Another window
 
-- 14a. ⌘-click on an app row opens a new window of it: its own "New Window"
-  (or "New Document") command, the one ⌘N does. An app that isn't running
-  just starts.
+- 14a. ⌘-click on an app row (or "New window" in its menu) opens a new
+  window of it with the app's own command: the one on ⌘N, or else one called
+  "New … Window" or "New Document". An app that isn't running just starts.
+  An app with neither says so on the answer line.

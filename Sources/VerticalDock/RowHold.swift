@@ -1,6 +1,23 @@
 import CoreGraphics
 import Foundation
 
+/// Rule 13: windows whose title has the search in it. A word starting with
+/// it first, then anywhere in the title; at most `limit`.
+enum WindowSearch {
+    static func rank(query: String, titles: [(id: CGWindowID, title: String)], limit: Int = 8) -> [CGWindowID] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard q.count >= 2 else { return [] }
+        var starts: [CGWindowID] = [], inside: [CGWindowID] = []
+        for t in titles {
+            let title = t.title.lowercased()
+            guard title.contains(q) else { continue }
+            let words = title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            if words.contains(where: { $0.hasPrefix(q) }) { starts.append(t.id) } else { inside.append(t.id) }
+        }
+        return Array((starts + inside).prefix(limit))
+    }
+}
+
 /// Rule 9: the one mark a row has.
 enum RowMark: Equatable {
     case notRunning, running, front, away, plain

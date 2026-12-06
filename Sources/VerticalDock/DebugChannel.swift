@@ -95,6 +95,21 @@ final class DebugChannel {
             guard let a = id(1), let b = id(2), let wa = store.windowItem(a), let wb = store.windowItem(b) else { return reply("bad pair") }
             store.sideBySide(wa, with: wb)
             reply("pair \(a) right of \(b)")
+        case "newwindow":
+            let name = p.dropFirst().joined(separator: " ")
+            guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name }),
+                  let url = app.bundleURL else { return reply("no app \(name)") }
+            store.newWindow(AppRef(path: url.path, name: name))
+            reply("new window of \(name)")
+        case "menu":
+            let name = p.dropFirst().joined(separator: " ")
+            guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name }) else { return reply("no app") }
+            reply("MENU\n" + Windows.menuKeys(pid: app.processIdentifier).joined(separator: "\n"))
+        case "search":
+            store.query = p.dropFirst().joined(separator: " ")
+            let found = store.windowResults.map(\.title)
+            store.query = ""
+            reply("windows: " + found.joined(separator: " | "))
         case "back":
             let to = store.backTarget.map { "\($0.app) \($0.id)" } ?? "nowhere"
             store.goBack()

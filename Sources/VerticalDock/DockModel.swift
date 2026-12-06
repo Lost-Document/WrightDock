@@ -478,6 +478,27 @@ final class DockStore: ObservableObject {
         }
     }
 
+    // MARK: Another window (rule 14)
+
+    /// 14a: a new window of the app, through its own ⌘N; an app that isn't
+    /// running just starts.
+    func newWindow(_ r: AppRef) {
+        noteInput()
+        guard let app = running[r.key], !app.isTerminated else { return open(r) }
+        pickedAt = Date()
+        Windows.bringForward(pid: app.processIdentifier)
+        let pid = app.processIdentifier
+        let name = r.name
+        DispatchQueue.global(qos: .userInteractive).async {
+            let ok = Windows.newWindow(pid: pid)
+            Task { @MainActor [weak self] in
+                if !ok { self?.say("\(name) has no New Window command") }
+                self?.refreshWindowsSoon()
+            }
+        }
+        collapseAfterChoice()
+    }
+
     // MARK: Side by side (rule 12)
 
     /// Other windows on this desktop, for "Side by side with…".
@@ -679,6 +700,7 @@ final class DockStore: ObservableObject {
 
     func click(_ r: AppRef, mods: NSEvent.ModifierFlags = []) {
         if mods.contains(.option) { return focusOn(r) }
+        if mods.contains(.command) { return newWindow(r) }
         // An app with one window here: its row stands for that window.
         if let w = soleWindow[r.key],
            minimizesOnClick(id: "w\(w.id)", showing: isShowing(windows: [w.id], pids: [w.pid], minimized: w.minimized)) {
@@ -1704,6 +1726,13 @@ final class DockStore: ObservableObject {
         DockLayout.rankLayouts(query: query, layouts: layoutEntries)
     }
 
+    /// 13a: windows here whose title has the search in it.
+    var windowResults: [WindowItem] {
+        let all = Array(allWindows.values.joined())
+        let ids = WindowSearch.rank(query: query, titles: all.map { (id: $0.id, title: $0.title) })
+        return ids.compactMap { id in all.first { $0.id == id } }
+    }
+
     var results: [AppRef] {
         let dock = allDockApps
         return DockLayout.rank(query: query, pool: dock + allOpenNotInDock + installed,
@@ -1711,7 +1740,7 @@ final class DockStore: ObservableObject {
     }
 
     func moveSelection(_ delta: Int) {
-        let n = layoutResults.count + results.count
+        let n = layoutResults.count + results.count + windowResults.count
         guard n > 0 else { return }
         selection = (selection + delta + n) % n
     }
@@ -1720,8 +1749,11 @@ final class DockStore: ObservableObject {
         let l = layoutResults
         if l.indices.contains(selection) { clickLayout(l[selection]); query = ""; return }
         let r = results
-        guard r.indices.contains(selection - l.count) else { return }
-        open(r[selection - l.count])
+        if r.indices.contains(selection - l.count) { return open(r[selection - l.count]) }
+        let w = windowResults
+        guard w.indices.contains(selection - l.count - r.count) else { return }
+        focus(w[selection - l.count - r.count])
+        query = ""
     }
 
     // MARK: App actions

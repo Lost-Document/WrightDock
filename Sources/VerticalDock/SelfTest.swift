@@ -78,6 +78,12 @@ enum SelfTest {
         let a = AppRef(path: "/Applications/A.app", name: "A"), b = AppRef(path: "/Applications/B.app", name: "B")
         c.expect(RowHold.shape([a]) != RowHold.shape([a, b]), "7a: an app starting adds an Open row")
 
+        // Rule 13: windows found by title.
+        let titles: [(id: CGWindowID, title: String)] = [(1, "Budget 2027.xlsx"), (2, "My budget notes"), (3, "Inbox"), (4, "Rebudgeting")]
+        c.equal(WindowSearch.rank(query: "budget", titles: titles), [1, 2, 4], "13a: word starts first, then anywhere")
+        c.equal(WindowSearch.rank(query: "b", titles: titles), [], "13a: one letter finds no windows (too many)")
+        c.equal(WindowSearch.rank(query: "zzz", titles: titles), [], "13a: no match, no windows")
+
         // Rule 9: one mark per row.
         c.equal(RowMark.app(running: false, front: false, everyWindowAway: false), .notRunning, "9a: not running")
         c.equal(RowMark.app(running: true, front: true, everyWindowAway: false), .front, "9a: in front")

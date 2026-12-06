@@ -237,6 +237,68 @@ enum Windows {
         return CGRect(origin: p, size: s)
     }
 
+    /// Rule 14a: presses the app's own ⌘N menu command (New Window, New
+    /// Document…). False if it has none. Blocks: off the main thread.
+    @discardableResult
+    static func newWindow(pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        func children(_ e: AXUIElement) -> [AXUIElement] {
+            var v: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success else { return [] }
+            return v as? [AXUIElement] ?? []
+        }
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success, let bar else { return false }
+        // Skip the Apple menu; the app's File menu comes next.
+        var items: [AXUIElement] = []
+        for top in children(bar as! AXUIElement).dropFirst().prefix(3) {
+            for menu in children(top) { items += children(menu) }
+        }
+        items = items.filter { bool($0, kAXEnabledAttribute) != false }
+        // ⌘N first; else one called New Window, New … Window or New Document.
+        let byKey = items.first {
+            string($0, kAXMenuItemCmdCharAttribute)?.uppercased() == "N" && number($0, kAXMenuItemCmdModifiersAttribute) == 0
+        }
+        let byName = items.first { item in
+            guard let t = string(item, kAXTitleAttribute) else { return false }
+            return (t.hasPrefix("New ") && t.hasSuffix(" Window")) || t == "New Window" || t.hasPrefix("New Document")
+        }
+        guard let item = byKey ?? byName else { return false }
+        return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+
+    /// Debug: the menu commands with a key, as "Menu: title ⌘char mods".
+    static func menuKeys(pid: pid_t) -> [String] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        func children(_ e: AXUIElement) -> [AXUIElement] {
+            var v: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success else { return [] }
+            return v as? [AXUIElement] ?? []
+        }
+        var bar: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar)
+        guard err == .success, let bar else { return ["no menu bar: \(err.rawValue)"] }
+        var out: [String] = []
+        for top in children(bar as! AXUIElement).prefix(3) {
+            for menu in children(top) {
+                for item in children(menu) {
+                    if let c = string(item, kAXMenuItemCmdCharAttribute) {
+                        out.append("\(string(top, kAXTitleAttribute) ?? "?"): \(string(item, kAXTitleAttribute) ?? "?") \(c) \(number(item, kAXMenuItemCmdModifiersAttribute) ?? -1)")
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private static func number(_ e: AXUIElement, _ attribute: String) -> Int? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success else { return nil }
+        return (v as? NSNumber)?.intValue
+    }
+
     static func isMinimized(_ w: AXUIElement) -> Bool { bool(w, kAXMinimizedAttribute) == true }
 
     /// Where the window is (screen coordinates, top left).
