@@ -228,6 +228,11 @@ final class DockPanelController {
         hover.onEnter = { [weak self] in self?.mouseEntered() }
         hover.onExit = { [weak self] in self?.mouseExited() }
         store.requestKey = { [weak self] in self?.panel.makeKeyAndOrderFront(nil) }
+        // Rule 7c: a click or key in the dock lets its answer show at once.
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] e in
+            if e.window === self?.panel || e.type == .keyDown { self?.store.noteInput() }
+            return e
+        }
         store.pointerIsInside = { [weak self] in self?.panel.frame.contains(NSEvent.mouseLocation) ?? false }
 
         store.$expanded.removeDuplicates().dropFirst()
@@ -510,6 +515,7 @@ final class DockPanelController {
     }
 
     private func mouseExited() {
+        store.landWaiting()
         pointerMoved()
     }
 

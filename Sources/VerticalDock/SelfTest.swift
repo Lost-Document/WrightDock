@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -20,6 +21,7 @@ enum SelfTest {
         snapGroups(&c)
         layouts(&c)
         ownership(&c)
+        rowHold(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -30,6 +32,30 @@ enum SelfTest {
         print("\(c.failures.count) of \(c.passed + c.failures.count) checks failed:")
         c.failures.forEach { print("  ✗ \($0)") }
         return 1
+    }
+
+    // MARK: docs/BEHAVIOUR.md rule 7
+
+    private static func rowHold(_ c: inout Checker) {
+        let el = AXUIElementCreateApplication(0)
+        func w(_ id: CGWindowID, minimized: Bool = false) -> WindowItem {
+            WindowItem(id: id, title: "w\(id)", minimized: minimized, pid: 0, element: el)
+        }
+        let before = ["mail": [w(1), w(2)]]
+        let opened = ["mail": [w(1), w(2), w(3)]]
+        let minimized = ["mail": [w(1), w(2, minimized: true)]]
+        // 7a: a window opening elsewhere changes the rows, so it waits.
+        c.expect(RowHold.holds(pointerInside: true, sinceInput: 30), "7a: pointer on the dock holds rows")
+        c.expect(RowHold.shape(before) != RowHold.shape(opened), "7a: a new window is a new row")
+        c.expect(RowHold.shape(["a": w(1)]) != RowHold.shape(["a": w(1), "b": w(2)]), "7a: a new sole window is a new row")
+        // 7b: a window minimized elsewhere only changes its mark.
+        c.expect(RowHold.shape(before) == RowHold.shape(minimized), "7b: minimizing keeps the rows")
+        c.expect(before != minimized, "7b: but the mark changes")
+        // 7c: right after a click in the dock, changes land at once.
+        c.expect(!RowHold.holds(pointerInside: true, sinceInput: 1), "7c: just clicked: changes land")
+        c.expect(!RowHold.holds(pointerInside: false, sinceInput: 30), "7a: pointer away: changes land")
+        let a = AppRef(path: "/Applications/A.app", name: "A"), b = AppRef(path: "/Applications/B.app", name: "B")
+        c.expect(RowHold.shape([a]) != RowHold.shape([a, b]), "7a: an app starting adds an Open row")
     }
 
     // MARK: docs/BEHAVIOUR.md rules 1 and 4

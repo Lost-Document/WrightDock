@@ -78,6 +78,10 @@ final class DebugChannel {
             else { return reply("no group card with \(p.count > 1 ? p[1] : "?")") }
             store.click(g)
             reply("clicked group \(g.id)")
+        case "pointer":
+            store.debugPointerInside = p.count > 1 && p[1] != "real" ? p[1] == "in" : nil
+            if store.debugPointerInside != true { store.landWaiting() }
+            reply("pointer \(store.debugPointerInside.map { $0 ? "in" : "out" } ?? "real")")
         case "desktop":
             store.toggleDesktop()
             reply("desktop toggled")

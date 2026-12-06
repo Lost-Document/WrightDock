@@ -129,7 +129,11 @@ final class DockStore: ObservableObject {
         let showing = expanded || Preferences.shared.docked == .icons
         if showing, liveRefresh == nil {
             liveRefresh = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reloadLayout() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.reloadLayout()
+                    if !self.rowsHeld { self.landWaiting() }
+                }
             }
         } else if !showing {
             liveRefresh?.invalidate()
@@ -390,6 +394,49 @@ final class DockStore: ObservableObject {
 
     /// Set by the panel controller: whether the pointer is over the dock.
     var pointerIsInside: (() -> Bool)?
+
+    // MARK: Rows stay put (rule 7)
+
+    /// Last click or key press in the dock.
+    private var lastInput = Date.distantPast
+    /// Changes to rows waiting for the pointer to leave, by what they change.
+    private var waiting: [String: () -> Void] = [:]
+    /// The Open section as last drawn.
+    private var shownOpen: [AppRef]?
+
+    /// Debug channel: pretend the pointer is on the dock.
+    var debugPointerInside: Bool?
+
+    private var rowsHeld: Bool {
+        RowHold.holds(pointerInside: debugPointerInside ?? pointerIsInside?() ?? false, sinceInput: Date().timeIntervalSince(lastInput))
+    }
+
+    /// A click or key press in the dock: what follows is its answer (7c).
+    func noteInput() {
+        lastInput = Date()
+        landWaiting()
+    }
+
+    /// Shows `value` now unless it would move rows while they're held.
+    private func show<T: Equatable, S: Equatable>(_ key: ReferenceWritableKeyPath<DockStore, T>, _ value: T,
+                                                  name: String, shape: (T) -> S) {
+        if rowsHeld && shape(self[keyPath: key]) != shape(value) {
+            waiting[name] = { [unowned self] in if self[keyPath: key] != value { self[keyPath: key] = value } }
+            return
+        }
+        waiting[name] = nil
+        if self[keyPath: key] != value { self[keyPath: key] = value }
+    }
+
+    /// The pointer left the dock (or you acted): everything waiting lands.
+    func landWaiting() {
+        let all = waiting.values
+        waiting = [:]
+        all.forEach { $0() }
+        let stale = shownOpen.map { RowHold.shape($0) != RowHold.shape(liveOpenNotInDock) } ?? false
+        shownOpen = nil
+        if stale { objectWillChange.send() }
+    }
 
     /// After opening something, the dock stays open while the pointer is
     /// still on it (you clicked). Chosen by keyboard, it gets out of the way.
@@ -764,6 +811,7 @@ final class DockStore: ObservableObject {
     /// Opens the app (or toggles the folder) that has this letter. False if none has it.
     func activateHint(_ ch: Character) -> Bool {
         guard let target = hints.first(where: { $0.value == ch })?.key else { return false }
+        noteInput()
         switch target {
         case .folder(let id):
             toggle(id)
@@ -829,7 +877,15 @@ final class DockStore: ObservableObject {
 
     /// The Open section: running apps that aren't pinned and have a window on
     /// this Space, plus the app in front. With one shared pinned list, all of them.
+    /// The Open section as drawn: held while the pointer is on the dock (7a).
     var openNotInDock: [AppRef] {
+        let live = liveOpenNotInDock
+        if rowsHeld, let shown = shownOpen, RowHold.shape(shown) != RowHold.shape(live) { return shown }
+        shownOpen = live
+        return live
+    }
+
+    private var liveOpenNotInDock: [AppRef] {
         let all = allOpenNotInDock.filter { !groupedKeys.contains($0.key) }
         guard layoutKey != "shared" else { return all }
         let withPIDs = all.compactMap { r in running[r.key].map { (app: r, pid: $0.processIdentifier) } }
@@ -1074,7 +1130,7 @@ final class DockStore: ObservableObject {
             let list = windows.compactMap { members[$0] }
             cards[id] = SnapGroup(members: list, minimized: list.allSatisfy { !snaps.isShowing($0.windowID) })
         }
-        if cards != layoutCards { layoutCards = cards }
+        show(\.layoutCards, cards, name: "cards", shape: RowHold.shape)
         // Each remembered group, drawn where it puts its windows.
         let loose = out.looseGroups.compactMap { id -> SnapGroup? in
             guard let k = out.kept.first(where: { $0.id == id }) else { return nil }
@@ -1085,8 +1141,8 @@ final class DockStore: ObservableObject {
             guard !list.isEmpty else { return nil }
             return SnapGroup(members: list, minimized: list.allSatisfy { !snaps.isShowing($0.windowID) }, key: k.id)
         }
-        if loose != looseGroups { looseGroups = loose }
-        if out.hiddenApps != groupedKeys { groupedKeys = out.hiddenApps }
+        show(\.looseGroups, loose, name: "groups", shape: RowHold.shape)
+        show(\.groupedKeys, out.hiddenApps, name: "grouped") { $0 }
         showFreeWindows()
     }
 
@@ -1108,6 +1164,7 @@ final class DockStore: ObservableObject {
         let watched = Set(keptGroups.flatMap(\.windows) + openLayouts.values.flatMap(\.windows))
         out += "\nnow: " + snaps.currentFrames.filter { watched.contains($0.key) }
             .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
+        out += "\nshown open: " + openNotInDock.map(\.name).joined(separator: ",") + "  waiting: " + waiting.keys.sorted().joined(separator: ",")
         out += "\nwindows: " + allWindows.map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")
         return out
     }
@@ -1123,8 +1180,8 @@ final class DockStore: ObservableObject {
             if free.count == 1 { sole[key] = free[0] }
             if !free.isEmpty, free.allSatisfy(\.minimized) { allMinimized.insert(key) }
         }
-        if lists != windowsByApp { windowsByApp = lists }
-        if sole != soleWindow { soleWindow = sole }
+        show(\.windowsByApp, lists, name: "windows", shape: RowHold.shape)
+        show(\.soleWindow, sole, name: "sole", shape: RowHold.shape)
         if allMinimized != allMinimizedKeys { allMinimizedKeys = allMinimized }
     }
 

@@ -10,6 +10,18 @@ Reach apps and windows by **reading and pressing keys**, not by recognising
 icons. Everything is a readable row, every row has a letter, and a click
 never surprises you.
 
+## Principles
+
+Every rule below fits these. A new idea that breaks one is talked through first.
+
+1. **Nothing moves unless you moved it.** Rows keep their place (rule 7).
+2. **Every action answers.** You see what a click did (rules 8, 9).
+3. **Everything can be undone.** What the dock does to your windows, it can
+   put back (rule 8).
+4. **Nothing is lost.** A window put away is still a row you can read.
+5. **One look tells you the state.** One mark per row (rule 9).
+6. **Keys do everything clicks do.** (2d)
+
 ## The things in the dock
 
 | Thing | What it is | Made by |
@@ -111,3 +123,34 @@ clicking either brings that one back.
 - 5b. Never while a mouse button is down, and never a window that is
   minimizing, coming back, or minimized.
 - 5c. An app that keeps moving its window back is left alone for a while.
+
+## Rule 7 — Rows stay put
+
+- 7a. While the pointer is on the dock, nothing happening elsewhere adds,
+  removes or reorders rows: a window opening or closing, an app starting or
+  quitting, a group forming or ending. Those changes wait, and land when
+  the pointer leaves.
+- 7b. Marks still change while you look (rule 9): a row's state isn't its
+  place.
+- 7c. What you do in the dock shows at once: for a few seconds after you
+  click or press a key there, changes land straight away.
+
+## Rule 8 — The answer line and Undo
+
+- 8a. An action that touches more than one window says what it did on a
+  line at the bottom of the dock for a few seconds: "6 windows put away",
+  "Work brought back", "Group put away".
+- 8b. The line offers Undo, and ⌘Z with the dock open does the same, for
+  the last such action: windows go back to where they were, minimized or
+  not, as before. Undo is offered only while nothing else has moved them.
+- 8c. Closing and quitting can't be undone, so they never say Undo.
+
+## Rule 9 — One mark per row
+
+- 9a. An app row: not running is dimmed with no bar. Running has a short
+  bar. In front has a tall bar and a light fill. Running with every window
+  put away (minimized or hidden) is dimmed with a short bar.
+- 9b. A window row: the window in front has a dot. A window put away
+  (minimized, or its app hidden) is dimmed with a dash. Otherwise plain.
+- 9c. A group or layout card: its windows out has the accent outline; put
+  away is faint.
