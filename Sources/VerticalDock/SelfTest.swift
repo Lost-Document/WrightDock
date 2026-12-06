@@ -56,6 +56,15 @@ enum SelfTest {
         c.expect(!RowHold.holds(pointerInside: false, sinceInput: 30), "7a: pointer away: changes land")
         let a = AppRef(path: "/Applications/A.app", name: "A"), b = AppRef(path: "/Applications/B.app", name: "B")
         c.expect(RowHold.shape([a]) != RowHold.shape([a, b]), "7a: an app starting adds an Open row")
+
+        // Rule 9: one mark per row.
+        c.equal(RowMark.app(running: false, front: false, everyWindowAway: false), .notRunning, "9a: not running")
+        c.equal(RowMark.app(running: true, front: true, everyWindowAway: false), .front, "9a: in front")
+        c.equal(RowMark.app(running: true, front: true, everyWindowAway: true), .away, "9a: every window put away wins")
+        c.equal(RowMark.app(running: true, front: false, everyWindowAway: false), .running, "9a: running")
+        c.equal(RowMark.window(minimized: false, hidden: true, front: true), .away, "9b: hidden app: put away")
+        c.equal(RowMark.window(minimized: true, hidden: false, front: true), .away, "9b: minimized is never in front")
+        c.equal(RowMark.window(minimized: false, hidden: false, front: true), .front, "9b: the window in front has the dot")
     }
 
     // MARK: docs/BEHAVIOUR.md rules 1 and 4

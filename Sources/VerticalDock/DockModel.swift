@@ -311,10 +311,21 @@ final class DockStore: ObservableObject {
     /// Apps with a window on the Space in front. Updated when the Space,
     /// the app in front, or the running apps change, and when the dock opens.
     @Published private(set) var onSpacePIDs: Set<pid_t> = []
+    /// The window in front of all others (rule 9b).
+    @Published private(set) var frontWindow: CGWindowID?
+
+    /// Put away: minimized, or its app hidden (rule 9).
+    func isAway(_ w: WindowItem) -> Bool {
+        w.minimized || NSRunningApplication(processIdentifier: w.pid)?.isHidden == true
+    }
 
     func refreshOnSpace() {
         let pids = Spaces.pidsWithWindowsOnScreen()
         if pids != onSpacePIDs { onSpacePIDs = pids }
+        // 9b: the window in front, for its dot.
+        let own = ProcessInfo.processInfo.processIdentifier
+        let front = Spaces.realWindows(Spaces.screenWindows()).first { $0.pid != own && $0.alpha > 0.01 }?.id
+        if front != frontWindow { frontWindow = front }
         refreshWindows()
     }
 
@@ -656,6 +667,9 @@ final class DockStore: ObservableObject {
             NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification,
             NSWorkspace.didActivateApplicationNotification,
+            // 9a: hiding an app puts its windows away.
+            NSWorkspace.didHideApplicationNotification,
+            NSWorkspace.didUnhideApplicationNotification,
         ]
         for name in names {
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -1219,7 +1233,7 @@ final class DockStore: ObservableObject {
             let free = list.filter { !ownedWindows.contains($0.id) }
             if free.count >= 2 { lists[key] = free }
             if free.count == 1 { sole[key] = free[0] }
-            if !free.isEmpty, free.allSatisfy(\.minimized) { allMinimized.insert(key) }
+            if !free.isEmpty, free.allSatisfy(isAway) { allMinimized.insert(key) }
         }
         show(\.windowsByApp, lists, name: "windows", shape: RowHold.shape)
         show(\.soleWindow, sole, name: "sole", shape: RowHold.shape)

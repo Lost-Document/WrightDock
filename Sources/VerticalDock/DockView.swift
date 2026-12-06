@@ -805,11 +805,14 @@ struct AppRow: View {
         let spot = store.dropSpot
         let below = entryID.map { spot == .after($0) } ?? false
         let belowFolder = isLastChild && parentID.map { spot == .after($0) } ?? false
+        // Rule 9a: one mark.
+        let mark = RowMark.app(running: running, front: store.isFront(ref),
+                               everyWindowAway: store.allMinimizedKeys.contains(ref.key) || store.running[ref.key]?.isHidden == true)
         RowLabel(
             name: ref.name,
             running: running,
-            front: store.isFront(ref),
-            dimmed: !running || store.allMinimizedKeys.contains(ref.key),
+            front: mark == .front,
+            dimmed: mark == .notRunning || mark == .away,
             icon: prefs.iconsShown ? store.icon(for: ref) : nil,
             showsIcon: prefs.iconsShown,
             indent: false,
@@ -1119,11 +1122,15 @@ struct WindowRow: View {
     }
 
     var body: some View {
+        // Rule 9b: one mark. In front: a dot. Put away: dimmed, with a dash.
+        let mark = RowMark.window(minimized: window.minimized, hidden: store.isAway(window) && !window.minimized,
+                                  front: store.frontWindow == window.id)
+        let away = mark == .away
+        let front = mark == .front
         HStack(spacing: 6) {
             Text(window.title)
-                .font(.system(size: prefs.textSize.font - 1))
-                // Minimized windows are greyed out, like apps that aren't running.
-                .foregroundStyle(hovering ? HierarchicalShapeStyle.primary : window.minimized ? .tertiary : .secondary)
+                .font(.system(size: prefs.textSize.font - 1, weight: front ? .medium : .regular))
+                .foregroundStyle(hovering || front ? HierarchicalShapeStyle.primary : away ? .tertiary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
@@ -1133,11 +1140,18 @@ struct WindowRow: View {
                     WindowButton(symbol: "minus", label: "Minimize") { store.minimize(window) }
                 }
                 WindowButton(symbol: "xmark", label: "Close") { store.close(window) }
-            } else if window.minimized {
+            } else if away {
                 Image(systemName: "minus")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                    .help("Minimized: click to bring it back")
+                    .help("Put away: click to bring it back")
+            }
+        }
+        .overlay(alignment: .leading) {
+            if front {
+                Circle().fill(Color.primary).frame(width: 5, height: 5)
+                    .offset(x: -10)
+                    .help("In front")
             }
         }
         .padding(.leading, leading)

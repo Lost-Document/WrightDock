@@ -1,6 +1,24 @@
 import CoreGraphics
 import Foundation
 
+/// Rule 9: the one mark a row has.
+enum RowMark: Equatable {
+    case notRunning, running, front, away, plain
+
+    /// 9a: an app row.
+    static func app(running: Bool, front: Bool, everyWindowAway: Bool) -> RowMark {
+        guard running else { return .notRunning }
+        if everyWindowAway { return .away }
+        return front ? .front : .running
+    }
+
+    /// 9b: a window row. Put away wins: a minimized window is never "in front".
+    static func window(minimized: Bool, hidden: Bool, front: Bool) -> RowMark {
+        if minimized || hidden { return .away }
+        return front ? .front : .plain
+    }
+}
+
 /// Rule 7: rows stay put while the pointer is on the dock. A change that
 /// would add, remove or reorder rows waits; one that only changes a mark
 /// (minimized, in front) shows at once. Pure, so the rule can be checked.
