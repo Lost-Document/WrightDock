@@ -85,6 +85,11 @@ final class DebugChannel {
         case "say":
             store.say(p.dropFirst().joined(separator: " "), undo: {})
             reply("said")
+        case "focus":
+            // focus <window id>
+            guard let w = id(1), let item = store.windowItem(w) else { return reply("no window \(p.count > 1 ? p[1] : "?")") }
+            store.focusOn(item)
+            reply("focus \(w)")
         case "back":
             let to = store.backTarget.map { "\($0.app) \($0.id)" } ?? "nowhere"
             store.goBack()

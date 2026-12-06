@@ -849,10 +849,11 @@ struct AppRow: View {
             hoverButtons: soleWindowButtons
         )
         .modifier(OptionalFrame(key: entryID.map { .row($0) }))
-        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.click(ref) })
+        .modifier(ClickOrDrag(payload: payload, title: ref.name) { store.click(ref, mods: NSEvent.modifierFlags) })
         .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: entryID.map { .before($0) } ?? .end))
         .contextMenu {
             Button(running ? "Show" : "Open") { store.open(ref) }
+            Button("Focus (⌥-click)") { store.focusOn(ref) }
             if running { Button("Quit") { store.quit(ref) } }
             Divider()
             Button("Show in Finder") { store.reveal(ref) }
@@ -910,7 +911,10 @@ struct SnapGroupCard: View {
                                          dimmed: group.minimized))
             )
             .contentShape(Rectangle())
-            .gesture(tap { if let layoutEntry { store.clickLayout(layoutEntry) } else { store.click(group) } })
+            .gesture(tap {
+                let mods = NSEvent.modifierFlags
+                if let layoutEntry { store.clickLayout(layoutEntry, mods: mods) } else { store.click(group, mods: mods) }
+            })
             .help("\(saved?.title ?? group.layout): \(group.names)")
             .accessibilityLabel("\(saved?.title ?? group.layout): \(group.names)")
 
@@ -927,7 +931,8 @@ struct SnapGroupCard: View {
                 )
                 .contentShape(Rectangle())
                 .gesture(tap {
-                    if let layoutEntry { store.clickLayout(layoutEntry, member: m) } else { store.click(group, member: m) }
+                    let mods = NSEvent.modifierFlags
+                    if let layoutEntry { store.clickLayout(layoutEntry, member: m, mods: mods) } else { store.click(group, member: m, mods: mods) }
                 })
                 .help(m.app.name)
             }
@@ -944,6 +949,7 @@ struct SnapGroupCard: View {
         .padding(.vertical, 2)
         .contextMenu {
             Button("Show together") { store.reveal(group) }
+            Button("Focus (⌥-click)") { if let layoutEntry { store.focusOn(layoutEntry) } else { store.focusOn(group) } }
             Button("Minimize together") { store.minimize(group) }
             Divider()
             if let similar {
@@ -1088,7 +1094,7 @@ struct LayoutRow: View {
                     glyph: AnyView(LayoutMap(frames: slots.map(\.frame), highlight: nil, dimmed: false))
                 )
                 .modifier(ClickOrDrag(payload: .entry(entry.id), title: entry.title) {
-                    store.clickLayout(entry)
+                    store.clickLayout(entry, mods: NSEvent.modifierFlags)
                     if inResults { store.query = "" }
                 })
                 .help(LayoutRow.apps(slots))
@@ -1099,6 +1105,7 @@ struct LayoutRow: View {
         .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .before(entry.id)))
         .contextMenu {
             Button("Open layout") { store.openLayout(entry) }
+            Button("Focus (⌥-click)") { store.focusOn(entry) }
             if let g = store.groupWithSameApps(as: entry), store.layoutShown(by: g)?.id != entry.id {
                 Button("Update to the current arrangement") { store.updateLayout(entry.id, from: g) }
             }
@@ -1191,8 +1198,15 @@ struct WindowRow: View {
         .onHover { hovering = $0 }
         // Press-and-release, so the first click counts (see DesktopFooter).
         .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.click(window) }
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.click(window, mods: NSEvent.modifierFlags) }
         })
+        .contextMenu {
+            Button("Show") { store.focus(window) }
+            Button("Focus (⌥-click)") { store.focusOn(window) }
+            Divider()
+            if !window.minimized { Button("Minimize") { store.minimize(window) } }
+            Button("Close") { store.close(window) }
+        }
         .help(window.title)
     }
 }

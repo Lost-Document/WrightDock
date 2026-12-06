@@ -407,6 +407,77 @@ final class DockStore: ObservableObject {
     /// Set by the panel controller: whether the pointer is over the dock.
     var pointerIsInside: (() -> Bool)?
 
+    // MARK: Focus (rule 11)
+
+    /// What's in focus now, and how to bring the others back.
+    private var focused: (id: String, bringBack: () -> Void)?
+
+    func windowItem(_ id: CGWindowID) -> WindowItem? { allWindows.values.joined().first { $0.id == id } }
+
+    func focusOn(_ w: WindowItem) {
+        focusOn(id: "w\(w.id)", name: w.title, keep: [w.id]) { [weak self] in self?.focus(w) }
+    }
+
+    func focusOn(_ r: AppRef) {
+        let keep = Set((allWindows[r.key] ?? []).map(\.id))
+        focusOn(id: "a\(r.key)", name: r.name, keep: keep) { [weak self] in self?.open(r) }
+    }
+
+    func focusOn(_ g: SnapGroup) {
+        focusOn(id: "g\(g.id)", name: g.names, keep: Set(g.members.map(\.windowID))) { [weak self] in self?.reveal(g) }
+    }
+
+    func focusOn(_ entry: DockEntry) {
+        // Its windows if it's open, else every window of its apps.
+        var keep = Set(layoutCards[entry.id]?.members.map(\.windowID) ?? [])
+        if keep.isEmpty, let slots = entry.layout?.slots {
+            for s in slots { keep.formUnion((allWindows[s.app.key] ?? []).map(\.id)) }
+        }
+        focusOn(id: "l\(entry.id)", name: entry.title, keep: keep) { [weak self] in self?.openLayout(entry) }
+    }
+
+    /// 11a: brings `bringOut` out, and puts every other window on this
+    /// desktop away. 11b: the same again brings them back.
+    private func focusOn(id: String, name: String, keep: Set<CGWindowID>, bringOut: @escaping () -> Void) {
+        noteInput()
+        if let f = focused, f.id == id {
+            focused = nil
+            f.bringBack()
+            say("Back from focus")
+            return
+        }
+        focused = nil
+        let own = ProcessInfo.processInfo.processIdentifier
+        let others = Spaces.realWindows(Spaces.screenWindows())
+            .filter { $0.pid != own && $0.alpha > 0.01 && !keep.contains($0.id) }
+        var pids: [pid_t] = []
+        for w in others where !pids.contains(w.pid) { pids.append(w.pid) }
+        let ids = Set(others.map(\.id))
+        holdArrangements()
+        DispatchQueue.global(qos: .userInteractive).async {
+            let perApp = Windows.eachAtOnce(pids) { Windows.minimizeAll(pid: $0, onScreen: ids) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                bringOut()
+                let n = perApp.joined().count
+                let back = {
+                    // Everything but the app that was in front at once, then
+                    // that one, so it lands on top again.
+                    let rest = Array(perApp.dropFirst())
+                    DispatchQueue.global(qos: .userInteractive).async {
+                        DispatchQueue.concurrentPerform(iterations: rest.count) { Windows.unminimize(rest[$0]) }
+                        if let first = perApp.first { Windows.unminimize(first) }
+                    }
+                }
+                self.focused = (id, back)
+                self.say(n == 0 ? "Focus on \(name)" : "Focus on \(name) · \(n) put away", undo: { [weak self] in
+                    self?.focused = nil
+                    back()
+                })
+            }
+        }
+    }
+
     // MARK: Back (rule 10)
 
     struct BackTarget: Equatable {
@@ -552,7 +623,8 @@ final class DockStore: ObservableObject {
 
     /// What a click on a row does: brings it forward, or, with "Click again
     /// to minimize" on and it already in front of everything, minimizes it.
-    func click(_ w: WindowItem) {
+    func click(_ w: WindowItem, mods: NSEvent.ModifierFlags = []) {
+        if mods.contains(.option) { return focusOn(w) }
         if minimizesOnClick(id: "w\(w.id)", showing: isShowing(windows: [w.id], pids: [w.pid], minimized: w.minimized)) {
             minimize(w)
         } else {
@@ -560,7 +632,8 @@ final class DockStore: ObservableObject {
         }
     }
 
-    func click(_ r: AppRef) {
+    func click(_ r: AppRef, mods: NSEvent.ModifierFlags = []) {
+        if mods.contains(.option) { return focusOn(r) }
         // An app with one window here: its row stands for that window.
         if let w = soleWindow[r.key],
            minimizesOnClick(id: "w\(w.id)", showing: isShowing(windows: [w.id], pids: [w.pid], minimized: w.minimized)) {
@@ -572,7 +645,8 @@ final class DockStore: ObservableObject {
 
     /// A click on a group's heading, or on one of its apps (which then gets
     /// the keyboard).
-    func click(_ g: SnapGroup, member: SnapGroup.Member? = nil) {
+    func click(_ g: SnapGroup, member: SnapGroup.Member? = nil, mods: NSEvent.ModifierFlags = []) {
+        if mods.contains(.option) { return focusOn(g) }
         let showing = isShowing(windows: g.members.map(\.windowID), pids: g.members.map(\.pid), minimized: g.minimized,
                                 frames: Dictionary(g.members.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a }))
         let alreadyFront = member.map { $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } ?? true
@@ -1347,7 +1421,8 @@ final class DockStore: ObservableObject {
     /// A click on a layout, its card or one of its windows: brings it back
     /// as it was (BEHAVIOUR.md 2c), or, already in front with "Click again
     /// to minimize" on, minimizes it (2b).
-    func clickLayout(_ entry: DockEntry, member: SnapGroup.Member? = nil) {
+    func clickLayout(_ entry: DockEntry, member: SnapGroup.Member? = nil, mods: NSEvent.ModifierFlags = []) {
+        if mods.contains(.option) { return focusOn(entry) }
         if let card = layoutCards[entry.id] {
             let showing = isShowing(windows: card.members.map(\.windowID), pids: card.members.map(\.pid), minimized: card.minimized,
                                     frames: openLayouts[entry.id]?.frames ?? [:])
