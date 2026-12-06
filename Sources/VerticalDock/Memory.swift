@@ -27,3 +27,53 @@ enum OwnSpots {
         }
     }
 }
+
+/// Rule 18d: how a window is recognised again: its app and title.
+struct Fingerprint: Codable, Equatable {
+    var app: String
+    var title: String
+}
+
+/// A window's own spot whose window is gone for now (its app quit, or the
+/// Mac restarted), kept for a week to be given to a window like it (18e).
+struct DormantSpot: Codable, Equatable {
+    var print: Fingerprint
+    var frame: CGRect
+    var seen: Date
+}
+
+/// What the dock remembers, as saved to disk (18d).
+struct MemoryFile: Codable {
+    struct Group: Codable { var id: String; var windows: [CGWindowID]; var frames: [String: CGRect] }
+    struct Open: Codable { var layout: UUID; var slots: [String: CGWindowID]; var frames: [String: CGRect] }
+
+    var windows: [String: Fingerprint] = [:]
+    var spots: [String: CGRect] = [:]
+    var dormant: [DormantSpot] = []
+    var groups: [Group] = []
+    var open: [Open] = []
+    /// Each layout's last arrangement, by slot (18c).
+    var layoutLast: [String: [String: CGRect]] = [:]
+    var later: [String: Date] = [:]
+}
+
+enum MemoryMatch {
+    /// How long memory of a window that's gone is kept (18e).
+    static let keepFor: TimeInterval = 7 * 24 * 3600
+
+    /// Saved windows that are still the same window: the id exists, and
+    /// belongs to the same app.
+    static func same(saved: [CGWindowID: Fingerprint], appNow: [CGWindowID: String]) -> Set<CGWindowID> {
+        Set(saved.compactMap { id, print in appNow[id] == print.app ? id : nil })
+    }
+
+    /// The dormant spot for a window like this one (same app and title), if any.
+    static func adopt(_ print: Fingerprint, from dormant: [DormantSpot]) -> Int? {
+        dormant.lastIndex { $0.print == print }
+    }
+
+    /// Drops what's been gone too long.
+    static func prune(_ dormant: [DormantSpot], now: Date) -> [DormantSpot] {
+        Array(dormant.filter { now.timeIntervalSince($0.seen) < keepFor }.suffix(500))
+    }
+}

@@ -52,6 +52,17 @@ enum SelfTest {
         c.equal(back.map(\.window), [1], "18b: closing sends it home; not one still in another arrangement, nor one with no spot")
         c.expect(OwnSpots.returning([1], spots: [1: home], current: [1: home], stillArranged: []).isEmpty,
                  "18b: already home: nothing moves")
+
+        // 18d: recognised again.
+        let mail = Fingerprint(app: "mail", title: "Inbox"), notes = Fingerprint(app: "notes", title: "Ideas")
+        c.equal(MemoryMatch.same(saved: [1: mail, 2: notes, 3: mail], appNow: [1: "mail", 2: "zen"]), [1],
+                "18d: same id and app is the same window; a reused id of another app isn't")
+        let now = Date()
+        let dormant = [DormantSpot(print: notes, frame: home, seen: now), DormantSpot(print: mail, frame: left, seen: now)]
+        c.equal(MemoryMatch.adopt(mail, from: dormant), 1, "18d: a window like a gone one gets its spot")
+        c.equal(MemoryMatch.adopt(Fingerprint(app: "mail", title: "Sent"), from: dormant), nil, "18d: only by app and title")
+        let old = DormantSpot(print: mail, frame: left, seen: now.addingTimeInterval(-8 * 24 * 3600))
+        c.equal(MemoryMatch.prune([old] + dormant, now: now), dormant, "18e: forgotten after a week")
     }
 
     // MARK: docs/BEHAVIOUR.md rule 15

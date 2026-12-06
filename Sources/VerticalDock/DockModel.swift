@@ -208,6 +208,7 @@ final class DockStore: ObservableObject {
         layoutsURL = dir.appendingPathComponent("dock-spaces.json")
         expanded = Preferences.shared.visibility == .full
         startTrail()
+        readMemory()
         offerLastSession()
         Preferences.shared.$docked.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.keepCurrent() }
@@ -355,6 +356,7 @@ final class DockStore: ObservableObject {
     func refreshWindows() {
         guard Preferences.shared.windowTitles, Windows.isAllowed else {
             allWindows = [:]
+            applyMemory()
             if !minimizedPIDs.isEmpty { minimizedPIDs = [] }
             showFreeWindows()
             return
@@ -389,6 +391,8 @@ final class DockStore: ObservableObject {
                 }
                 if minimizedHere != self.minimizedPIDs { self.minimizedPIDs = minimizedHere }
                 self.allWindows = found
+                self.noteFingerprints()
+                self.applyMemory()
                 // One window needs no list: the app row stands for it.
                 self.recompose()
             }
@@ -721,7 +725,7 @@ final class DockStore: ObservableObject {
                 guard !missing.isEmpty else { return }
                 let names = missing.map(\.title).joined(separator: ", ")
                 self.offer("Last time: \(names)", action: "Bring back", perform: { [weak self] in
-                    missing.forEach { self?.openLayout($0) }
+                    missing.forEach { self?.openLayout($0, asLastTime: true) }
                 }, dismissed: { [weak self] in
                     self?.sessionCarry = []
                 })
@@ -1454,8 +1458,131 @@ final class DockStore: ObservableObject {
 
     // MARK: Own spots (rule 18a, 18b)
 
-    /// Something to remember changed (18d).
-    private func memoryChanged() {}
+    // MARK: Memory on disk (rule 18c–18e)
+
+    private var memoryURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("VerticalDock/window-memory.json")
+    }
+    /// What was saved last time, until it's been matched to windows.
+    private var savedMemory: MemoryFile?
+    private var memoryLoaded = false
+    private var memorySaveSoon = false
+    private var lastMemoryData: Data?
+    /// How each window is recognised (its app and title), as last seen.
+    private var fingerprints: [CGWindowID: Fingerprint] = [:]
+    private var dormantSpots: [DormantSpot] = []
+    /// Each layout's last arrangement, by slot (18c).
+    private var layoutLast: [UUID: [Int: CGRect]] = [:]
+
+    /// Something to remember changed: saved a moment later (18d).
+    private func memoryChanged() {
+        guard memoryLoaded, !memorySaveSoon else { return }
+        memorySaveSoon = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.memorySaveSoon = false
+                self?.saveMemory()
+            }
+        }
+    }
+
+    private func readMemory() {
+        savedMemory = (try? Data(contentsOf: memoryURL)).flatMap { try? JSONDecoder().decode(MemoryFile.self, from: $0) }
+    }
+
+    /// Once windows are known: takes back what still matches (18d).
+    private func applyMemory() {
+        guard !memoryLoaded else { return }
+        memoryLoaded = true
+        guard let m = savedMemory else { return }
+        savedMemory = nil
+        var byPID: [pid_t: String] = [:]
+        for (key, app) in running { byPID[app.processIdentifier] = key }
+        var appNow: [CGWindowID: String] = [:]
+        for w in Spaces.screenWindows(onScreenOnly: false) { if let k = byPID[w.pid] { appNow[w.id] = k } }
+        let saved = Dictionary(m.windows.compactMap { k, v in CGWindowID(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
+        let same = MemoryMatch.same(saved: saved, appNow: appNow)
+        func ids<T>(_ d: [String: T]) -> [CGWindowID: T] {
+            Dictionary(d.compactMap { k, v in CGWindowID(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
+        }
+        let now = Date()
+        dormantSpots = MemoryMatch.prune(m.dormant, now: now)
+        var spots = ownSpots
+        for (w, frame) in ids(m.spots) {
+            if same.contains(w) { spots[w] = frame }
+            else if let print = saved[w] { dormantSpots.append(DormantSpot(print: print, frame: frame, seen: now)) }
+        }
+        ownSpots = spots
+        for g in m.groups where g.windows.allSatisfy(same.contains) && !keptGroups.contains(where: { $0.id == g.id }) {
+            keptGroups.append(Ownership.Kept(id: g.id, windows: g.windows, frames: ids(g.frames)))
+        }
+        for o in m.open where openLayouts[o.layout] == nil {
+            let slots = Dictionary(o.slots.compactMap { k, v in Int(k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a })
+            guard !slots.isEmpty, slots.values.allSatisfy(same.contains) else { continue }
+            openLayouts[o.layout] = Ownership.OpenLayout(id: o.layout, slots: slots, frames: ids(o.frames), since: now)
+        }
+        for (w, date) in ids(m.later) where same.contains(w) { laterWindows[w] = date }
+        for (k, v) in m.layoutLast {
+            guard let id = UUID(uuidString: k) else { continue }
+            layoutLast[id] = Dictionary(v.compactMap { s, f in Int(s).map { ($0, f) } }, uniquingKeysWith: { a, _ in a })
+        }
+        holdArrangements()
+    }
+
+    /// Learns how windows are recognised; a new window like a gone one gets
+    /// its spot (18d).
+    private func noteFingerprints() {
+        for (key, list) in allWindows {
+            for w in list {
+                let print = Fingerprint(app: key, title: w.title)
+                fingerprints[w.id] = print
+                if ownSpots[w.id] == nil, let i = MemoryMatch.adopt(print, from: dormantSpots) {
+                    ownSpots[w.id] = dormantSpots.remove(at: i).frame
+                }
+            }
+        }
+    }
+
+    private func saveMemory() {
+        let exists = Set(Spaces.screenWindows(onScreenOnly: false).map(\.id))
+        let now = Date()
+        // Spots of windows that are gone become dormant (18e).
+        var spots = ownSpots
+        for (w, frame) in ownSpots where !exists.contains(w) {
+            spots[w] = nil
+            if let print = fingerprints[w] { dormantSpots.append(DormantSpot(print: print, frame: frame, seen: now)) }
+        }
+        if spots != ownSpots { ownSpots = spots }
+        dormantSpots = MemoryMatch.prune(dormantSpots, now: now)
+        // Forget fingerprints of windows gone and no longer needed.
+        fingerprints = fingerprints.filter { exists.contains($0.key) }
+
+        func keys<T>(_ d: [CGWindowID: T]) -> [String: T] {
+            Dictionary(d.map { (String($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+        }
+        var m = MemoryFile()
+        m.spots = keys(spots)
+        m.dormant = dormantSpots
+        m.groups = keptGroups.map { .init(id: $0.id, windows: $0.windows, frames: keys($0.frames)) }
+        m.open = openLayouts.values.map { o in
+            .init(layout: o.id, slots: Dictionary(o.slots.map { (String($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }),
+                  frames: keys(o.frames))
+        }
+        m.layoutLast = Dictionary(layoutLast.map { id, slots in
+            (id.uuidString, Dictionary(slots.map { (String($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }))
+        }, uniquingKeysWith: { a, _ in a })
+        m.later = keys(laterWindows)
+        var used = Set(spots.keys).union(laterWindows.keys)
+        for g in keptGroups { used.formUnion(g.windows) }
+        for o in openLayouts.values { used.formUnion(o.windows) }
+        m.windows = keys(fingerprints.filter { used.contains($0.key) })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(m), data != lastMemoryData else { return }
+        lastMemoryData = data
+        try? data.write(to: memoryURL, options: .atomic)
+    }
 
     /// Each window's own spot.
     private(set) var ownSpots: [CGWindowID: CGRect] = [:] { didSet { memoryChanged() } }
@@ -1562,7 +1689,15 @@ final class DockStore: ObservableObject {
         }
 
         let out = Ownership.compose(input)
-        defer { learnOwnSpots() }
+        defer {
+            learnOwnSpots()
+            memoryChanged()
+        }
+        // 18c: each open layout's arrangement, by slot.
+        for o in out.open.values {
+            let bySlot = Dictionary(o.slots.compactMap { slot, w in o.frames[w].map { (slot, $0) } }, uniquingKeysWith: { a, _ in a })
+            if !bySlot.isEmpty, layoutLast[o.id] != bySlot { layoutLast[o.id] = bySlot }
+        }
         laterWindows = out.laterSince
         show(\.laterShelf, out.later.compactMap(windowItem), name: "later") { $0.map(\.id) }
         openLayouts = out.open
@@ -1653,7 +1788,7 @@ final class DockStore: ObservableObject {
     /// running are started, and running apps with no window are asked for
     /// one, as clicking them in the Dock would; their windows are placed as
     /// they appear, for up to ten seconds.
-    func openLayout(_ entry: DockEntry, focusing focus: pid_t? = nil) {
+    func openLayout(_ entry: DockEntry, focusing focus: pid_t? = nil, asLastTime: Bool = false) {
         guard let layout = entry.layout, !layout.slots.isEmpty else { return }
         pickedAt = Date()
         layoutRun += 1
@@ -1668,6 +1803,8 @@ final class DockStore: ObservableObject {
         var run = LayoutRun(layout: layout, area: Layouts.usableArea(), id: layoutRun, entryID: entry.id)
         run.started = started
         run.focus = focus
+        // 18c: as you last had it, not as saved.
+        if asLastTime { run.slotFrames = layoutLast[entry.id] ?? [:] }
         // Open already: its own windows, back where you last had them (4g).
         if let o = openLayouts[entry.id] {
             run.prefer = o.slots
@@ -1712,6 +1849,8 @@ final class DockStore: ObservableObject {
         /// Its windows as they were, for Undo (8b).
         let undo = UndoBox()
         var frames: [CGWindowID: CGRect] = [:]
+        /// Where each slot was last time (18c), when there's no frame by window.
+        var slotFrames: [Int: CGRect] = [:]
         /// The app to end up in front, if not the first slot's.
         var focus: pid_t?
         /// Apps started or asked for a window by this run.
@@ -1779,7 +1918,9 @@ final class DockStore: ObservableObject {
             let picked = preferred + Layouts.pick(slots, from: candidates, filled: filled).compactMap { i, c in
                 items[c.id].map { (slot: i, window: $0) }
             }
-            let target = { (slot: Int, w: WindowItem) in run.frames[w.id] ?? Layouts.place(slots[slot].frame, in: run.area) }
+            let target = { (slot: Int, w: WindowItem) in
+                run.frames[w.id] ?? run.slotFrames[slot] ?? Layouts.place(slots[slot].frame, in: run.area)
+            }
             // Minimized ones come back first: a window can't be moved while
             // it's drawn growing out of the Dock, so it's placed once it's out.
             for p in picked where !run.undo.has(p.window.id) {
