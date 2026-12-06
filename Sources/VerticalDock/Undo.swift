@@ -6,7 +6,12 @@ import ApplicationServices
 struct Answer: Equatable {
     let id: Int
     let text: String
-    let canUndo: Bool
+    /// The button's label: "Undo", or an offer's own ("Bring back").
+    var action: String? = nil
+    /// An offer stays until it's used or dismissed (16b).
+    var stays = false
+
+    var canUndo: Bool { action == "Undo" }
 }
 
 /// A window as it was before the dock moved it.

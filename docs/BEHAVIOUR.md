@@ -214,10 +214,12 @@ clicking either brings that one back.
 ## Rule 16 — Last session
 
 - 16a. The dock remembers which layouts were open, as you go.
+- 16a'. A change counts once it has lasted 10 seconds, so apps quitting one
+  by one as you log out don't count as closing layouts.
 - 16b. After the dock starts (a restart, or opening it again), if layouts
-  were open last time and aren't now, a row at the top offers "Bring back
-  Work, Email". One click opens them all; ✕ dismisses it. It goes away once
-  used or dismissed, and never comes back for that session.
+  were open last time and aren't now, the line beside the dock (rule 8d)
+  offers "Last time: Work, Email · Bring back". It stays until used or
+  dismissed with ✕, and no row moves for it. Bring back opens them all.
 
 ## Rule 17 — Counts
 

@@ -208,6 +208,7 @@ final class DockStore: ObservableObject {
         layoutsURL = dir.appendingPathComponent("dock-spaces.json")
         expanded = Preferences.shared.visibility == .full
         startTrail()
+        offerLastSession()
         Preferences.shared.$docked.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.keepCurrent() }
             .store(in: &bag)
@@ -643,7 +644,7 @@ final class DockStore: ObservableObject {
     func say(_ text: String, undo: (() -> Void)? = nil) {
         answers += 1
         let id = answers
-        answer = Answer(id: id, text: text, canUndo: undo != nil)
+        answer = Answer(id: id, text: text, action: undo == nil ? nil : "Undo")
         undoAction = undo
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTime) { [weak self] in
             MainActor.assumeIsolated {
@@ -652,6 +653,69 @@ final class DockStore: ObservableObject {
                 self.undoAction = nil
             }
         }
+    }
+
+    /// An offer on the line that stays until used or dismissed (16b).
+    func offer(_ text: String, action: String, perform: @escaping () -> Void, dismissed: @escaping () -> Void = {}) {
+        answers += 1
+        answer = Answer(id: answers, text: text, action: action, stays: true)
+        undoAction = { perform(); dismissed() }
+        dismissAction = dismissed
+    }
+    private var dismissAction: (() -> Void)?
+
+    /// ✕ on an offer.
+    func dismissAnswer() {
+        answer = nil
+        undoAction = nil
+        dismissAction?()
+        dismissAction = nil
+    }
+
+    // MARK: Last session (rule 16)
+
+    private static let sessionKey = "lastSessionLayouts"
+    /// Layouts open last time and not yet brought back or dismissed: kept
+    /// in what's saved until then.
+    private var sessionCarry: Set<UUID> = []
+    private var sessionReady = false
+    private var sessionSaved: Set<UUID> = []
+    private var sessionChange: (ids: Set<UUID>, since: Date)?
+    /// How long a change in what's open has to last before it's saved: on
+    /// logging out, apps quit one by one, and that isn't you closing layouts.
+    static let sessionSettle: TimeInterval = 10
+
+    /// 16b: shortly after starting, offer the layouts that were open last time.
+    private func offerLastSession() {
+        let saved = Set((UserDefaults.standard.stringArray(forKey: Self.sessionKey) ?? []).compactMap(UUID.init))
+        sessionSaved = saved
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let missing = self.layoutEntries.filter { saved.contains($0.id) && self.openLayouts[$0.id] == nil }
+                self.sessionCarry = Set(missing.map(\.id))
+                self.sessionReady = true
+                guard !missing.isEmpty else { return }
+                let names = missing.map(\.title).joined(separator: ", ")
+                self.offer("Last time: \(names)", action: "Bring back", perform: { [weak self] in
+                    missing.forEach { self?.openLayout($0) }
+                }, dismissed: { [weak self] in
+                    self?.sessionCarry = []
+                })
+            }
+        }
+    }
+
+    /// 16a: what's open, saved once it has settled.
+    private func noteSession() {
+        guard sessionReady else { return }
+        let ids = Set(openLayouts.keys).union(sessionCarry)
+        guard ids != sessionSaved else { sessionChange = nil; return }
+        if sessionChange?.ids != ids { sessionChange = (ids, Date()); return }
+        guard let c = sessionChange, Date().timeIntervalSince(c.since) >= Self.sessionSettle else { return }
+        UserDefaults.standard.set(ids.map(\.uuidString), forKey: Self.sessionKey)
+        sessionSaved = ids
+        sessionChange = nil
     }
 
     /// Undo on the line, or ⌘Z: puts back the last action, once.
@@ -1422,6 +1486,7 @@ final class DockStore: ObservableObject {
         laterWindows = out.laterSince
         show(\.laterShelf, out.later.compactMap(windowItem), name: "later") { $0.map(\.id) }
         openLayouts = out.open
+        noteSession()
         closedByHand = out.closedByHand
         keptGroups = out.kept
         ownedWindows = out.owned
@@ -1467,7 +1532,7 @@ final class DockStore: ObservableObject {
             .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
         out += "\nback: " + (backTarget.map { "\($0.app) \($0.id) \($0.title)" } ?? "-") + "  front: \(frontWindow ?? 0)"
         out += "\nlater: " + laterShelf.map { "\($0.id) \($0.title)" }.joined(separator: ", ")
-        out += "\nanswer: " + (answer.map { "\($0.text)\($0.canUndo ? " [Undo]" : "")" } ?? "-")
+        out += "\nanswer: " + (answer.map { "\($0.text)\($0.action.map { " [\($0)]" } ?? "")" } ?? "-")
         out += "\nshown open: " + openNotInDock.map(\.name).joined(separator: ",") + "  waiting: " + waiting.keys.sorted().joined(separator: ",")
         out += "\nwindows: " + allWindows.map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")
         return out

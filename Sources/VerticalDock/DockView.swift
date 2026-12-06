@@ -605,15 +605,15 @@ struct AnswerLine: View {
     @State private var last: Answer?
 
     var body: some View {
-        let answer = store.answer ?? last ?? Answer(id: 0, text: "", canUndo: false)
+        let answer = store.answer ?? last ?? Answer(id: 0, text: "")
         HStack(spacing: 10) {
             Text(answer.text)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
                 .frame(maxWidth: 260, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
-            if answer.canUndo {
-                Text("Undo")
+            if let action = answer.action {
+                Text(action)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .padding(.horizontal, 8)
@@ -624,12 +624,15 @@ struct AnswerLine: View {
                     .gesture(DragGesture(minimumDistance: 0).onEnded { v in
                         if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.undo() }
                     })
-                    .help("Put the windows back as they were (⌘Z)")
+                    .help(answer.canUndo ? "Put the windows back as they were (⌘Z)" : action)
                     .accessibilityAddTraits(.isButton)
+            }
+            if answer.stays {
+                WindowButton(symbol: "xmark", label: "Dismiss") { store.dismissAnswer() }
             }
         }
         .padding(.leading, 14)
-        .padding(.trailing, answer.canUndo ? 6 : 14)
+        .padding(.trailing, answer.action != nil ? 6 : 14)
         .frame(height: 32)
         .background(VisualEffectBackground(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
