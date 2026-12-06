@@ -144,7 +144,9 @@ clicking either brings that one back.
   while the dock has the keyboard: the windows go back to where they were,
   out or minimized as before, and the app that was in front is in front
   again. Show desktop's Undo is its other half (put away ↔ brought back).
-- 8d. The line floats over the bottom of the list: it never moves a row.
+- 8d. The line is its own small window just beside the dock, at its bottom
+  and a little apart from it: it never covers or moves a row, and still
+  shows when the dock closes after your click.
 - 8c. Closing and quitting can't be undone, so they never say Undo.
 
 ## Rule 9 — One mark per row

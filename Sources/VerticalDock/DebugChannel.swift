@@ -82,6 +82,9 @@ final class DebugChannel {
             store.debugPointerInside = p.count > 1 && p[1] != "real" ? p[1] == "in" : nil
             if store.debugPointerInside != true { store.landWaiting() }
             reply("pointer \(store.debugPointerInside.map { $0 ? "in" : "out" } ?? "real")")
+        case "say":
+            store.say(p.dropFirst().joined(separator: " "), undo: {})
+            reply("said")
         case "undo":
             let had = store.answer?.text ?? "nothing"
             store.undo()

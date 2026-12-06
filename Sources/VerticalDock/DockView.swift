@@ -106,14 +106,6 @@ struct DockView: View {
                     }
                 }
             }
-            // 8a: what was just done, over the bottom of the list, so no row moves.
-            .overlay(alignment: .bottom) {
-                if let answer = store.answer, !store.isSwitching, store.cardShown {
-                    AnswerLine(answer: answer)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .animation(.easeOut(duration: 0.15), value: store.answer)
             if !store.isSwitching { DesktopFooter() }
         }
         .frame(width: Self.cardWidth)
@@ -498,19 +490,22 @@ struct DesktopFooter: View {
     }
 }
 
-/// Rule 8: a short line saying what the dock just did, with Undo.
+/// Rule 8: a short line saying what the dock just did, with Undo. Shown in
+/// its own window beside the dock (`AnswerPanel`).
 struct AnswerLine: View {
     @EnvironmentObject var store: DockStore
-    let answer: Answer
     @State private var hovering = false
+    /// The last answer, kept while the window fades out.
+    @State private var last: Answer?
 
     var body: some View {
-        HStack(spacing: 8) {
+        let answer = store.answer ?? last ?? Answer(id: 0, text: "", canUndo: false)
+        HStack(spacing: 10) {
             Text(answer.text)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
+                .frame(maxWidth: 260, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
             if answer.canUndo {
                 Text("Undo")
                     .font(.system(size: 11, weight: .semibold))
@@ -527,13 +522,15 @@ struct AnswerLine: View {
                     .accessibilityAddTraits(.isButton)
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-        .padding(.horizontal, 8)
-        .padding(.bottom, 6)
+        .padding(.leading, 14)
+        .padding(.trailing, answer.canUndo ? 6 : 14)
+        .frame(height: 32)
+        .background(VisualEffectBackground(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .fixedSize()
+        .onChange(of: store.answer) { _, new in if let new { last = new } }
+        .onAppear { last = store.answer }
     }
 }
 

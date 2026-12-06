@@ -190,6 +190,7 @@ final class DockPanelController {
     private var bag = Set<AnyCancellable>()
     private var collapseWork: DispatchWorkItem?
     private var mouseInside = false
+    private var answers: AnswerPanel?
     private var menuOpen = false
     private var keyMonitor: Any?
     private var flagsMonitor: Any?
@@ -228,6 +229,14 @@ final class DockPanelController {
         hover.onEnter = { [weak self] in self?.mouseEntered() }
         hover.onExit = { [weak self] in self?.mouseExited() }
         store.requestKey = { [weak self] in self?.panel.makeKeyAndOrderFront(nil) }
+        answers = AnswerPanel(store: store) { [weak self] in
+            guard let self else { return .zero }
+            // The card's visible edge, not the window's invisible margin.
+            let f = self.panel.frame
+            let visible = self.store.cardShown ? DockView.edgeGap + DockView.cardWidth
+                : (Preferences.shared.docked == .icons ? DockView.edgeGap + Self.iconCardWidth : 0)
+            return NSRect(x: f.minX, y: f.minY, width: visible, height: f.height)
+        }
         // Rule 7c: a click or key in the dock lets its answer show at once.
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] e in
             if e.window === self?.panel || e.type == .keyDown { self?.store.noteInput() }
