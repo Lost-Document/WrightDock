@@ -769,6 +769,8 @@ struct RowLabel: View {
     var running = false
     var front = false
     var dimmed = false
+    /// Rule 17: the app's count, right after its name.
+    var badge: String? = nil
     var icon: NSImage? = nil
     var symbol: String? = nil
     var showsIcon = false
@@ -831,6 +833,18 @@ struct RowLabel: View {
                 }
                 .frame(width: size.icon, height: size.icon)
                 .opacity(dimmed ? 0.7 : 1)
+                // Docked as icons, the count sits on the icon's corner.
+                .overlay(alignment: .topTrailing) {
+                    if let badge, compact {
+                        Text(badge)
+                            .font(.system(size: 8, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3)
+                            .frame(minWidth: 12, minHeight: 12)
+                            .background(Capsule().fill(Color.red))
+                            .offset(x: 5, y: -4)
+                    }
+                }
             }
             nameText
                 .font(.system(size: header ? size.font - 2 : size.font, weight: header || front ? .medium : .regular))
@@ -839,6 +853,13 @@ struct RowLabel: View {
                 .truncationMode(.tail)
                 .layoutPriority(1) // the name first; trailing text gives way
                 .opacity(compact ? 0 : 1)
+            if let badge, !compact {
+                Text("· \(badge)")
+                    .font(.system(size: size.font - 1, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
             Spacer(minLength: 4)
             if compact {
                 EmptyView()
@@ -919,6 +940,7 @@ struct AppRow: View {
             running: running,
             front: mark == .front,
             dimmed: mark == .notRunning || mark == .away,
+            badge: store.badges[ref.key],
             icon: prefs.iconsShown ? store.icon(for: ref) : nil,
             showsIcon: prefs.iconsShown,
             indent: false,

@@ -224,6 +224,8 @@ clicking either brings that one back.
 ## Rule 17 — Counts
 
 - 17a. An app with a count on its macOS Dock icon (unread mail, messages)
-  shows it as text after its name: "Mail · 3". A dot-only badge shows "•".
+  shows it as text after its name: "Mail · 3". A badge without a number
+  shows "•". Docked as icons with names hidden, the count sits on the
+  icon's corner.
 - 17b. Counts are checked every few seconds; they're marks, not rows, so
   they change even while the pointer is on the dock (7b).

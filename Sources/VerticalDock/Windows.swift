@@ -293,6 +293,52 @@ enum Windows {
         return out
     }
 
+    /// Rule 17: the counts on the macOS Dock's icons ("3", or "•" for a
+    /// badge without a number), by app path. Blocks: off the main thread.
+    static func dockBadges() -> [String: String] {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return [:] }
+        let app = AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        func children(_ e: AXUIElement) -> [AXUIElement] {
+            var v: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success else { return [] }
+            return v as? [AXUIElement] ?? []
+        }
+        var out: [String: String] = [:]
+        for list in children(app) where string(list, kAXRoleAttribute) == (kAXListRole as String) {
+            for item in children(list) {
+                guard let label = string(item, "AXStatusLabel"), !label.isEmpty else { continue }
+                var v: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(item, kAXURLAttribute as CFString, &v) == .success,
+                      let url = v as? URL ?? (v as? NSURL) as URL? else { continue }
+                out[url.path] = label.allSatisfy(\.isNumber) ? label : (label.count <= 3 ? label : "•")
+            }
+        }
+        return out
+    }
+
+    /// Debug: what the macOS Dock lists.
+    static func dockItems() -> [String] {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return ["no Dock"] }
+        let app = AXUIElementCreateApplication(dock.processIdentifier)
+        func children(_ e: AXUIElement) -> [AXUIElement] {
+            var v: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success else { return [] }
+            return v as? [AXUIElement] ?? []
+        }
+        var out: [String] = []
+        for list in children(app) {
+            out.append("list role=\(string(list, kAXRoleAttribute) ?? "?") n=\(children(list).count)")
+            for item in children(list).prefix(40) {
+                var names: CFArray?
+                AXUIElementCopyAttributeNames(item, &names)
+                let has = (names as? [String])?.contains("AXStatusLabel") ?? false
+                out.append("  \(string(item, kAXTitleAttribute) ?? "?") status=\(string(item, "AXStatusLabel") ?? "-") hasAttr=\(has)")
+            }
+        }
+        return out
+    }
+
     private static func number(_ e: AXUIElement, _ attribute: String) -> Int? {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success else { return nil }

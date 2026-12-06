@@ -574,6 +574,26 @@ final class DockStore: ObservableObject {
         collapseAfterChoice()
     }
 
+    // MARK: Counts (rule 17)
+
+    /// The macOS Dock's counts, by app.
+    @Published private(set) var badges: [String: String] = [:]
+    private var readingBadges = false
+
+    private func refreshBadges() {
+        guard Windows.isAllowed, !readingBadges else { return }
+        readingBadges = true
+        DispatchQueue.global(qos: .utility).async {
+            let raw = Windows.dockBadges()
+            let found = Dictionary(raw.map { (pathKey($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.readingBadges = false
+                if found != self.badges { self.badges = found }
+            }
+        }
+    }
+
     // MARK: Back (rule 10)
 
     struct BackTarget: Equatable {
@@ -602,6 +622,7 @@ final class DockStore: ObservableObject {
         if front?.id != frontWindow { frontWindow = front?.id }
         trail.note(front: front?.id, at: Date())
         trailTicks += 1
+        if trailTicks % 6 == 3 { refreshBadges() }
         if trailTicks % 6 == 0 {
             let exists = Set(Spaces.screenWindows(onScreenOnly: false).map(\.id))
             trail.keep { exists.contains($0) }
@@ -1531,6 +1552,7 @@ final class DockStore: ObservableObject {
         out += "\nnow: " + snaps.currentFrames.filter { watched.contains($0.key) }
             .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
         out += "\nback: " + (backTarget.map { "\($0.app) \($0.id) \($0.title)" } ?? "-") + "  front: \(frontWindow ?? 0)"
+        out += "\nbadges: " + badges.map { "\(($0.key as NSString).lastPathComponent)=\($0.value)" }.sorted().joined(separator: " ")
         out += "\nlater: " + laterShelf.map { "\($0.id) \($0.title)" }.joined(separator: ", ")
         out += "\nanswer: " + (answer.map { "\($0.text)\($0.action.map { " [\($0)]" } ?? "")" } ?? "-")
         out += "\nshown open: " + openNotInDock.map(\.name).joined(separator: ",") + "  waiting: " + waiting.keys.sorted().joined(separator: ",")

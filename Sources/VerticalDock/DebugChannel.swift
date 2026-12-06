@@ -105,6 +105,8 @@ final class DebugChannel {
             let name = p.dropFirst().joined(separator: " ")
             guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name }) else { return reply("no app") }
             reply("MENU\n" + Windows.menuKeys(pid: app.processIdentifier).joined(separator: "\n"))
+        case "dock":
+            reply("DOCK\n" + Windows.dockItems().joined(separator: "\n"))
         case "search":
             store.query = p.dropFirst().joined(separator: " ")
             let found = store.windowResults.map(\.title)
