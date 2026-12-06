@@ -126,6 +126,10 @@ final class DebugChannel {
             guard let e = store.layoutEntries.first(where: { $0.title == name }) else { return reply("no layout \(name)") }
             store.closeLayout(e.id)
             reply("closed layout \(name)")
+        case "back":
+            let to = store.backTarget.map { "\($0.app) \($0.id)" } ?? "nowhere"
+            store.goBack()
+            reply("back to \(to)")
         case "undo":
             let had = store.answer?.text ?? "nothing"
             store.undo()
