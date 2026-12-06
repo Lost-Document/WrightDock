@@ -210,8 +210,8 @@ clicking either brings that one back.
   front, and it leaves the shelf. ✕ on its row brings it back too.
 - 15c. A window that comes back some other way (from the macOS Dock, its
   app) or is closed leaves the shelf by itself.
-- 15d. The shelf lasts while the app keeps running. It isn't kept across a
-  restart: the window it stood for would be gone.
+- 15d. The shelf is kept across a restart of the dock (18d). A window whose
+  app quits leaves it.
 - 15e. With nothing on it, the shelf isn't shown.
 
 ## Rule 16 — Last session
@@ -232,3 +232,25 @@ clicking either brings that one back.
   icon's corner.
 - 17b. Counts are checked every few seconds; they're marks, not rows, so
   they change even while the pointer is on the dock (7b).
+
+## Rule 18 — Window memory
+
+The dock remembers where things go as you use them, so you never set
+anything up twice.
+
+- 18a. **Each window has its own spot**: its size and place while it's in no
+  group or open layout, learned once it has settled (not moving, no mouse
+  button down, not just placed by the dock).
+- 18b. Choosing Close layout or Ungroup sends each of its windows back to its
+  own spot, unless it's in another arrangement right now (rule 1, hybrid).
+  A window you drag out yourself stays where you dropped it, and that
+  becomes its own spot.
+- 18c. An open layout's last arrangement (4d) is also kept per slot, not only
+  per window, so it still applies when its apps or the Mac restart: "Last
+  time · Bring back" (16b) brings layouts back as you last had them.
+- 18d. The dock's memory is saved as it changes and loaded when it starts:
+  remembered groups, open layouts and their last arrangement, each window's
+  own spot, and the Later shelf. A window is recognised again by its id,
+  else by its app and title.
+- 18e. What's remembered about windows that no longer exist is kept for a
+  week, for apps that restart, then forgotten.

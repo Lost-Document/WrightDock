@@ -116,6 +116,16 @@ final class DebugChannel {
             guard let w = id(1), let item = store.windowItem(w) else { return reply("no window") }
             if verb == "later" { store.putLater(item) } else { store.bringFromLater(item) }
             reply("\(verb) \(w)")
+        case "ungroup":
+            guard let w = id(1), let g = store.looseGroups.first(where: { $0.members.contains { $0.windowID == w } })
+            else { return reply("no group card with \(p.count > 1 ? p[1] : "?")") }
+            store.ungroup(g)
+            reply("ungrouped \(g.id)")
+        case "closelayout":
+            let name = p.dropFirst().joined(separator: " ")
+            guard let e = store.layoutEntries.first(where: { $0.title == name }) else { return reply("no layout \(name)") }
+            store.closeLayout(e.id)
+            reply("closed layout \(name)")
         case "back":
             let to = store.backTarget.map { "\($0.app) \($0.id)" } ?? "nowhere"
             store.goBack()

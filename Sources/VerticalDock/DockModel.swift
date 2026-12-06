@@ -1441,9 +1441,65 @@ final class DockStore: ObservableObject {
     /// Closes an open layout by hand (rule 4d); it stays closed while its
     /// windows are still arranged (4f).
     func closeLayout(_ id: UUID) {
+        let windows = openLayouts[id]?.windows ?? []
+        // Worked out before it closes: after, they'd look loose where they are.
+        var elsewhere = Set(keptGroups.flatMap(\.windows))
+        for (other, o) in openLayouts where other != id { elsewhere.formUnion(o.windows) }
+        let home = homeMoves(windows, elsewhere: elsewhere)
         openLayouts[id] = nil
         closedByHand.insert(id)
         recompose()
+        sendHome(home)
+    }
+
+    // MARK: Own spots (rule 18a, 18b)
+
+    /// Something to remember changed (18d).
+    private func memoryChanged() {}
+
+    /// Each window's own spot.
+    private(set) var ownSpots: [CGWindowID: CGRect] = [:] { didSet { memoryChanged() } }
+
+    /// Windows in an arrangement now: groups (remembered or just snapped),
+    /// open layouts, and the Later shelf.
+    private var arrangedWindows: Set<CGWindowID> {
+        var all = Set(keptGroups.flatMap(\.windows))
+        all.formUnion(openLayouts.values.flatMap(\.windows))
+        all.formUnion(snapGroups.flatMap { $0.members.map(\.windowID) })
+        all.formUnion(laterWindows.keys)
+        return all
+    }
+
+    private func learnOwnSpots() {
+        let holding = NSEvent.pressedMouseButtons != 0 || Date() < arrangementsHoldUntil
+        let learned = OwnSpots.learn(ownSpots, current: snaps.currentFrames, arranged: arrangedWindows,
+                                     settling: snaps.settling(), holding: holding)
+        if learned != ownSpots { ownSpots = learned }
+    }
+
+    /// 18b: where windows go when what they were in is closed, worked out
+    /// before it closes. `elsewhere`: windows in another arrangement. Holds
+    /// learning, so their place in the arrangement doesn't become their spot.
+    private func homeMoves(_ windows: [CGWindowID], elsewhere: Set<CGWindowID>) -> [(window: CGWindowID, frame: CGRect)] {
+        holdArrangements()
+        return OwnSpots.returning(windows, spots: ownSpots, current: snaps.currentFrames,
+                                  stillArranged: elsewhere.union(laterWindows.keys))
+    }
+
+    private func sendHome(_ moves: [(window: CGWindowID, frame: CGRect)]) {
+        guard !moves.isEmpty else { return }
+        let items = moves.compactMap { m in snaps.members([m.window]).first.map { (pid: $0.pid, id: m.window, frame: m.frame) } }
+        DispatchQueue.global(qos: .userInteractive).async {
+            let found = items.compactMap { i in
+                Windows.element(pid: i.pid, windowID: i.id).map { (pid: i.pid, window: $0, frame: i.frame) }
+            }
+            Windows.place(found)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for i in items { self.snaps.note(i.id, frame: i.frame) }
+                self.recheckGroupsSoon()
+            }
+        }
     }
 
     /// Works out where every window shows, through `Ownership.compose`, and
@@ -1506,6 +1562,7 @@ final class DockStore: ObservableObject {
         }
 
         let out = Ownership.compose(input)
+        defer { learnOwnSpots() }
         laterWindows = out.laterSince
         show(\.laterShelf, out.later.compactMap(windowItem), name: "later") { $0.map(\.id) }
         openLayouts = out.open
@@ -1555,6 +1612,7 @@ final class DockStore: ObservableObject {
             .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
         out += "\nback: " + (backTarget.map { "\($0.app) \($0.id) \($0.title)" } ?? "-") + "  front: \(frontWindow ?? 0)"
         out += "\nbadges: " + badges.map { "\(($0.key as NSString).lastPathComponent)=\($0.value)" }.sorted().joined(separator: " ")
+        out += "\nspots: " + ownSpots.map { "\($0.key)\(DebugChannel.r($0.value))" }.sorted().joined(separator: " ")
         out += "\nlater: " + laterShelf.map { "\($0.id) \($0.title)" }.joined(separator: ", ")
         out += "\nanswer: " + (answer.map { "\($0.text)\($0.action.map { " [\($0)]" } ?? "")" } ?? "-")
         out += "\nshown open: " + openNotInDock.map(\.name).joined(separator: ",") + "  waiting: " + waiting.keys.sorted().joined(separator: ",")
@@ -1826,9 +1884,13 @@ final class DockStore: ObservableObject {
     /// Splits a group by hand. It stays apart until its windows move apart.
     func ungroup(_ g: SnapGroup) {
         let ids = Set(g.members.map(\.windowID))
+        var elsewhere = Set(openLayouts.values.flatMap(\.windows))
+        for k in keptGroups where Set(k.windows) != ids && k.id != g.id { elsewhere.formUnion(k.windows) }
+        let home = homeMoves(g.members.map(\.windowID), elsewhere: elsewhere)
         keptGroups.removeAll { Set($0.windows) == ids || $0.id == g.id }
         snaps.ungroup(g)
         recompose()
+        sendHome(home)
     }
 
     // MARK: Installed apps and search

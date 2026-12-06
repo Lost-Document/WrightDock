@@ -24,6 +24,7 @@ enum SelfTest {
         rowHold(&c)
         trail(&c)
         laterShelf(&c)
+        ownSpots(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -34,6 +35,23 @@ enum SelfTest {
         print("\(c.failures.count) of \(c.passed + c.failures.count) checks failed:")
         c.failures.forEach { print("  ✗ \($0)") }
         return 1
+    }
+
+    // MARK: docs/BEHAVIOUR.md rule 18
+
+    private static func ownSpots(_ c: inout Checker) {
+        let home = CGRect(x: 300, y: 200, width: 800, height: 600)
+        let left = CGRect(x: 66, y: 30, width: 687, height: 870)
+        var spots = OwnSpots.learn([:], current: [1: home, 2: left], arranged: [2], settling: [], holding: false)
+        c.equal(spots, [1: home], "18a: a loose window's spot is learned; an arranged one's isn't")
+        spots = OwnSpots.learn(spots, current: [1: left], arranged: [], settling: [1], holding: false)
+        c.equal(spots[1], home, "18a: not while it's still moving")
+        spots = OwnSpots.learn(spots, current: [1: left], arranged: [], settling: [], holding: true)
+        c.equal(spots[1], home, "18a: not just after the dock placed it")
+        let back = OwnSpots.returning([1, 2, 3], spots: [1: home, 2: home], current: [1: left, 2: left], stillArranged: [2])
+        c.equal(back.map(\.window), [1], "18b: closing sends it home; not one still in another arrangement, nor one with no spot")
+        c.expect(OwnSpots.returning([1], spots: [1: home], current: [1: home], stillArranged: []).isEmpty,
+                 "18b: already home: nothing moves")
     }
 
     // MARK: docs/BEHAVIOUR.md rule 15
