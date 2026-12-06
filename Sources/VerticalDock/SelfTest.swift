@@ -25,6 +25,7 @@ enum SelfTest {
         trail(&c)
         laterShelf(&c)
         ownSpots(&c)
+        visiting(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -63,6 +64,32 @@ enum SelfTest {
         c.equal(MemoryMatch.adopt(Fingerprint(app: "mail", title: "Sent"), from: dormant), nil, "18d: only by app and title")
         let old = DormantSpot(print: mail, frame: left, seen: now.addingTimeInterval(-8 * 24 * 3600))
         c.equal(MemoryMatch.prune([old] + dormant, now: now), dormant, "18e: forgotten after a week")
+    }
+
+    // MARK: docs/BEHAVIOUR.md rule 2b', 3e (visiting)
+
+    private static func visiting(_ c: inout Checker) {
+        let now = Date()
+        let left = CGRect(x: 66, y: 30, width: 687, height: 870)
+        let right = CGRect(x: 753, y: 30, width: 687, height: 870)
+        let ownSpot = CGRect(x: 300, y: 200, width: 600, height: 500)
+        let dragged = CGRect(x: 900, y: 500, width: 600, height: 500)
+        var i = Ownership.Input()
+        i.appWindows = ["a": [1], "b": [2]]
+        i.appOf = [1: "a", 2: "b"]
+        i.exists = [1, 2]
+        i.here = [1, 2]
+        i.now = now
+        i.kept = [Ownership.Kept(id: "g", windows: [1, 2], frames: [1: left, 2: right], straySince: now.addingTimeInterval(-5))]
+        i.current = [1: ownSpot, 2: right]
+        i.visiting = [1: ownSpot]
+        var out = Ownership.compose(i)
+        c.equal(out.kept.map(\.id), ["g"], "3e: a window shown on its own by the dock keeps its group")
+        c.equal(out.visiting, [1: ownSpot], "3e: still visiting where the dock put it")
+        i.current[1] = dragged
+        out = Ownership.compose(i)
+        c.equal(out.visiting, [:], "3e: dragged elsewhere, it isn't visiting")
+        c.equal(out.kept.map(\.id), [], "3f: and, loose for long enough, its group ends")
     }
 
     // MARK: docs/BEHAVIOUR.md rule 15

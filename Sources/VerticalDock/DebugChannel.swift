@@ -116,6 +116,12 @@ final class DebugChannel {
             guard let w = id(1), let item = store.windowItem(w) else { return reply("no window") }
             if verb == "later" { store.putLater(item) } else { store.bringFromLater(item) }
             reply("\(verb) \(w)")
+        case "clickmember":
+            // clickmember <window id> : that window's row in its group card
+            guard let w = id(1), let g = store.looseGroups.first(where: { $0.members.contains { $0.windowID == w } }),
+                  let m = g.members.first(where: { $0.windowID == w }) else { return reply("no group card with \(p.count > 1 ? p[1] : "?")") }
+            store.click(g, member: m)
+            reply("clicked \(w) in \(g.id)")
         case "ungroup":
             guard let w = id(1), let g = store.looseGroups.first(where: { $0.members.contains { $0.windowID == w } })
             else { return reply("no group card with \(p.count > 1 ? p[1] : "?")") }

@@ -14,6 +14,9 @@ enum DockedStyle: String, CaseIterable { case off, full, icons }
 /// How tall the dock is.
 enum DockHeight: String, CaseIterable { case fit, full }
 
+/// What a click on one window in a group or layout card does (BEHAVIOUR.md 2b').
+enum MemberClick: String, CaseIterable { case whole, inPlace, onOwn }
+
 /// Which keys open the app switcher, if any.
 enum SwitcherShortcut: String, CaseIterable {
     case off, optionTab, commandTab
@@ -80,6 +83,11 @@ final class Preferences: ObservableObject {
         static let clickToMinimize = "clickToMinimize"
         static let offerUndo = "offerUndo"
         static let showBack = "showBack"
+        static let memberClick = "memberClick"
+    }
+
+    @Published var memberClick: MemberClick {
+        didSet { UserDefaults.standard.set(memberClick.rawValue, forKey: Key.memberClick) }
     }
 
     /// A Back row at the top of the dock and ⌥` (BEHAVIOUR.md rule 10).
@@ -205,6 +213,7 @@ final class Preferences: ObservableObject {
         clickToMinimize = d.bool(forKey: Key.clickToMinimize)
         offerUndo = d.bool(forKey: Key.offerUndo)
         showBack = d.bool(forKey: Key.showBack)
+        memberClick = MemberClick(rawValue: d.string(forKey: Key.memberClick) ?? "") ?? .whole
     }
 }
 
@@ -306,6 +315,12 @@ struct PreferencesView: View {
                     Text("Click again to minimize")
                     Text("Clicking a window, a group, or an app with one window that's already in front minimizes it, as on Windows.")
                 }
+                Picker("Clicking a window in a group or layout", selection: $prefs.memberClick) {
+                    Text("Brings back the whole arrangement").tag(MemberClick.whole)
+                    Text("Shows just that window, in its place").tag(MemberClick.inPlace)
+                    Text("Shows just that window, where it was on its own").tag(MemberClick.onOwn)
+                }
+                .pickerStyle(.radioGroup)
                 Toggle(isOn: $prefs.showBack) {
                     Text("Back")
                     Text("A row at the top of the dock, and ⌥`, take you back to the window you were in before. Pressing again flips back.")

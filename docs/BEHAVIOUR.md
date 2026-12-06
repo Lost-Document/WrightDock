@@ -60,6 +60,15 @@ clicking either brings that one back.
   back to where it had them, and come forward together; the one you clicked
   ends up in front. Switching between two arrangements that share windows
   is just clicking one, then the other.
+- 2b'. A click on **one window** in a group or layout card does what the
+  setting **Clicking a window in a group** says:
+  - *Whole arrangement* (default): as 2b, with that window in front.
+  - *Just that window, in its place*: only it comes out, to where the
+    arrangement has it, and comes forward. The others stay as they are,
+    minimized or not.
+  - *Just that window, on its own*: only it comes out, to its own spot (18a)
+    if it has one, else to its place in the arrangement.
+  The card's heading always brings back the whole arrangement.
 - 2c. With "Click again to minimize" on, a click on something already in
   front minimizes the same windows.
 - 2d. A letter key or Return in search does the same as a click.
@@ -84,7 +93,10 @@ clicking either brings that one back.
   (resizing at the seam). A third window snapping on makes it bigger.
 - 3e. A group stays while each of its windows is **accounted for**: where
   the group put it (even covered by another window), minimized or hidden,
-  or snapped into another arrangement right now.
+  snapped into another arrangement right now, or **visiting**: shown on its
+  own by the dock (2b') and still where the dock put it. A visiting window
+  goes back into place when its arrangement is brought back; dragged
+  elsewhere, it isn't visiting any more.
 - 3f. A group ends when one of its windows is closed, or is left somewhere
   loose (not where the group had it, and not snapped into anything) for
   1.5 seconds, or you choose Ungroup. The wait lets a tool that resizes two

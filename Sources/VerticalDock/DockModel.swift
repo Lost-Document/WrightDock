@@ -840,6 +840,11 @@ final class DockStore: ObservableObject {
     /// the keyboard).
     func click(_ g: SnapGroup, member: SnapGroup.Member? = nil, mods: NSEvent.ModifierFlags = []) {
         if mods.contains(.option) { return focusOn(g) }
+        // 2b': one window on its own, if that's the setting.
+        if let member, Preferences.shared.memberClick != .whole {
+            let place = keptGroups.first { $0.id == g.id }?.frames[member.windowID] ?? member.frame
+            return showOne(member, place: place)
+        }
         let showing = isShowing(windows: g.members.map(\.windowID), pids: g.members.map(\.pid), minimized: g.minimized,
                                 frames: Dictionary(g.members.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a }))
         let alreadyFront = member.map { $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } ?? true
@@ -1349,6 +1354,7 @@ final class DockStore: ObservableObject {
         // Back as it was (BEHAVIOUR.md 2b): out of the Dock, back in place, forward.
         holdArrangements()
         let members = g.members
+        for m in members { visiting[m.windowID] = nil }
         let box = UndoBox()
         if members.count > 1 { say("\(layoutEntries.first { layoutCards[$0.id]?.id == g.id }?.title ?? g.names) brought back", undo: box.restore) }
         let away = Set(members.filter { !snaps.isShowing($0.windowID) }.map(\.windowID))
@@ -1460,6 +1466,54 @@ final class DockStore: ObservableObject {
         closedByHand.insert(id)
         recompose()
         sendHome(home)
+    }
+
+    // MARK: One window on its own (2b', 3e)
+
+    /// Windows shown on their own by the dock, and where it put them.
+    private var visiting: [CGWindowID: CGRect] = [:]
+    /// When each started: on its way there, it isn't where the dock put it yet.
+    private var visitingSince: [CGWindowID: Date] = [:]
+
+    /// 2b': only this window comes out and forward: to its place in the
+    /// arrangement, or to its own spot (then it's visiting, 3e).
+    private func showOne(_ m: SnapGroup.Member, place: CGRect) {
+        noteInput()
+        pickedAt = Date()
+        let id = m.windowID
+        let onOwn = Preferences.shared.memberClick == .onOwn
+        let target = onOwn ? (ownSpots[id] ?? place) : place
+        let away = !snaps.isShowing(id)
+        // Already in front, there: "Click again to minimize" minimizes just it.
+        if minimizesOnClick(id: "w\(id)", showing: isShowing(windows: [id], pids: [m.pid], minimized: away, frames: [id: target])) {
+            if let w = windowItem(id) { minimize(w) }
+            return
+        }
+        if target != place {
+            visiting[id] = target
+            visitingSince[id] = Date()
+        } else {
+            visiting[id] = nil
+        }
+        holdArrangements()
+        DispatchQueue.global(qos: .userInteractive).async {
+            guard let e = Windows.element(pid: m.pid, windowID: id) else { return }
+            if Windows.isMinimized(e) {
+                Windows.setMinimized(e, false)
+                Thread.sleep(forTimeInterval: 0.45)
+            }
+            if target.width > 0 { Windows.place([(pid: m.pid, window: e, frame: target)]) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if target.width > 0 { self.snaps.note(id, frame: target) }
+                self.holdArrangements()
+                Windows.raise(e)
+                Windows.bringForward(pid: m.pid) { Windows.raise(e) }
+                self.recheckGroupsSoon()
+                self.refreshWindowsSoon()
+            }
+        }
+        collapseAfterChoice()
     }
 
     // MARK: Own spots (rule 18a, 18b)
@@ -1679,6 +1733,7 @@ final class DockStore: ObservableObject {
         input.here = Set(members.keys.filter(snaps.isOnThisSpace))
         input.away = Set(members.keys.filter { !snaps.isShowing($0) })
 
+        input.visiting = visiting
         // 15: the Later shelf's windows: whose, whether still there, whether away.
         input.later = laterWindows
         if !laterWindows.isEmpty {
@@ -1705,6 +1760,13 @@ final class DockStore: ObservableObject {
             if !bySlot.isEmpty, layoutLast[o.id] != bySlot { layoutLast[o.id] = bySlot }
         }
         laterWindows = out.laterSince
+        // A window still on its way stays visiting for a few seconds (3e).
+        var stillVisiting = out.visiting
+        for (w, since) in visitingSince {
+            if Date().timeIntervalSince(since) < 3, let spot = visiting[w] { stillVisiting[w] = spot }
+            else { visitingSince[w] = nil }
+        }
+        visiting = stillVisiting
         show(\.laterShelf, out.later.compactMap(windowItem), name: "later") { $0.map(\.id) }
         openLayouts = out.open
         noteSession()
@@ -1813,6 +1875,7 @@ final class DockStore: ObservableObject {
         if asLastTime { run.slotFrames = layoutLast[entry.id] ?? [:] }
         // Open already: its own windows, back where you last had them (4g).
         if let o = openLayouts[entry.id] {
+            for w in o.windows { visiting[w] = nil }
             run.prefer = o.slots
             run.frames = o.frames
         }
@@ -1827,6 +1890,10 @@ final class DockStore: ObservableObject {
     /// to minimize" on, minimizes it (2b).
     func clickLayout(_ entry: DockEntry, member: SnapGroup.Member? = nil, mods: NSEvent.ModifierFlags = []) {
         if mods.contains(.option) { return focusOn(entry) }
+        if let member, Preferences.shared.memberClick != .whole {
+            let place = openLayouts[entry.id]?.frames[member.windowID] ?? member.frame
+            return showOne(member, place: place)
+        }
         if let card = layoutCards[entry.id] {
             let showing = isShowing(windows: card.members.map(\.windowID), pids: card.members.map(\.pid), minimized: card.minimized,
                                     frames: openLayouts[entry.id]?.frames ?? [:])

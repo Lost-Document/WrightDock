@@ -66,6 +66,8 @@ enum Ownership {
         var away: Set<CGWindowID> = []
         /// Moved a moment ago: what's snapped hasn't caught up with them.
         var settling: Set<CGWindowID> = []
+        /// Windows the dock showed on their own, and where it put them (2b', 3e).
+        var visiting: [CGWindowID: CGRect] = [:]
         /// Windows put on the Later shelf, and when (rule 15).
         var later: [CGWindowID: Date] = [:]
         /// Nothing ends before this (4g), nor while a mouse button is down.
@@ -87,6 +89,8 @@ enum Ownership {
         var open: [UUID: OpenLayout] = [:]
         var closedByHand: Set<UUID> = []
         var kept: [Kept] = []
+        /// Still visiting: not moved since the dock put them there (3e).
+        var visiting: [CGWindowID: CGRect] = [:]
         /// Still on the Later shelf, oldest first (15).
         var later: [CGWindowID] = []
         var laterSince: [CGWindowID: Date] = [:]
@@ -123,10 +127,15 @@ enum Ownership {
                 && Snap.clusters(frames).contains { Set($0) == Set(s.windows) }
         }
 
-        /// 3e: where the arrangement put it, put away, elsewhere, or snapped into something.
+        // 3e: visiting while still where the dock put it (or minimized there).
+        for (w, spot) in input.visiting {
+            if input.away.contains(w) || input.current[w].map({ near($0, spot) }) ?? true { out.visiting[w] = spot }
+        }
+
+        /// 3e: where the arrangement put it, put away, elsewhere, snapped into something, or visiting.
         func accountedFor(_ w: CGWindowID, _ frames: [CGWindowID: CGRect]) -> Bool {
             if !input.here.contains(w) || input.away.contains(w) || snappedWindows.contains(w)
-                || input.settling.contains(w) { return true }
+                || input.settling.contains(w) || out.visiting[w] != nil { return true }
             guard let now = input.current[w], let then = frames[w] else { return true }
             return near(now, then)
         }
