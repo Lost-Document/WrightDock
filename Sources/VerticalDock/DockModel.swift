@@ -663,6 +663,8 @@ final class DockStore: ObservableObject {
 
     /// Says what was just done; with `undo`, offers to put it back (8a, 8b).
     func say(_ text: String, undo: (() -> Void)? = nil) {
+        // 8e: what the dock did to your windows is said only with Offer Undo on.
+        if undo != nil && !Preferences.shared.offerUndo { return }
         answers += 1
         let id = answers
         answer = Answer(id: id, text: text, action: undo == nil ? nil : "Undo")

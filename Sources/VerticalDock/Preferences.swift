@@ -78,6 +78,13 @@ final class Preferences: ObservableObject {
         static let docked = "docked"
         static let snapGroups = "snapGroups"
         static let clickToMinimize = "clickToMinimize"
+        static let offerUndo = "offerUndo"
+    }
+
+    /// After the dock moves or puts away several windows, say so beside it
+    /// with Undo (BEHAVIOUR.md rule 8). Off by default.
+    @Published var offerUndo: Bool {
+        didSet { UserDefaults.standard.set(offerUndo, forKey: Key.offerUndo) }
     }
 
     /// Keeps a strip of the screen for the dock. Moving windows out of it
@@ -189,6 +196,7 @@ final class Preferences: ObservableObject {
         docked = DockedStyle(rawValue: d.string(forKey: Key.docked) ?? "") ?? .off
         snapGroups = d.object(forKey: Key.snapGroups) as? Bool ?? true
         clickToMinimize = d.bool(forKey: Key.clickToMinimize)
+        offerUndo = d.bool(forKey: Key.offerUndo)
     }
 }
 
@@ -289,6 +297,10 @@ struct PreferencesView: View {
                 Toggle(isOn: $prefs.clickToMinimize) {
                     Text("Click again to minimize")
                     Text("Clicking a window, a group, or an app with one window that's already in front minimizes it, as on Windows.")
+                }
+                Toggle(isOn: $prefs.offerUndo) {
+                    Text("Offer Undo")
+                    Text("After the dock moves or puts away several windows, a short line beside it says what it did, with Undo (⌘Z).")
                 }
                 if prefs.windowTitles || prefs.snapGroups || prefs.clickToMinimize {
                     LabeledContent("Accessibility") {

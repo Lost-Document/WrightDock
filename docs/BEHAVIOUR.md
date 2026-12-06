@@ -16,8 +16,8 @@ Every rule below fits these. A new idea that breaks one is talked through first.
 
 1. **Nothing moves unless you moved it.** Rows keep their place (rule 7).
 2. **Every action answers.** You see what a click did (rules 8, 9).
-3. **Everything can be undone.** What the dock does to your windows, it can
-   put back (rule 8).
+3. **Everything can be undone, if you want it.** With Offer Undo on, what
+   the dock does to your windows it can put back (rule 8).
 4. **Nothing is lost.** A window put away is still a row you can read.
 5. **One look tells you the state.** One mark per row (rule 9).
 6. **Keys do everything clicks do.** (2d)
@@ -148,6 +148,9 @@ clicking either brings that one back.
   and a little apart from it: it never covers or moves a row, and still
   shows when the dock closes after your click.
 - 8c. Closing and quitting can't be undone, so they never say Undo.
+- 8e. All of this is a setting, **Offer Undo**, off by default. Off, nothing
+  is said after the dock moves your windows, and ⌘Z does nothing. Other
+  notes (an app with no New Window command, the "Last time" offer) still show.
 
 ## Rule 9 — One mark per row
 
