@@ -79,6 +79,13 @@ final class Preferences: ObservableObject {
         static let snapGroups = "snapGroups"
         static let clickToMinimize = "clickToMinimize"
         static let offerUndo = "offerUndo"
+        static let showBack = "showBack"
+    }
+
+    /// A Back row at the top of the dock and ⌥` (BEHAVIOUR.md rule 10).
+    /// Off by default.
+    @Published var showBack: Bool {
+        didSet { UserDefaults.standard.set(showBack, forKey: Key.showBack) }
     }
 
     /// After the dock moves or puts away several windows, say so beside it
@@ -197,6 +204,7 @@ final class Preferences: ObservableObject {
         snapGroups = d.object(forKey: Key.snapGroups) as? Bool ?? true
         clickToMinimize = d.bool(forKey: Key.clickToMinimize)
         offerUndo = d.bool(forKey: Key.offerUndo)
+        showBack = d.bool(forKey: Key.showBack)
     }
 }
 
@@ -297,6 +305,10 @@ struct PreferencesView: View {
                 Toggle(isOn: $prefs.clickToMinimize) {
                     Text("Click again to minimize")
                     Text("Clicking a window, a group, or an app with one window that's already in front minimizes it, as on Windows.")
+                }
+                Toggle(isOn: $prefs.showBack) {
+                    Text("Back")
+                    Text("A row at the top of the dock, and ⌥`, take you back to the window you were in before. Pressing again flips back.")
                 }
                 Toggle(isOn: $prefs.offerUndo) {
                     Text("Offer Undo")

@@ -164,6 +164,9 @@ clicking either brings that one back.
 
 ## Rule 10 — Back
 
+- 10d. A setting, **Back**, off by default. Off, there's no Back row and ⌥\`
+  types as usual.
+
 - 10a. The dock remembers the windows you've been in on this desktop, most
   recent first. A window counts once it has been in front for a second, so
   passing through one on the way somewhere doesn't.

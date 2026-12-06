@@ -624,6 +624,12 @@ final class DockStore: ObservableObject {
         let showing = Spaces.realWindows(Spaces.screenWindows()).filter { $0.pid != own && $0.alpha > 0.01 }
         let front = showing.first
         if front?.id != frontWindow { frontWindow = front?.id }
+        guard Preferences.shared.showBack else {
+            if backTarget != nil { backTarget = nil }
+            if trailTicks % 6 == 3 { refreshBadges() }
+            trailTicks += 1
+            return
+        }
         trail.note(front: front?.id, at: Date())
         trailTicks += 1
         if trailTicks % 6 == 3 { refreshBadges() }

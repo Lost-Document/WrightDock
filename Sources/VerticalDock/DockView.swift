@@ -263,7 +263,7 @@ struct DockView: View {
 
     @ViewBuilder private var dockList: some View {
         spacesRow
-        BackRow()
+        if prefs.showBack { BackRow() }
         let active = store.layoutCards
         let loose = store.looseGroups
         if !loose.isEmpty {

@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var termSource: DispatchSourceSignal?
     private let reserver = SpaceReserver()
     private var dockedWatch: Any?
+    private var backWatch: Any?
+    private var backHotKey: UInt32?
     private var textSizeWatch: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -23,10 +25,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { [weak self] in
             self?.controller.toggleSearch()
         }
-        // Rule 10b: back to the window you were in before.
-        HotKeys.shared.register(keyCode: UInt32(kVK_ANSI_Grave), modifiers: UInt32(optionKey)) { [weak self] in
-            self?.store.goBack()
+        // Rule 10b: back to the window you were in before, only with Back on,
+        // so ⌥` otherwise types as usual.
+        func backKey(_ on: Bool) {
+            if on, backHotKey == nil {
+                backHotKey = HotKeys.shared.register(keyCode: UInt32(kVK_ANSI_Grave), modifiers: UInt32(optionKey)) { [weak self] in
+                    self?.store.goBack()
+                }
+            } else if !on, let id = backHotKey {
+                HotKeys.shared.unregister(id)
+                backHotKey = nil
+            }
         }
+        backKey(Preferences.shared.showBack)
+        backWatch = Preferences.shared.$showBack.dropFirst().sink { backKey($0) }
         settings.showSetup = { [weak self] in self?.setup.show() }
         store.openSettings = { [weak self] in self?.settings.show() }
         // Accessibility is granted in System Settings, so check for it now and then.
