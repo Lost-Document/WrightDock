@@ -237,6 +237,14 @@ enum Windows {
         return CGRect(origin: p, size: s)
     }
 
+    static func isMinimized(_ w: AXUIElement) -> Bool { bool(w, kAXMinimizedAttribute) == true }
+
+    /// Where the window is (screen coordinates, top left).
+    static func frame(of w: AXUIElement) -> CGRect? {
+        guard let p = point(w, kAXPositionAttribute), let s = size(w, kAXSizeAttribute) else { return nil }
+        return CGRect(origin: p, size: s)
+    }
+
     static func setMinimized(_ w: AXUIElement, _ minimized: Bool) {
         SpaceReserver.holdStill()
         AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, minimized ? kCFBooleanTrue : kCFBooleanFalse)

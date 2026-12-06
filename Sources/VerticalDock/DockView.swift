@@ -106,6 +106,14 @@ struct DockView: View {
                     }
                 }
             }
+            // 8a: what was just done, over the bottom of the list, so no row moves.
+            .overlay(alignment: .bottom) {
+                if let answer = store.answer, !store.isSwitching, store.cardShown {
+                    AnswerLine(answer: answer)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: store.answer)
             if !store.isSwitching { DesktopFooter() }
         }
         .frame(width: Self.cardWidth)
@@ -487,6 +495,45 @@ struct DesktopFooter: View {
         .help(cleared ? "Un-minimize the windows Show desktop put away" : "Minimize every window on this desktop")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Rule 8: a short line saying what the dock just did, with Undo.
+struct AnswerLine: View {
+    @EnvironmentObject var store: DockStore
+    let answer: Answer
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(answer.text)
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if answer.canUndo {
+                Text("Undo")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(Capsule().fill(Color.accentColor.opacity(hovering ? 0.2 : 0.12)))
+                    .contentShape(Capsule())
+                    .onHover { hovering = $0 }
+                    .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                        if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.undo() }
+                    })
+                    .help("Put the windows back as they were (⌘Z)")
+                    .accessibilityAddTraits(.isButton)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+        .padding(.horizontal, 8)
+        .padding(.bottom, 6)
     }
 }
 

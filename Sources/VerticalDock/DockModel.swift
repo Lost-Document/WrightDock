@@ -395,6 +395,39 @@ final class DockStore: ObservableObject {
     /// Set by the panel controller: whether the pointer is over the dock.
     var pointerIsInside: (() -> Bool)?
 
+    // MARK: The answer line and Undo (rule 8)
+
+    @Published private(set) var answer: Answer?
+    private var undoAction: (() -> Void)?
+    private var answers = 0
+    static let answerTime: TimeInterval = 6
+
+    /// Says what was just done; with `undo`, offers to put it back (8a, 8b).
+    func say(_ text: String, undo: (() -> Void)? = nil) {
+        answers += 1
+        let id = answers
+        answer = Answer(id: id, text: text, canUndo: undo != nil)
+        undoAction = undo
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTime) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.answer?.id == id else { return }
+                self.answer = nil
+                self.undoAction = nil
+            }
+        }
+    }
+
+    /// Undo on the line, or ⌘Z: puts back the last action, once.
+    func undo() {
+        guard let action = undoAction else { return }
+        undoAction = nil
+        answer = nil
+        noteInput()
+        holdArrangements()
+        action()
+        refreshWindowsSoon()
+    }
+
     // MARK: Rows stay put (rule 7)
 
     /// Last click or key press in the dock.
@@ -566,6 +599,7 @@ final class DockStore: ObservableObject {
             guard let bringBack else { return }
             bringBack()
             forgetClearedDesktop()
+            say("Windows brought back", undo: { [weak self] in self?.toggleDesktop() })
             return
         }
         let windows = Spaces.windowsOnThisSpace()
@@ -583,6 +617,7 @@ final class DockStore: ObservableObject {
             let apps = pids.compactMap { NSRunningApplication(processIdentifier: $0) }.filter { !$0.isHidden }
             apps.forEach { $0.hide() }
             bringBack = { apps.reversed().forEach { $0.unhide() } }
+            say(apps.count == 1 ? "1 app hidden" : "\(apps.count) apps hidden", undo: { [weak self] in self?.toggleDesktop() })
             return
         }
         let onScreen = Set(windows.map(\.id))
@@ -592,6 +627,8 @@ final class DockStore: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, self.desktopCleared, self.bringBack == nil else { return }
                 guard perApp.contains(where: { !$0.isEmpty }) else { return self.forgetClearedDesktop() }
+                let n = perApp.joined().count
+                self.say(n == 1 ? "1 window put away" : "\(n) windows put away", undo: { [weak self] in self?.toggleDesktop() })
                 self.bringBack = {
                     // Everything but the front app at once, then the front app,
                     // so it lands on top again.
@@ -971,11 +1008,14 @@ final class DockStore: ObservableObject {
         // Back as it was (BEHAVIOUR.md 2b): out of the Dock, back in place, forward.
         holdArrangements()
         let members = g.members
+        let box = UndoBox()
+        if members.count > 1 { say("\(layoutEntries.first { layoutCards[$0.id]?.id == g.id }?.title ?? g.names) brought back", undo: box.restore) }
         let away = Set(members.filter { !snaps.isShowing($0.windowID) }.map(\.windowID))
         DispatchQueue.global(qos: .userInteractive).async {
             let found = members.compactMap { m in
                 Windows.element(pid: m.pid, windowID: m.windowID).map { (member: m, pid: m.pid, window: $0) }
             }
+            found.forEach { box.add(WindowBefore.read(pid: $0.pid, id: $0.member.windowID, element: $0.window)) }
             found.filter { away.contains($0.member.windowID) }.forEach { Windows.setMinimized($0.window, false) }
             if !away.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
             let toPlace = found.filter { $0.member.frame.width > 0 }
@@ -1164,6 +1204,7 @@ final class DockStore: ObservableObject {
         let watched = Set(keptGroups.flatMap(\.windows) + openLayouts.values.flatMap(\.windows))
         out += "\nnow: " + snaps.currentFrames.filter { watched.contains($0.key) }
             .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
+        out += "\nanswer: " + (answer.map { "\($0.text)\($0.canUndo ? " [Undo]" : "")" } ?? "-")
         out += "\nshown open: " + openNotInDock.map(\.name).joined(separator: ",") + "  waiting: " + waiting.keys.sorted().joined(separator: ",")
         out += "\nwindows: " + allWindows.map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")
         return out
@@ -1223,6 +1264,7 @@ final class DockStore: ObservableObject {
             run.frames = o.frames
         }
         holdArrangements()
+        if layout.slots.count > 1 { say("\(entry.title) brought back", undo: run.undo.restore) }
         placeLayout(run)
         collapseAfterChoice()
     }
@@ -1236,7 +1278,7 @@ final class DockStore: ObservableObject {
                                     frames: openLayouts[entry.id]?.frames ?? [:])
             let alreadyFront = member.map { $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } ?? true
             if alreadyFront && minimizesOnClick(id: "l\(entry.id)", showing: showing) {
-                minimize(card)
+                minimize(card, called: entry.title)
                 return
             }
         }
@@ -1256,6 +1298,8 @@ final class DockStore: ObservableObject {
         /// Windows to use for slots (an open layout's own), and where to put
         /// them instead of the saved spot (its last arrangement).
         var prefer: [Int: CGWindowID] = [:]
+        /// Its windows as they were, for Undo (8b).
+        let undo = UndoBox()
         var frames: [CGWindowID: CGRect] = [:]
         /// The app to end up in front, if not the first slot's.
         var focus: pid_t?
@@ -1327,6 +1371,9 @@ final class DockStore: ObservableObject {
             let target = { (slot: Int, w: WindowItem) in run.frames[w.id] ?? Layouts.place(slots[slot].frame, in: run.area) }
             // Minimized ones come back first: a window can't be moved while
             // it's drawn growing out of the Dock, so it's placed once it's out.
+            for p in picked where !run.undo.has(p.window.id) {
+                run.undo.add(WindowBefore.read(pid: p.window.pid, id: p.window.id, element: p.window.element))
+            }
             let down = picked.filter { $0.window.minimized }
             down.forEach { Windows.setMinimized($0.window.element, false) }
             if !down.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
@@ -1402,11 +1449,14 @@ final class DockStore: ObservableObject {
         }
     }
 
-    func minimize(_ g: SnapGroup) {
+    func minimize(_ g: SnapGroup, called name: String? = nil) {
         let members = g.members
+        let box = UndoBox()
+        if members.count > 1 { say("\(name ?? g.names) put away", undo: box.restore) }
         DispatchQueue.global(qos: .userInteractive).async {
             DispatchQueue.concurrentPerform(iterations: members.count) { i in
                 if let w = Windows.element(pid: members[i].pid, windowID: members[i].windowID) {
+                    box.add(WindowBefore.read(pid: members[i].pid, id: members[i].windowID, element: w))
                     Windows.setMinimized(w, true)
                 }
             }

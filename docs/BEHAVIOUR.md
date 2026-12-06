@@ -140,9 +140,11 @@ clicking either brings that one back.
 - 8a. An action that touches more than one window says what it did on a
   line at the bottom of the dock for a few seconds: "6 windows put away",
   "Work brought back", "Group put away".
-- 8b. The line offers Undo, and ⌘Z with the dock open does the same, for
-  the last such action: windows go back to where they were, minimized or
-  not, as before. Undo is offered only while nothing else has moved them.
+- 8b. The line offers Undo while it shows (6 seconds), and ⌘Z does the same
+  while the dock has the keyboard: the windows go back to where they were,
+  out or minimized as before, and the app that was in front is in front
+  again. Show desktop's Undo is its other half (put away ↔ brought back).
+- 8d. The line floats over the bottom of the list: it never moves a row.
 - 8c. Closing and quitting can't be undone, so they never say Undo.
 
 ## Rule 9 — One mark per row

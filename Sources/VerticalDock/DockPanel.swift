@@ -412,6 +412,12 @@ final class DockPanelController {
             return nil
         }
 
+        // 8b: ⌘Z puts back the last thing the dock did to your windows.
+        if mods == .command, e.keyCode == 6, store.renamingID == nil, store.answer?.canUndo == true {
+            store.undo()
+            return nil
+        }
+
         switch e.keyCode {
         case 53: // Escape
             if store.renamingID != nil {
