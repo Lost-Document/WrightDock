@@ -478,6 +478,35 @@ final class DockStore: ObservableObject {
         }
     }
 
+    // MARK: Later (rule 15)
+
+    /// Windows on the Later shelf, and when they were put there.
+    private var laterWindows: [CGWindowID: Date] = [:]
+    /// The shelf as drawn, oldest first.
+    @Published private(set) var laterShelf: [WindowItem] = []
+
+    /// 15a: puts the window away and onto the shelf.
+    func putLater(_ w: WindowItem) {
+        noteInput()
+        laterWindows[w.id] = Date()
+        minimize(w)
+        recompose()
+    }
+
+    /// 15b: back where it was, in front, and off the shelf.
+    func bringFromLater(_ w: WindowItem) {
+        noteInput()
+        laterWindows[w.id] = nil
+        focus(w)
+        recompose()
+        refreshWindowsSoon()
+    }
+
+    func forgetLater(_ w: WindowItem) {
+        laterWindows[w.id] = nil
+        recompose()
+    }
+
     // MARK: Another window (rule 14)
 
     /// 14a: a new window of the app, through its own ⌘N; an app that isn't
@@ -1374,7 +1403,24 @@ final class DockStore: ObservableObject {
         input.here = Set(members.keys.filter(snaps.isOnThisSpace))
         input.away = Set(members.keys.filter { !snaps.isShowing($0) })
 
+        // 15: the Later shelf's windows: whose, whether still there, whether away.
+        input.later = laterWindows
+        if !laterWindows.isEmpty {
+            let all = Set(Spaces.screenWindows(onScreenOnly: false).map(\.id))
+            for w in laterWindows.keys {
+                guard all.contains(w) else { continue }
+                input.exists.insert(w)
+                input.here.insert(w)
+                if let (key, item) = allWindows.lazy.compactMap({ k, list in list.first { $0.id == w }.map { (k, $0) } }).first {
+                    input.appOf[w] = key
+                    if isAway(item) { input.away.insert(w) }
+                }
+            }
+        }
+
         let out = Ownership.compose(input)
+        laterWindows = out.laterSince
+        show(\.laterShelf, out.later.compactMap(windowItem), name: "later") { $0.map(\.id) }
         openLayouts = out.open
         closedByHand = out.closedByHand
         keptGroups = out.kept
@@ -1420,6 +1466,7 @@ final class DockStore: ObservableObject {
         out += "\nnow: " + snaps.currentFrames.filter { watched.contains($0.key) }
             .map { "\($0.key)\(r($0.value))" }.sorted().joined(separator: " ")
         out += "\nback: " + (backTarget.map { "\($0.app) \($0.id) \($0.title)" } ?? "-") + "  front: \(frontWindow ?? 0)"
+        out += "\nlater: " + laterShelf.map { "\($0.id) \($0.title)" }.joined(separator: ", ")
         out += "\nanswer: " + (answer.map { "\($0.text)\($0.canUndo ? " [Undo]" : "")" } ?? "-")
         out += "\nshown open: " + openNotInDock.map(\.name).joined(separator: ",") + "  waiting: " + waiting.keys.sorted().joined(separator: ",")
         out += "\nwindows: " + allWindows.map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")

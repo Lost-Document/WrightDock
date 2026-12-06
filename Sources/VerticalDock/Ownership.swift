@@ -66,6 +66,8 @@ enum Ownership {
         var away: Set<CGWindowID> = []
         /// Moved a moment ago: what's snapped hasn't caught up with them.
         var settling: Set<CGWindowID> = []
+        /// Windows put on the Later shelf, and when (rule 15).
+        var later: [CGWindowID: Date] = [:]
         /// Nothing ends before this (4g), nor while a mouse button is down.
         var holdUntil = Date.distantPast
         var mouseDown = false
@@ -85,7 +87,13 @@ enum Ownership {
         var open: [UUID: OpenLayout] = [:]
         var closedByHand: Set<UUID> = []
         var kept: [Kept] = []
+        /// Still on the Later shelf, oldest first (15).
+        var later: [CGWindowID] = []
+        var laterSince: [CGWindowID: Date] = [:]
     }
+
+    /// A window just put on the shelf is on its way away: it isn't back yet.
+    static let laterGrace: TimeInterval = 2
 
     /// How far a window can be from where an arrangement put it and still
     /// count as there.
@@ -199,7 +207,15 @@ enum Ownership {
         kept.removeAll { k in openSets.contains { Set(k.windows).isSubset(of: $0) } }
         out.kept = kept
 
-        var owned = Set(out.cards.values.joined())
+        // 15c: the shelf keeps windows still put away; closed or back, they leave.
+        for (w, since) in input.later.sorted(by: { $0.value < $1.value }) {
+            let back = !input.away.contains(w) && input.now.timeIntervalSince(since) > laterGrace
+            guard input.exists.contains(w), !back else { continue }
+            out.later.append(w)
+            out.laterSince[w] = since
+        }
+
+        var owned = Set(out.cards.values.joined()).union(out.later)
         for k in kept where k.windows.contains(where: input.here.contains) {
             out.looseGroups.append(k.id)
             owned.formUnion(k.windows.filter(input.here.contains))

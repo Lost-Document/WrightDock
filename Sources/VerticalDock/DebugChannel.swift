@@ -110,6 +110,10 @@ final class DebugChannel {
             let found = store.windowResults.map(\.title)
             store.query = ""
             reply("windows: " + found.joined(separator: " | "))
+        case "later", "fromlater":
+            guard let w = id(1), let item = store.windowItem(w) else { return reply("no window") }
+            if verb == "later" { store.putLater(item) } else { store.bringFromLater(item) }
+            reply("\(verb) \(w)")
         case "back":
             let to = store.backTarget.map { "\($0.app) \($0.id)" } ?? "nowhere"
             store.goBack()

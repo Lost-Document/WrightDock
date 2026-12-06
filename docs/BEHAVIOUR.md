@@ -196,3 +196,32 @@ clicking either brings that one back.
   window of it with the app's own command: the one on ⌘N, or else one called
   "New … Window" or "New Document". An app that isn't running just starts.
   An app with neither says so on the answer line.
+
+## Rule 15 — Later
+
+- 15a. "Later" in a window's right-click menu (or a single-window app's)
+  puts the window away and lists it, by title, on a **Later** shelf at the
+  bottom of the dock, newest last. It leaves its app row while it's there
+  (decided in `Ownership.compose`, like groups and layouts).
+- 15b. Clicking it on the shelf brings it back exactly where it was, in
+  front, and it leaves the shelf. ✕ on its row brings it back too.
+- 15c. A window that comes back some other way (from the macOS Dock, its
+  app) or is closed leaves the shelf by itself.
+- 15d. The shelf lasts while the app keeps running. It isn't kept across a
+  restart: the window it stood for would be gone.
+- 15e. With nothing on it, the shelf isn't shown.
+
+## Rule 16 — Last session
+
+- 16a. The dock remembers which layouts were open, as you go.
+- 16b. After the dock starts (a restart, or opening it again), if layouts
+  were open last time and aren't now, a row at the top offers "Bring back
+  Work, Email". One click opens them all; ✕ dismisses it. It goes away once
+  used or dismissed, and never comes back for that session.
+
+## Rule 17 — Counts
+
+- 17a. An app with a count on its macOS Dock icon (unread mail, messages)
+  shows it as text after its name: "Mail · 3". A dot-only badge shows "•".
+- 17b. Counts are checked every few seconds; they're marks, not rows, so
+  they change even while the pointer is on the dock (7b).

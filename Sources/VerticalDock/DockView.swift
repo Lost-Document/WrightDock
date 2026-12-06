@@ -381,6 +381,7 @@ struct DockView: View {
                     WindowRows(ref: r, indented: false)
                 }
                 if open.isEmpty { placeholder("Drop here to unpin", indent: 18) }
+                LaterShelf()
                 endZone(height: trailingSpace, showsLine: false)
             }
             .background(
@@ -390,6 +391,7 @@ struct DockView: View {
             )
             .modifier(ReportFrame(key: .openSection))
         } else {
+            LaterShelf()
             endZone(height: trailingSpace, showsLine: false)
         }
     }
@@ -499,6 +501,54 @@ struct DesktopFooter: View {
         .help(cleared ? "Un-minimize the windows Show desktop put away" : "Minimize every window on this desktop")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Rule 15: windows put away to come back to, by title, newest last.
+struct LaterShelf: View {
+    @EnvironmentObject var store: DockStore
+    @Environment(\.compactDock) private var compact
+
+    var body: some View {
+        let shelf = store.laterShelf
+        if !shelf.isEmpty {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Later")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .opacity(compact ? 0 : 1)
+                    .padding(.leading, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 3)
+                ForEach(shelf) { LaterRow(window: $0) }
+            }
+        }
+    }
+}
+
+struct LaterRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    let window: WindowItem
+
+    var body: some View {
+        let app = NSRunningApplication(processIdentifier: window.pid)
+        RowLabel(
+            name: window.title.isEmpty ? (app?.localizedName ?? "Window") : window.title,
+            dimmed: true,
+            icon: prefs.iconsShown ? app?.icon : nil,
+            showsIcon: prefs.iconsShown,
+            trailing: window.title.isEmpty ? nil : app?.localizedName,
+            hoverButtons: AnyView(WindowButton(symbol: "xmark", label: "Bring it back") { store.bringFromLater(window) })
+        )
+        .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.bringFromLater(window) }
+        })
+        .help("Bring it back where it was")
+        .contextMenu {
+            Button("Bring back") { store.bringFromLater(window) }
+            Button("Close") { store.forgetLater(window); store.close(window) }
+        }
     }
 }
 
@@ -883,7 +933,10 @@ struct AppRow: View {
             Button(running ? "Show" : "Open") { store.open(ref) }
             Button("Focus (⌥-click)") { store.focusOn(ref) }
             if running { Button("New window (⌘-click)") { store.newWindow(ref) } }
-            if let w = store.soleWindow[ref.key] { SideBySideMenu(window: w) }
+            if let w = store.soleWindow[ref.key] {
+                SideBySideMenu(window: w)
+                Button("Later") { store.putLater(w) }
+            }
             if running { Button("Quit") { store.quit(ref) } }
             Divider()
             Button("Show in Finder") { store.reveal(ref) }
@@ -1234,6 +1287,7 @@ struct WindowRow: View {
             Button("Show") { store.focus(window) }
             Button("Focus (⌥-click)") { store.focusOn(window) }
             SideBySideMenu(window: window)
+            Button("Later") { store.putLater(window) }
             Divider()
             if !window.minimized { Button("Minimize") { store.minimize(window) } }
             Button("Close") { store.close(window) }

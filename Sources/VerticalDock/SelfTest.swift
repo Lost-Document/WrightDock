@@ -23,6 +23,7 @@ enum SelfTest {
         ownership(&c)
         rowHold(&c)
         trail(&c)
+        laterShelf(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
 
@@ -33,6 +34,34 @@ enum SelfTest {
         print("\(c.failures.count) of \(c.passed + c.failures.count) checks failed:")
         c.failures.forEach { print("  ✗ \($0)") }
         return 1
+    }
+
+    // MARK: docs/BEHAVIOUR.md rule 15
+
+    private static func laterShelf(_ c: inout Checker) {
+        let now = Date()
+        var i = Ownership.Input()
+        i.appWindows = ["mail": [1, 2]]
+        i.appOf = [1: "mail", 2: "mail"]
+        i.exists = [1, 2]
+        i.here = [1, 2]
+        i.away = [1]
+        i.now = now
+        i.later = [1: now.addingTimeInterval(-60)]
+        var out = Ownership.compose(i)
+        c.equal(out.later, [1], "15a: a window put away for later is on the shelf")
+        c.expect(out.owned.contains(1), "15a: and leaves its app row")
+        c.expect(!out.hiddenApps.contains("mail"), "1b: the app row stays for its other window")
+        i.later[2] = now
+        out = Ownership.compose(i)
+        c.equal(out.later, [1, 2], "15a: newest last; just put there, still on its way away")
+        c.expect(out.hiddenApps.contains("mail"), "1b: every window on the shelf: the app row steps aside")
+        i.later[2] = now.addingTimeInterval(-10)
+        out = Ownership.compose(i)
+        c.equal(out.later, [1], "15c: came back some other way: leaves the shelf")
+        i.exists = [2]
+        out = Ownership.compose(i)
+        c.equal(out.later, [], "15c: closed: leaves the shelf")
     }
 
     // MARK: docs/BEHAVIOUR.md rule 10
