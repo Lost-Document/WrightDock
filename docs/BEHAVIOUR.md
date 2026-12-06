@@ -162,16 +162,9 @@ clicking either brings that one back.
 - 9c. A group or layout card: its windows out has the accent outline; put
   away is faint.
 
-## Rule 10 — Back
+## Rule 10 — (removed)
 
-- 10a. The dock remembers the windows you've been in on this desktop, most
-  recent first. A window counts once it has been in front for a second, so
-  passing through one on the way somewhere doesn't.
-- 10b. A **Back** row at the top of the dock names the window you were in
-  before this one ("Back to Obsidian — Notes"). Clicking it, or ⌥\`, takes
-  you there, minimized or not, as it is (2a). Pressing again goes back to the
-  one you just left, so two windows can be flipped between.
-- 10c. A closed window drops out of the trail; Back skips to the one before.
+Back ("Back to …" and ⌥\`) was tried and taken out: not useful enough.
 
 ## Rule 11 — Focus
 

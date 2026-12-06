@@ -22,7 +22,6 @@ enum SelfTest {
         layouts(&c)
         ownership(&c)
         rowHold(&c)
-        trail(&c)
         laterShelf(&c)
         ownSpots(&c)
         dockRestoreScript(&c)
@@ -91,26 +90,6 @@ enum SelfTest {
         i.exists = [2]
         out = Ownership.compose(i)
         c.equal(out.later, [], "15c: closed: leaves the shelf")
-    }
-
-    // MARK: docs/BEHAVIOUR.md rule 10
-
-    private static func trail(_ c: inout Checker) {
-        let t0 = Date()
-        func at(_ s: TimeInterval) -> Date { t0.addingTimeInterval(s) }
-        var t = Trail()
-        t.note(front: 1, at: at(0)); t.note(front: 1, at: at(1.2))
-        t.note(front: 2, at: at(2)); t.note(front: 2, at: at(3.5))
-        c.equal(t.windows, [2, 1], "10a: windows in front a second join the trail")
-        // Passing through 3 on the way to 4.
-        t.note(front: 3, at: at(4)); t.note(front: 4, at: at(4.3)); t.note(front: 4, at: at(5.5))
-        c.equal(t.windows, [4, 2, 1], "10a: a window passed through doesn't count")
-        c.equal(t.back { _ in true }, 2, "10b: Back goes to the one before")
-        t.went(to: 2, at: at(6))
-        c.equal(t.back { _ in true }, 4, "10b: pressing again flips back")
-        c.equal(t.back { $0 != 4 }, 1, "10c: a closed window is skipped")
-        t.keep { $0 != 4 }
-        c.equal(t.windows, [2, 1], "10c: closed windows leave the trail")
     }
 
     // MARK: docs/BEHAVIOUR.md rule 7

@@ -23,10 +23,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { [weak self] in
             self?.controller.toggleSearch()
         }
-        // Rule 10b: back to the window you were in before.
-        HotKeys.shared.register(keyCode: UInt32(kVK_ANSI_Grave), modifiers: UInt32(optionKey)) { [weak self] in
-            self?.store.goBack()
-        }
         settings.showSetup = { [weak self] in self?.setup.show() }
         store.openSettings = { [weak self] in self?.settings.show() }
         // Accessibility is granted in System Settings, so check for it now and then.
