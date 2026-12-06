@@ -90,6 +90,11 @@ final class DebugChannel {
             guard let w = id(1), let item = store.windowItem(w) else { return reply("no window \(p.count > 1 ? p[1] : "?")") }
             store.focusOn(item)
             reply("focus \(w)")
+        case "pair":
+            // pair <window on the right> <window on the left>
+            guard let a = id(1), let b = id(2), let wa = store.windowItem(a), let wb = store.windowItem(b) else { return reply("bad pair") }
+            store.sideBySide(wa, with: wb)
+            reply("pair \(a) right of \(b)")
         case "back":
             let to = store.backTarget.map { "\($0.app) \($0.id)" } ?? "nowhere"
             store.goBack()

@@ -478,6 +478,51 @@ final class DockStore: ObservableObject {
         }
     }
 
+    // MARK: Side by side (rule 12)
+
+    /// Other windows on this desktop, for "Side by side with…".
+    func partners(for w: WindowItem) -> [(window: WindowItem, label: String)] {
+        allWindows.values.joined().filter { $0.id != w.id }.map { o in
+            let app = NSRunningApplication(processIdentifier: o.pid)?.localizedName ?? ""
+            return (o, o.title.isEmpty || o.title == app ? app : "\(app) — \(o.title)")
+        }
+        .sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
+    }
+
+    /// 12a: `other` on the left half, `w` on the right, both in front.
+    func sideBySide(_ w: WindowItem, with other: WindowItem) {
+        noteInput()
+        pickedAt = Date()
+        var area = Layouts.usableArea()
+        // Not under the dock when it keeps space for itself (5a).
+        let reserved = DockPanelController.reservedWidth
+        if reserved > area.minX { area = CGRect(x: reserved, y: area.minY, width: area.maxX - reserved, height: area.height) }
+        let half = (area.width / 2).rounded()
+        let left = CGRect(x: area.minX, y: area.minY, width: half, height: area.height)
+        let right = CGRect(x: area.minX + half, y: area.minY, width: area.width - half, height: area.height)
+        let box = UndoBox()
+        let names = [other, w].map { NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? $0.title }
+        say("\(names[0]) and \(names[1]) side by side", undo: box.restore)
+        holdArrangements()
+        DispatchQueue.global(qos: .userInteractive).async {
+            let pair = [(other, left), (w, right)]
+            pair.forEach { box.add(WindowBefore.read(pid: $0.0.pid, id: $0.0.id, element: $0.0.element)) }
+            let down = pair.filter { Windows.isMinimized($0.0.element) }
+            down.forEach { Windows.setMinimized($0.0.element, false) }
+            if !down.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
+            Windows.place(pair.map { (pid: $0.0.pid, window: $0.0.element, frame: $0.1) })
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for (item, frame) in pair { self.snaps.note(item.id, frame: frame) }
+                self.holdArrangements()
+                self.raiseTogether(pair.map { (pid: $0.0.pid, window: $0.0.element) }, last: w.pid)
+                self.recheckGroupsSoon()
+                self.refreshWindowsSoon()
+            }
+        }
+        collapseAfterChoice()
+    }
+
     // MARK: Back (rule 10)
 
     struct BackTarget: Equatable {

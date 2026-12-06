@@ -491,6 +491,23 @@ struct DesktopFooter: View {
     }
 }
 
+/// Rule 12a: "Side by side with…", listing the other windows here.
+struct SideBySideMenu: View {
+    @EnvironmentObject var store: DockStore
+    let window: WindowItem
+
+    var body: some View {
+        let others = store.partners(for: window)
+        if !others.isEmpty {
+            Menu("Side by side with") {
+                ForEach(others, id: \.window.id) { o in
+                    Button(o.label) { store.sideBySide(window, with: o.window) }
+                }
+            }
+        }
+    }
+}
+
 /// Rule 10b: the window you were in before this one. Always in the same
 /// place at the top; only its name changes.
 struct BackRow: View {
@@ -854,6 +871,7 @@ struct AppRow: View {
         .contextMenu {
             Button(running ? "Show" : "Open") { store.open(ref) }
             Button("Focus (⌥-click)") { store.focusOn(ref) }
+            if let w = store.soleWindow[ref.key] { SideBySideMenu(window: w) }
             if running { Button("Quit") { store.quit(ref) } }
             Divider()
             Button("Show in Finder") { store.reveal(ref) }
@@ -1203,6 +1221,7 @@ struct WindowRow: View {
         .contextMenu {
             Button("Show") { store.focus(window) }
             Button("Focus (⌥-click)") { store.focusOn(window) }
+            SideBySideMenu(window: window)
             Divider()
             if !window.minimized { Button("Minimize") { store.minimize(window) } }
             Button("Close") { store.close(window) }
