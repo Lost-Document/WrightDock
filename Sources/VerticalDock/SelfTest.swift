@@ -16,6 +16,7 @@ enum SelfTest {
         letterKeys(&c)
         search(&c)
         switcher(&c)
+        switchBack(&c)
         spaces(&c)
         windowTitles(&c)
         snapGroups(&c)
@@ -818,6 +819,26 @@ enum SelfTest {
     }
 
     // MARK: Dock files from older builds
+
+    /// Rule 19: the switcher bringing back an arrangement.
+    private static func switchBack(_ c: inout Checker) {
+        let a = CGRect(x: 0, y: 0, width: 500, height: 800), b = CGRect(x: 500, y: 0, width: 500, height: 800)
+        let other = CGRect(x: 100, y: 100, width: 400, height: 400)
+        let groups = [(id: "g", frames: [CGWindowID(1): a, 2: b])]
+        let layouts = [(id: "L", frames: [CGWindowID(1): other, 3: a])]
+        c.equal(SwitchBack.choose(windows: [4], groups: groups, layouts: layouts, frames: [4: a]), nil,
+                "19a: a window in no arrangement brings back nothing")
+        c.equal(SwitchBack.choose(windows: [2], groups: groups, layouts: layouts, frames: [:]), .group("g", 2),
+                "19a: a window in a group brings back the group")
+        c.equal(SwitchBack.choose(windows: [3], groups: groups, layouts: layouts, frames: [:]), .layout("L", 3),
+                "19a: a window in a layout brings back the layout")
+        c.equal(SwitchBack.choose(windows: [1], groups: groups, layouts: layouts, frames: [1: other]), .layout("L", 1),
+                "19c: in both and in its layout's place: the layout")
+        c.equal(SwitchBack.choose(windows: [1], groups: groups, layouts: layouts, frames: [1: a]), .group("g", 1),
+                "19c: in both, in neither's place: the group")
+        c.equal(SwitchBack.choose(windows: [4, 2], groups: groups, layouts: layouts, frames: [:]), .group("g", 2),
+                "19b: the app's front window isn't arranged: its next one that is")
+    }
 
     private static func savedFiles(_ c: inout Checker) {
         let id = UUID()

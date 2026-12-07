@@ -1122,6 +1122,49 @@ final class DockStore: ObservableObject {
     }
 
     /// Hides the switcher, switching to the selected app if `confirm`.
+    /// Rule 19: the switcher's pick is in a group or open layout: bring that
+    /// back, as a click on its heading does, with the pick in front.
+    private func bringBackArrangement(window: WindowItem?, app: AppRef) -> Bool {
+        let ids: [CGWindowID]
+        if let window {
+            ids = [window.id]
+        } else {
+            let all = allWindows[app.key] ?? []
+            ids = (all.filter { !$0.minimized } + all.filter(\.minimized)).map(\.id)
+        }
+        let groups = looseGroups.map { g in
+            (id: g.id, frames: keptGroups.first { $0.id == g.id }?.frames
+                ?? Dictionary(g.members.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a }))
+        }
+        let layouts = layoutCards.compactMap { id, _ in openLayouts[id].map { (id: id.uuidString, frames: $0.frames) } }
+        switch SwitchBack.choose(windows: ids, groups: groups, layouts: layouts, frames: snaps.currentFrames) {
+        case .group(let gid, let w)?:
+            guard let g = looseGroups.first(where: { $0.id == gid }),
+                  let m = g.members.first(where: { $0.windowID == w }) else { return false }
+            reveal(g, focusing: m.pid)
+            raiseAfter(w, pid: m.pid)
+            return true
+        case .layout(let lid, let w)?:
+            guard let entry = layoutEntries.first(where: { $0.id.uuidString == lid }),
+                  let m = layoutCards[entry.id]?.members.first(where: { $0.windowID == w }) else { return false }
+            openLayout(entry, focusing: m.pid)
+            raiseAfter(w, pid: m.pid)
+            return true
+        case nil:
+            return false
+        }
+    }
+
+    /// The picked window ends in front of its app's other windows.
+    private func raiseAfter(_ id: CGWindowID, pid: pid_t) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, let w = self.windowItem(id), !w.minimized else { return }
+            let others = self.allWindows.values.joined().filter { $0.pid == pid && $0.id != id }
+            guard !others.isEmpty else { return }
+            Windows.focus(w)
+        }
+    }
+
     func endSwitcher(confirm: Bool) {
         guard let apps = switcherApps else { return }
         let index = switcherIndex
@@ -1133,6 +1176,7 @@ final class DockStore: ObservableObject {
         switcherWindows = [:]
         switcherWindow = nil
         guard confirm, apps.indices.contains(index) else { return }
+        if Preferences.shared.switchBack, bringBackArrangement(window: window, app: apps[index]) { return }
         if let window { focus(window) } else { open(apps[index]) }
     }
 

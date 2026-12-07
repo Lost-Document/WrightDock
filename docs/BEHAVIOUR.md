@@ -269,3 +269,16 @@ anything up twice.
   else by its app and title.
 - 18e. What's remembered about windows that no longer exist is kept for a
   week, for apps that restart, then forgotten.
+
+## Rule 19 — Switching into an arrangement
+
+- 19a. A setting, **Switcher brings back groups and layouts**, off by
+  default. On, choosing an app or window in the dock's switcher (⌘Tab or
+  ⌥Tab) whose window is in a group or open layout brings that arrangement
+  back as a click on its card's heading does (2b), with that window in front.
+- 19b. An app's window here means its window in front; if all are put away,
+  one that's in an arrangement.
+- 19c. A window in both a group and a layout (hybrid) brings back the one
+  it's in place for right now; if neither, the group.
+- 19d. Already in place and in front, only the keyboard moves: nothing
+  jumps.

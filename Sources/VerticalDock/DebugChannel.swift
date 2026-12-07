@@ -72,6 +72,14 @@ final class DebugChannel {
             guard let e = store.layoutEntries.first(where: { $0.title == name }) else { return reply("no layout \(name)") }
             store.clickLayout(e)
             reply("clicked layout \(name)")
+        case "switch":
+            // switch <app name>: as ⌘Tab to that app and letting go.
+            let name = p.dropFirst().joined(separator: " ")
+            guard store.beginSwitcher(backwards: false), let i = store.switcherApps?.firstIndex(where: { $0.name == name })
+            else { store.endSwitcher(confirm: false); return reply("no app \(name) in the switcher") }
+            store.switcherIndex = i
+            store.endSwitcher(confirm: true)
+            reply("switched to \(name)")
         case "clickgroup":
             // clickgroup <a window id in it>
             guard let w = id(1), let g = store.looseGroups.first(where: { $0.members.contains { $0.windowID == w } })

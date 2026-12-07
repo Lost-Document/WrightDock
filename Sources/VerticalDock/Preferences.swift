@@ -84,10 +84,17 @@ final class Preferences: ObservableObject {
         static let offerUndo = "offerUndo"
         static let showBack = "showBack"
         static let memberClick = "memberClick"
+        static let switchBack = "switchBack"
     }
 
     @Published var memberClick: MemberClick {
         didSet { UserDefaults.standard.set(memberClick.rawValue, forKey: Key.memberClick) }
+    }
+
+    /// The switcher brings back a pick's group or layout (BEHAVIOUR.md
+    /// rule 19). Off by default.
+    @Published var switchBack: Bool {
+        didSet { UserDefaults.standard.set(switchBack, forKey: Key.switchBack) }
     }
 
     /// A Back row at the top of the dock and ⌥` (BEHAVIOUR.md rule 10).
@@ -213,6 +220,7 @@ final class Preferences: ObservableObject {
         clickToMinimize = d.bool(forKey: Key.clickToMinimize)
         offerUndo = d.bool(forKey: Key.offerUndo)
         showBack = d.bool(forKey: Key.showBack)
+        switchBack = d.bool(forKey: Key.switchBack)
         memberClick = MemberClick(rawValue: d.string(forKey: Key.memberClick) ?? "") ?? .whole
     }
 }
@@ -321,6 +329,10 @@ struct PreferencesView: View {
                     Text("Shows just that window, where it was on its own").tag(MemberClick.onOwn)
                 }
                 .pickerStyle(.radioGroup)
+                Toggle(isOn: $prefs.switchBack) {
+                    Text("Switcher brings back groups and layouts")
+                    Text("Choosing an app or window with ⌘Tab that's in a group or open layout brings the whole arrangement back, with it in front.")
+                }
                 Toggle(isOn: $prefs.showBack) {
                     Text("Back")
                     Text("A row at the top of the dock, and ⌥`, take you back to the window you were in before. Pressing again flips back.")
