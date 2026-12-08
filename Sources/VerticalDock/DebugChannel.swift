@@ -101,7 +101,7 @@ final class DebugChannel {
         case "pair":
             // pair <window on the right> <window on the left>
             guard let a = id(1), let b = id(2), let wa = store.windowItem(a), let wb = store.windowItem(b) else { return reply("bad pair") }
-            store.sideBySide(wa, with: wb)
+            store.pair(wa, with: wb)
             reply("pair \(a) right of \(b)")
         case "newwindow":
             let name = p.dropFirst().joined(separator: " ")

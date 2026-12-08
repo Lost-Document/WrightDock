@@ -133,6 +133,7 @@ final class DockStore: ObservableObject {
                     guard let self else { return }
                     self.reloadLayout()
                     if !self.rowsHeld { self.landWaiting() }
+                    self.leftDock()
                 }
             }
         } else if !showing {
@@ -142,7 +143,10 @@ final class DockStore: ObservableObject {
     }
     /// Whether the card is drawn. Follows `expanded`, except that on the way
     /// closed the panel keeps it until the window has faded out.
-    @Published var cardShown = false
+    @Published var cardShown = false {
+        // The dock has closed: folders may close with it (20g).
+        didSet { if oldValue && !cardShown { leftDock() } }
+    }
     /// Measured height of the dock list, used to size the dock in "fit" mode.
     @Published var contentHeight: CGFloat = 0
     /// Set by the panel: true when every row fits on screen, so the list
@@ -151,7 +155,7 @@ final class DockStore: ObservableObject {
     @Published var query = "" { didSet { selection = 0 } }
     @Published var selection = 0
     @Published var renamingID: UUID?
-    @Published var dropSpot: DropSpot?
+    @Published var dropSpot: DropSpot? { didSet { if dropSpot != oldValue { springCheck() } } }
     @Published var searchFocusRequest = 0
 
     @Published private(set) var dragPayload: DragPayload?
@@ -533,9 +537,9 @@ final class DockStore: ObservableObject {
         collapseAfterChoice()
     }
 
-    // MARK: Side by side (rule 12)
+    // MARK: Pair (rule 12)
 
-    /// Other windows on this desktop, for "Side by side with…".
+    /// Other windows on this desktop, for "Pair with…".
     func partners(for w: WindowItem) -> [(window: WindowItem, label: String)] {
         allWindows.values.joined().filter { $0.id != w.id }.map { o in
             let app = NSRunningApplication(processIdentifier: o.pid)?.localizedName ?? ""
@@ -545,7 +549,7 @@ final class DockStore: ObservableObject {
     }
 
     /// 12a: `other` on the left half, `w` on the right, both in front.
-    func sideBySide(_ w: WindowItem, with other: WindowItem) {
+    func pair(_ w: WindowItem, with other: WindowItem) {
         noteInput()
         pickedAt = Date()
         var area = Layouts.usableArea()
@@ -557,7 +561,7 @@ final class DockStore: ObservableObject {
         let right = CGRect(x: area.minX + half, y: area.minY, width: area.width - half, height: area.height)
         let box = UndoBox()
         let names = [other, w].map { NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? $0.title }
-        say("\(names[0]) and \(names[1]) side by side", undo: box.restore)
+        say("\(names[0]) and \(names[1]) paired", undo: box.restore)
         holdArrangements()
         DispatchQueue.global(qos: .userInteractive).async {
             let pair = [(other, left), (w, right)]
@@ -800,9 +804,117 @@ final class DockStore: ObservableObject {
         let all = waiting.values
         waiting = [:]
         all.forEach { $0() }
-        let stale = shownOpen.map { RowHold.shape($0) != RowHold.shape(liveOpenNotInDock) } ?? false
+        var stale = shownOpen.map { RowHold.shape($0) != RowHold.shape(liveOpenNotInDock) } ?? false
         shownOpen = nil
+        if let shown = shownListed, shown != liveListed { stale = true }
+        shownListed = nil
         if stale { objectWillChange.send() }
+    }
+
+    // MARK: Folders (rule 20)
+
+    /// Running apps as last drawn under closed folders.
+    private var shownListed: Set<String>?
+
+    /// 20e: apps whose rows show under their folder even while it's closed:
+    /// the running ones, when the setting is on. Held while the pointer is
+    /// on the dock, like every other row (7a).
+    var listedInClosedFolders: Set<String> {
+        guard Preferences.shared.foldersListRunning else { return [] }
+        let live = liveListed
+        if rowsHeld, let shown = shownListed, shown != live { return shown }
+        shownListed = live
+        return live
+    }
+
+    private var liveListed: Set<String> {
+        DockLayout.listedRunning(in: entries, running: Set(running.keys), limit: Preferences.shared.foldersListLimit)
+    }
+
+    func isFolderOpen(_ id: UUID) -> Bool { entries.first { $0.id == id }?.isOpen ?? false }
+
+    /// 20k: a folder opening or closing is animated only where it can be seen.
+    var foldersAnimate: Bool { cardShown || Preferences.shared.docked == .icons }
+    /// The last folder change was made while the dock was closed: it isn't
+    /// played back when the dock next opens.
+    private(set) var folderChangeUnseen = false
+
+    /// 20h: opens or closes every folder.
+    func setAllFolders(open: Bool) {
+        var e = entries
+        guard DockLayout.setAllFolders(open: open, in: &e) else { return }
+        folderChangeUnseen = !foldersAnimate
+        entries = e
+    }
+
+    // 20l: spring-loading.
+
+    /// The folder sprung open by the drag going on, and how things were before.
+    private var sprung: DockLayout.Sprung?
+    /// The closed folder the drag is resting on, and its wait to spring.
+    private var springWait: (id: UUID, work: DispatchWorkItem)?
+    private var springSettle: DispatchWorkItem?
+
+    /// The drop spot changed: start or stop waiting on a closed folder, and
+    /// once the drag is over, send a sprung folder back.
+    private func springCheck() {
+        let target = Preferences.shared.foldersSpringOpen ? DockLayout.springTarget(dropSpot, in: entries) : nil
+        if springWait?.id != target {
+            springWait?.work.cancel()
+            springWait = nil
+            if let target {
+                let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.spring(target) } }
+                springWait = (target, work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + DockLayout.springDelay, execute: work)
+            }
+        }
+        springSettle?.cancel()
+        springSettle = nil
+        if dropSpot == nil, sprung != nil { settleSpring(after: 0.4) }
+    }
+
+    private func spring(_ id: UUID) {
+        springWait = nil
+        guard DockLayout.springTarget(dropSpot, in: entries) == id else { return }
+        var e = entries
+        // Springing another folder sends the first one back.
+        if let first = sprung { DockLayout.springBack(first, in: &e) }
+        guard let s = DockLayout.springOpen(id, in: &e, oneAtATime: Preferences.shared.oneFolderOpen) else { return }
+        sprung = s
+        folderChangeUnseen = false
+        entries = e
+    }
+
+    /// No drop spot for a moment: the drag has ended, or it's between rows.
+    /// A drop from Finder lands a little after the spot clears, so wait
+    /// before deciding whether the folder got anything.
+    private func settleSpring(after delay: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let s = self.sprung, self.dropSpot == nil else { return }
+                // Still dragging, just not over a row.
+                if NSEvent.pressedMouseButtons != 0 { return self.settleSpring(after: 0.3) }
+                self.springSettle = nil
+                self.sprung = nil
+                var e = self.entries
+                guard DockLayout.springBack(s, in: &e) else { return }
+                self.folderChangeUnseen = !self.foldersAnimate
+                self.entries = e
+            }
+        }
+        springSettle = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// 20g: called once the dock has closed, when the pointer leaves it, and
+    /// every little while it's showing.
+    func leftDock() {
+        let inside = debugPointerInside ?? pointerIsInside?() ?? false
+        guard DockLayout.closesFoldersOnLeave(
+            setting: Preferences.shared.foldersCloseOnLeave, pointerInside: cardShown && inside,
+            dragging: isDragging, renaming: renamingID != nil, searching: !query.isEmpty,
+            hasKeyboard: cardShown && (panelIsKey || showHints)) else { return }
+        setAllFolders(open: false)
     }
 
     /// After opening something, the dock stays open while the pointer is
@@ -1225,12 +1337,13 @@ final class DockStore: ObservableObject {
 
     /// One letter per visible row: the frozen ones while showing, else fresh.
     var hints: [HintTarget: Character] {
-        frozenHints ?? DockLayout.hints(entries: visibleEntries, open: openNotInDock)
+        frozenHints ?? DockLayout.hints(entries: visibleEntries, open: openNotInDock, listed: listedInClosedFolders)
     }
 
     /// Freezes the letters, keeping any already on screen.
     func freezeHints() {
-        frozenHints = DockLayout.hints(entries: visibleEntries, open: openNotInDock, keeping: frozenHints ?? [:])
+        frozenHints = DockLayout.hints(entries: visibleEntries, open: openNotInDock, keeping: frozenHints ?? [:],
+                                       listed: listedInClosedFolders)
     }
 
     func unfreezeHints() { frozenHints = nil }
@@ -2269,9 +2382,12 @@ final class DockStore: ObservableObject {
         entries = e
     }
 
+    /// 20a: opens or closes a folder; 20f: opening one may close the others.
     func toggle(_ id: UUID) {
-        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
-        entries[i].isOpen.toggle()
+        var e = entries
+        guard DockLayout.toggleFolder(id, in: &e, oneAtATime: Preferences.shared.oneFolderOpen) else { return }
+        folderChangeUnseen = false
+        entries = e
     }
 
     /// Removes an entry. Removing a folder keeps its apps, in the folder's place.
@@ -2315,6 +2431,12 @@ final class DockStore: ObservableObject {
 
     func drop(_ payload: DragPayload, at spot: DropSpot) {
         var e = entries
-        if DockLayout.drop(payload, at: spot, in: &e) { entries = e }
+        guard DockLayout.drop(payload, at: spot, in: &e) else { return }
+        // 20f: a drop that opened a folder (20c) closes the others.
+        if Preferences.shared.oneFolderOpen, let opened = DockLayout.folderOpened(from: entries, to: e) {
+            DockLayout.keepOnlyOpen(opened, in: &e)
+        }
+        folderChangeUnseen = false
+        entries = e
     }
 }

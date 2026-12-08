@@ -14,6 +14,7 @@ enum SelfTest {
         removeRules(&c)
         spotRules(&c)
         letterKeys(&c)
+        folders(&c)
         search(&c)
         switcher(&c)
         switchBack(&c)
@@ -490,6 +491,126 @@ enum SelfTest {
         c.equal(switcher[.app(app("QuickTime Player").key)], "u", "and Q is kept for Quit")
     }
 
+    // MARK: docs/BEHAVIOUR.md rule 20
+
+    private static func folders(_ c: inout Checker) {
+        let xcode = pin("Xcode"), tower = pin("Tower"), notes = pin("Notes")
+        var dev = DockEntry.newFolder("Dev", [xcode, tower])
+        dev.isOpen = false
+        var writing = DockEntry.newFolder("Writing", [notes])
+        writing.isOpen = true
+        func open(_ e: [DockEntry]) -> [String] { e.filter { $0.isFolder && $0.isOpen }.map(\.title) }
+
+        // 20a: a click opens or closes just that folder.
+        var e = [pin("Finder"), dev, writing]
+        c.expect(DockLayout.toggleFolder(dev.id, in: &e, oneAtATime: false), "20a: a folder's heading opens it")
+        c.equal(open(e), ["Dev", "Writing"], "20a: opening one leaves the others as they were")
+        DockLayout.toggleFolder(dev.id, in: &e, oneAtATime: false)
+        c.equal(open(e), ["Writing"], "20a: clicking again closes it")
+        c.expect(!DockLayout.toggleFolder(e[0].id, in: &e, oneAtATime: false), "20a: an app row isn't a folder")
+
+        // 20f: one at a time.
+        DockLayout.toggleFolder(dev.id, in: &e, oneAtATime: true)
+        c.equal(open(e), ["Dev"], "20f: opening a folder closes the others")
+        DockLayout.toggleFolder(dev.id, in: &e, oneAtATime: true)
+        c.equal(open(e), [], "20f: closing one opens nothing else")
+
+        // 20c, 20f: a drop on a closed folder's heading opens it.
+        let before = [pin("Finder"), dev, writing]
+        var dropped = before
+        DockLayout.drop(.entry(before[0].id), at: .into(dev.id), in: &dropped)
+        c.equal(names(dropped), ["Dev[Xcode, Tower, Finder]", "Writing[Notes]"], "20c: dropped on a heading, an app goes last in the folder")
+        c.equal(DockLayout.folderOpened(from: before, to: dropped), dev.id, "20c: and the folder opens")
+        DockLayout.keepOnlyOpen(dev.id, in: &dropped)
+        c.equal(open(dropped), ["Dev"], "20f: a drop that opens a folder closes the others")
+        var moved = before
+        DockLayout.drop(.entry(before[0].id), at: .into(writing.id), in: &moved)
+        c.equal(DockLayout.folderOpened(from: before, to: moved), nil, "20c: a drop on a folder that's already open opens nothing")
+
+        // 20h, 20g: all at once.
+        var all = before
+        c.expect(DockLayout.setAllFolders(open: false, in: &all), "20h: Close all folders")
+        c.equal(open(all), [], "20h: every folder closes")
+        c.expect(!DockLayout.setAllFolders(open: false, in: &all), "20h: nothing to close, nothing changes")
+        DockLayout.setAllFolders(open: true, in: &all)
+        c.equal(open(all), ["Dev", "Writing"], "20h: Open all folders")
+
+        // 20d: a closed folder's heading carries the mark of what's inside.
+        let xk = app("Xcode").key, tk = app("Tower").key
+        c.equal(DockLayout.folderMark(dev, running: [], front: nil, listed: []), .plain, "20d: nothing running: no mark")
+        c.equal(DockLayout.folderMark(dev, running: [tk], front: nil, listed: []), .running, "20d: one running: the short bar")
+        c.equal(DockLayout.folderMark(dev, running: [tk, xk], front: xk, listed: []), .front, "20d: one in front: the tall bar")
+        c.equal(DockLayout.folderMark(dev, running: [app("Notes").key], front: nil, listed: []), .plain, "20d: another folder's app doesn't mark this one")
+        c.equal(DockLayout.folderMark(writing, running: [app("Notes").key], front: nil, listed: []), .plain, "20d: open, the rows have their own marks")
+        c.equal(DockLayout.folderMark(dev, running: [tk], front: tk, listed: [tk]), .plain, "20e: its running apps listed, the heading needs no mark")
+
+        // 20e: how many are listed.
+        let both: Set<String> = [xk, tk, app("Notes").key]
+        c.equal(DockLayout.listedRunning(in: [dev, writing], running: both, limit: 0), both, "20e: all of them by default")
+        c.equal(DockLayout.listedRunning(in: [dev, writing], running: both, limit: 1), [xk, app("Notes").key],
+                "20e: at most 1: the first running app in each folder's order")
+        c.equal(DockLayout.listedRunning(in: [dev], running: [tk], limit: 1), [tk], "20e: the first one running, not the first one in the folder")
+        c.equal(DockLayout.listedRunning(in: [dev], running: both, limit: 3), [xk, tk], "20e: fewer running than the most: all of them")
+        c.equal(DockLayout.folderMark(dev, running: both, front: tk, listed: [xk]), .front, "20e: a running app that isn't listed still marks the heading")
+
+        // 20e, 20j: running apps stay listed under a closed folder, with letters.
+        c.expect(DockLayout.staysListed(tower, listed: [tk]), "20e: a running app stays listed")
+        c.expect(!DockLayout.staysListed(xcode, listed: [tk]), "20e: one that isn't running is put away")
+        c.expect(!DockLayout.staysListed(tower, listed: []), "20e: off, nothing stays")
+        let off = DockLayout.hints(entries: [dev], open: [])
+        let on = DockLayout.hints(entries: [dev], open: [], listed: [tk])
+        c.equal(off[.app(tk)], nil, "20j: put away in a closed folder: no letter")
+        c.equal(on[.app(tk)], "t", "20j: listed while closed: it has its letter")
+        c.equal(on[.app(xk)], nil, "20j: the ones still put away have none")
+
+        // 20g: closing when you leave.
+        func leaves(setting: Bool = true, inside: Bool = false, dragging: Bool = false, renaming: Bool = false,
+                    searching: Bool = false, keyboard: Bool = false) -> Bool {
+            DockLayout.closesFoldersOnLeave(setting: setting, pointerInside: inside, dragging: dragging,
+                                            renaming: renaming, searching: searching, hasKeyboard: keyboard)
+        }
+        c.expect(leaves(), "20g: the pointer has left: folders close")
+        c.expect(!leaves(setting: false), "20g: off by default, nothing closes by itself")
+        c.expect(!leaves(inside: true), "20g: not while the pointer is on the dock")
+        c.expect(!leaves(dragging: true), "20g: not during a drag")
+        c.expect(!leaves(renaming: true), "20g: not while renaming")
+        c.expect(!leaves(searching: true), "20g: not while searching")
+        c.expect(!leaves(keyboard: true), "20g: not while the dock has the keyboard")
+
+        // 20l: spring-loading, and going back.
+        let start = [pin("Finder"), dev, writing]
+        c.equal(DockLayout.springTarget(.into(dev.id), in: start), dev.id, "20l: a drag resting on a closed folder's heading is waiting to spring it")
+        c.equal(DockLayout.springTarget(.into(writing.id), in: start), nil, "20l: an open folder has nothing to spring")
+        c.equal(DockLayout.springTarget(.before(dev.id), in: start), nil, "20l: above the heading isn't on it")
+        c.equal(DockLayout.springTarget(nil, in: start), nil, "20l: no drag, no spring")
+        var s1 = start
+        let sprung = DockLayout.springOpen(dev.id, in: &s1, oneAtATime: false)
+        c.equal(open(s1), ["Dev", "Writing"], "20l: the folder springs open")
+        var away = s1
+        DockLayout.drop(.entry(start[0].id), at: .end, in: &away)
+        c.expect(sprung.map { DockLayout.springBack($0, in: &away) } ?? false, "20l: dropped somewhere else, it goes back")
+        c.equal(open(away), ["Writing"], "20l: closed again, the others as they were")
+        var into = s1
+        DockLayout.drop(.entry(start[0].id), at: .before(xcode.id), in: &into)
+        c.expect(!(sprung.map { DockLayout.springBack($0, in: &into) } ?? true), "20l: dropped inside it, it stays open")
+        c.equal(names(into), ["Dev[Finder, Xcode, Tower]", "Writing[Notes]"], "20l: the app lands at the place you chose inside")
+        c.equal(open(into), ["Dev", "Writing"], "20l: and the folder stays open")
+        var one = start
+        let sprungOne = DockLayout.springOpen(dev.id, in: &one, oneAtATime: true)
+        c.equal(open(one), ["Dev"], "20l, 20f: springing one closes the others")
+        if let sprungOne { DockLayout.springBack(sprungOne, in: &one) }
+        c.equal(open(one), ["Writing"], "20l: going back reopens the folder it closed")
+        c.expect(DockLayout.springOpen(writing.id, in: &one, oneAtATime: false) == nil, "20l: an open folder doesn't spring")
+
+        // 20k: rows are uncovered one after another, from the top.
+        func reveal(_ p: CGFloat) -> [CGFloat] { (0..<4).map { DockLayout.rowReveal(progress: p, index: $0, count: 4) } }
+        c.equal(reveal(0), [0, 0, 0, 0], "20k: closed, no row shows")
+        c.equal(reveal(0.25), [1, 0, 0, 0], "20k: a quarter open, the first of four rows is out")
+        c.equal(reveal(0.625), [1, 1, 0.5, 0], "20k: the next one is uncovered only once the one above is out")
+        c.equal(reveal(1), [1, 1, 1, 1], "20k: open, every row shows")
+        c.equal(reveal(0.625).reduce(0, +), 2.5, "20k: the folder's height grows evenly as it opens")
+    }
+
     // MARK: Search
 
     private static func search(_ c: inout Checker) {
@@ -692,6 +813,10 @@ enum SelfTest {
                         CGRect(x: 0, y: 450, width: 720, height: 450), CGRect(x: 720, y: 450, width: 720, height: 450)]
         c.equal(Snap.describe(quarters), "2 × 2 grid", "four quarters read 2 × 2 grid")
         c.equal(Snap.describe([left, quarters[1], quarters[3]]), "Split in 3", "a half and two quarters read Split in 3")
+        c.equal(Snap.title(count: 2), "Pair", "two snapped windows are called a Pair")
+        c.equal(Snap.title(count: 4), "4 windows", "more than two go by how many")
+        c.equal(Snap.spoken([top, bottom]), "Pair, stacked", "a pair is read out with how it's laid out")
+        c.equal(Snap.spoken(quarters), "2 × 2 grid", "a larger group is read out by its arrangement alone")
 
         let pair: [CGWindowID: CGRect] = [1: CGRect(x: 0, y: 25, width: 716, height: 875),
                                           3: CGRect(x: 724, y: 25, width: 716, height: 875)]

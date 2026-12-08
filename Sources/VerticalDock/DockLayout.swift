@@ -122,6 +122,123 @@ enum DockLayout {
         e.append(item)
     }
 
+    // MARK: Folders (rule 20)
+
+    /// 20a, 20f: opens or closes a folder. With `oneAtATime`, opening one
+    /// closes the others. Returns false if there's no such folder.
+    @discardableResult
+    static func toggleFolder(_ id: UUID, in e: inout [DockEntry], oneAtATime: Bool) -> Bool {
+        guard let i = e.firstIndex(where: { $0.id == id && $0.isFolder }) else { return false }
+        e[i].isOpen.toggle()
+        if oneAtATime && e[i].isOpen { keepOnlyOpen(id, in: &e) }
+        return true
+    }
+
+    /// 20f: every folder but this one closes.
+    static func keepOnlyOpen(_ id: UUID, in e: inout [DockEntry]) {
+        for i in e.indices where e[i].isFolder && e[i].id != id && e[i].isOpen { e[i].isOpen = false }
+    }
+
+    /// 20g, 20h: opens or closes every folder. Returns false when nothing changed.
+    @discardableResult
+    static func setAllFolders(open: Bool, in e: inout [DockEntry]) -> Bool {
+        var changed = false
+        for i in e.indices where e[i].isFolder && e[i].isOpen != open {
+            e[i].isOpen = open
+            changed = true
+        }
+        return changed
+    }
+
+    /// 20f after a drop: the folder a drop just opened, if any.
+    static func folderOpened(from before: [DockEntry], to after: [DockEntry]) -> UUID? {
+        let wasOpen = Set(before.filter { $0.isFolder && $0.isOpen }.map(\.id))
+        let known = Set(before.map(\.id))
+        return after.first { $0.isFolder && $0.isOpen && known.contains($0.id) && !wasOpen.contains($0.id) }?.id
+    }
+
+    /// 20e: whether this app's row shows under its folder even while the
+    /// folder is closed. `listed` is empty unless the setting is on.
+    static func staysListed(_ child: DockEntry, listed: Set<String>) -> Bool {
+        child.app.map { listed.contains($0.key) } ?? false
+    }
+
+    /// 20e: the running apps listed under closed folders: in each folder,
+    /// the first `limit` of them in its order (0: all of them).
+    static func listedRunning(in e: [DockEntry], running: Set<String>, limit: Int) -> Set<String> {
+        var out = Set<String>()
+        for f in e where f.isFolder {
+            let keys = f.children.compactMap { $0.app?.key }.filter(running.contains)
+            out.formUnion(limit > 0 ? Array(keys.prefix(limit)) : keys)
+        }
+        return out
+    }
+
+    /// 20d: a folder heading's mark. Open it has none, and closed it counts
+    /// only apps that aren't listed under it (20e): rows carry their own.
+    static func folderMark(_ folder: DockEntry, running: Set<String>, front: String?, listed: Set<String>) -> RowMark {
+        guard !folder.isOpen else { return .plain }
+        let keys = folder.children.compactMap { $0.app?.key }.filter { !listed.contains($0) }
+        if let front, keys.contains(front) { return .front }
+        return keys.contains(where: running.contains) ? .running : .plain
+    }
+
+    /// 20g: whether folders close now that you've left the dock.
+    static func closesFoldersOnLeave(setting: Bool, pointerInside: Bool, dragging: Bool, renaming: Bool,
+                                     searching: Bool, hasKeyboard: Bool) -> Bool {
+        setting && !pointerInside && !dragging && !renaming && !searching && !hasKeyboard
+    }
+
+    /// 20l: a folder sprung open during a drag, and how things were before.
+    struct Sprung: Equatable {
+        let id: UUID
+        /// What it held when it sprang open.
+        let held: [UUID]
+        /// The folders that were open before.
+        let wasOpen: Set<UUID>
+    }
+
+    /// How long a drag rests on a closed folder's heading before it springs open.
+    static let springDelay: TimeInterval = 0.7
+
+    /// 20l: the closed folder a drag at this spot is resting on, if any.
+    static func springTarget(_ spot: DropSpot?, in e: [DockEntry]) -> UUID? {
+        guard case .into(let id)? = spot else { return nil }
+        return e.contains { $0.id == id && $0.isFolder && !$0.isOpen } ? id : nil
+    }
+
+    /// 20l: springs a closed folder open (closing the others with 20f on).
+    static func springOpen(_ id: UUID, in e: inout [DockEntry], oneAtATime: Bool) -> Sprung? {
+        guard let i = e.firstIndex(where: { $0.id == id && $0.isFolder && !$0.isOpen }) else { return nil }
+        let sprung = Sprung(id: id, held: e[i].children.map(\.id),
+                            wasOpen: Set(e.filter { $0.isFolder && $0.isOpen }.map(\.id)))
+        e[i].isOpen = true
+        if oneAtATime { keepOnlyOpen(id, in: &e) }
+        return sprung
+    }
+
+    /// 20l: the drag is over. Unless something landed in the sprung folder
+    /// (or it's gone), every folder goes back to how it was. Returns whether
+    /// anything changed.
+    @discardableResult
+    static func springBack(_ s: Sprung, in e: inout [DockEntry]) -> Bool {
+        guard let f = e.first(where: { $0.id == s.id && $0.isFolder }), f.children.map(\.id) == s.held else { return false }
+        var changed = false
+        for i in e.indices where e[i].isFolder && e[i].isOpen != s.wasOpen.contains(e[i].id) {
+            e[i].isOpen = s.wasOpen.contains(e[i].id)
+            changed = true
+        }
+        return changed
+    }
+
+    /// 20k: how far one row is uncovered (0 to 1) when its folder is
+    /// `progress` of the way open. Rows are uncovered one after another, top
+    /// down: `index` of `count` rows that open and close with the folder.
+    static func rowReveal(progress: CGFloat, index: Int, count: Int) -> CGFloat {
+        guard count > 0 else { return progress >= 1 ? 1 : 0 }
+        return min(max(progress * CGFloat(count) - CGFloat(index), 0), 1)
+    }
+
     // MARK: Where a drag would land
 
     /// Where a drop at this point would land, given each row's frame. Upper half
@@ -205,14 +322,15 @@ enum DockLayout {
         }
     }
 
+    /// `listed`: apps that show under their folder even while it's closed (20e).
     static func hints(entries: [DockEntry], open: [AppRef], reserved: Set<Character> = [],
-                      keeping: [HintTarget: Character] = [:]) -> [HintTarget: Character] {
+                      keeping: [HintTarget: Character] = [:], listed: Set<String> = []) -> [HintTarget: Character] {
         var rows: [(target: HintTarget, name: String)] = []
         for e in entries {
             if e.isFolder {
                 rows.append((.folder(e.id), e.title))
-                if e.isOpen {
-                    for c in e.children { if let a = c.app { rows.append((.app(a.key), a.name)) } }
+                for c in e.children where e.isOpen || staysListed(c, listed: listed) {
+                    if let a = c.app { rows.append((.app(a.key), a.name)) }
                 }
             } else if e.layout != nil {
                 rows.append((.layout(e.id), e.title))

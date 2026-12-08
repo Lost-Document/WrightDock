@@ -531,6 +531,7 @@ final class DockPanelController {
 
     private func mouseExited() {
         store.landWaiting()
+        store.leftDock()
         pointerMoved()
     }
 

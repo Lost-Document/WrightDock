@@ -64,8 +64,9 @@ enum TextSize: String, CaseIterable {
 /// Every user setting in one place, saved to UserDefaults.
 ///
 /// To add a setting: add a property here (stored and saved in `didSet`, or
-/// computed when another part of the system owns it), then a row in
-/// `PreferencesView`. Anything that must react observes `Preferences.shared`.
+/// computed when another part of the system owns it), then one row in a card
+/// on the settings board (`SettingsView.swift`). Anything that must react
+/// observes `Preferences.shared`.
 @MainActor
 final class Preferences: ObservableObject {
     static let shared = Preferences()
@@ -85,6 +86,39 @@ final class Preferences: ObservableObject {
         static let showBack = "showBack"
         static let memberClick = "memberClick"
         static let switchBack = "switchBack"
+        static let foldersListRunning = "foldersListRunning"
+        static let oneFolderOpen = "oneFolderOpen"
+        static let foldersCloseOnLeave = "foldersCloseOnLeave"
+        static let foldersSpringOpen = "foldersSpringOpen"
+        static let foldersListLimit = "foldersListLimit"
+    }
+
+    /// A drag resting on a closed folder's heading springs it open (20l).
+    /// On by default.
+    @Published var foldersSpringOpen: Bool {
+        didSet { UserDefaults.standard.set(foldersSpringOpen, forKey: Key.foldersSpringOpen) }
+    }
+
+    /// A closed folder keeps the rows of its running apps (BEHAVIOUR.md 20e).
+    /// Off by default.
+    @Published var foldersListRunning: Bool {
+        didSet { UserDefaults.standard.set(foldersListRunning, forKey: Key.foldersListRunning) }
+    }
+
+    /// How many running apps a closed folder lists at most (20e). 0, the
+    /// default, is all of them.
+    @Published var foldersListLimit: Int {
+        didSet { UserDefaults.standard.set(foldersListLimit, forKey: Key.foldersListLimit) }
+    }
+
+    /// Opening a folder closes the others (20f). Off by default.
+    @Published var oneFolderOpen: Bool {
+        didSet { UserDefaults.standard.set(oneFolderOpen, forKey: Key.oneFolderOpen) }
+    }
+
+    /// Open folders close once you've left the dock (20g). Off by default.
+    @Published var foldersCloseOnLeave: Bool {
+        didSet { UserDefaults.standard.set(foldersCloseOnLeave, forKey: Key.foldersCloseOnLeave) }
     }
 
     @Published var memberClick: MemberClick {
@@ -221,190 +255,11 @@ final class Preferences: ObservableObject {
         offerUndo = d.bool(forKey: Key.offerUndo)
         showBack = d.bool(forKey: Key.showBack)
         switchBack = d.bool(forKey: Key.switchBack)
+        foldersListRunning = d.bool(forKey: Key.foldersListRunning)
+        foldersListLimit = max(d.integer(forKey: Key.foldersListLimit), 0)
+        oneFolderOpen = d.bool(forKey: Key.oneFolderOpen)
+        foldersCloseOnLeave = d.bool(forKey: Key.foldersCloseOnLeave)
+        foldersSpringOpen = d.object(forKey: Key.foldersSpringOpen) as? Bool ?? true
         memberClick = MemberClick(rawValue: d.string(forKey: Key.memberClick) ?? "") ?? .whole
-    }
-}
-
-// MARK: Settings window
-
-@MainActor
-final class PreferencesWindowController {
-    private var window: NSWindow?
-    var showSetup: () -> Void = {}
-
-    func show() {
-        if window == nil {
-            let host = NSHostingController(rootView: PreferencesView(showSetup: { [weak self] in self?.showSetup() }))
-            let w = NSWindow(contentViewController: host)
-            w.title = "Vertical Dock Settings"
-            w.styleMask = [.titled, .closable]
-            w.isReleasedWhenClosed = false
-            w.center()
-            window = w
-        }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
-    }
-}
-
-struct PreferencesView: View {
-    @ObservedObject private var prefs = Preferences.shared
-    let showSetup: () -> Void
-
-    var body: some View {
-        Form {
-            Section("Dock") {
-                Picker("Height", selection: $prefs.height) {
-                    Text("Fit to your apps").tag(DockHeight.fit)
-                    Text("Full height of the screen").tag(DockHeight.full)
-                }
-                .pickerStyle(.radioGroup)
-
-                Picker("Keep space for it", selection: $prefs.docked) {
-                    Text("Off, floats over windows").tag(DockedStyle.off)
-                    Text("Full, with names").tag(DockedStyle.full)
-                    Text("Icons, names on hover").tag(DockedStyle.icons)
-                }
-                .pickerStyle(.radioGroup)
-
-                if prefs.docked == .icons {
-                    Text(prefs.hideSystemDock
-                         ? "The macOS Dock holds this space, underneath Vertical Dock, so apps and snapping tools leave it free on their own."
-                         : "Turn on Hide the macOS Dock (below) to have macOS hold this space itself. Until then, windows are moved out of it.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if prefs.docked == .off {
-                    Picker("When not in use", selection: $prefs.visibility) {
-                        Text("Hide until hovered").tag(DockMode.peek)
-                        Text("Always visible").tag(DockMode.full)
-                    }
-                    .pickerStyle(.radioGroup)
-                } else if !prefs.accessibilityAllowed {
-                    LabeledContent("Accessibility") {
-                        Button("Open Privacy Settings…") { Windows.openPermissionSettings() }
-                    }
-                    Text("macOS has no way to set screen space aside for an app, so Vertical Dock moves windows out of its strip when they overlap it. That needs Accessibility.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-
-                Picker("Text size", selection: $prefs.textSize) {
-                    Text("Small").tag(TextSize.small)
-                    Text("Default").tag(TextSize.regular)
-                    Text("Large").tag(TextSize.large)
-                }
-                .pickerStyle(.segmented)
-
-                Toggle(isOn: $prefs.pinnedPerSpace) {
-                    Text("Separate pinned apps for each Space")
-                    Text("New Spaces start empty, and Open lists only apps with windows on the Space you're on.")
-                }
-
-                Toggle(isOn: $prefs.showIcons) {
-                    Text("Show app icons")
-                    Text(prefs.docked == .icons
-                         ? "Always on in icons mode."
-                         : "Small icons before each name, the same size as the text.")
-                }
-                .disabled(prefs.docked == .icons)
-            }
-
-            Section {
-                Toggle(isOn: $prefs.windowTitles) {
-                    Text("Show window titles")
-                    Text("Apps with two or more windows on this Space list them under their name. Click one to bring it forward. Also lets you switch Spaces from the Desktop row.")
-                }
-                Toggle(isOn: $prefs.snapGroups) {
-                    Text("Group snapped windows")
-                    Text("Windows snapped side by side, by macOS or a tool like Rectangle, share one row that shows or minimizes them together. Their apps leave their usual place until the windows are moved apart.")
-                }
-                Toggle(isOn: $prefs.clickToMinimize) {
-                    Text("Click again to minimize")
-                    Text("Clicking a window, a group, or an app with one window that's already in front minimizes it, as on Windows.")
-                }
-                Picker("Clicking a window in a group or layout", selection: $prefs.memberClick) {
-                    Text("Brings back the whole arrangement").tag(MemberClick.whole)
-                    Text("Shows just that window, in its place").tag(MemberClick.inPlace)
-                    Text("Shows just that window, where it was on its own").tag(MemberClick.onOwn)
-                }
-                .pickerStyle(.radioGroup)
-                Toggle(isOn: $prefs.switchBack) {
-                    Text("Switcher brings back groups and layouts")
-                    Text("Choosing an app or window with ⌘Tab that's in a group or open layout brings the whole arrangement back, with it in front.")
-                }
-                Toggle(isOn: $prefs.showBack) {
-                    Text("Back")
-                    Text("A row at the top of the dock, and ⌥`, take you back to the window you were in before. Pressing again flips back.")
-                }
-                Toggle(isOn: $prefs.offerUndo) {
-                    Text("Offer Undo")
-                    Text("After the dock moves or puts away several windows, a short line beside it says what it did, with Undo (⌘Z).")
-                }
-                if prefs.windowTitles || prefs.snapGroups || prefs.clickToMinimize {
-                    LabeledContent("Accessibility") {
-                        if prefs.accessibilityAllowed {
-                            Text("Allowed").foregroundStyle(.secondary)
-                        } else {
-                            Button("Open Privacy Settings…") { Windows.openPermissionSettings() }
-                        }
-                    }
-                }
-            } header: {
-                Text("Windows")
-            } footer: {
-                if (prefs.windowTitles || prefs.snapGroups || prefs.clickToMinimize) && !prefs.accessibilityAllowed {
-                    Text("macOS needs to allow Vertical Dock under Privacy & Security → Accessibility. It reads window titles and presses macOS's Space keys for you, nothing else.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
-
-            Section {
-                Picker("Shortcut", selection: $prefs.switcherShortcut) {
-                    Text("Off").tag(SwitcherShortcut.off)
-                    Text("⌥Tab").tag(SwitcherShortcut.optionTab)
-                    Text("⌘Tab, instead of the macOS switcher").tag(SwitcherShortcut.commandTab)
-                }
-                .pickerStyle(.radioGroup)
-            } header: {
-                Text("App switcher")
-            } footer: {
-                Group {
-                    if let problem = prefs.switcherProblem {
-                        Text(problem).foregroundStyle(.red)
-                    } else if let note = prefs.switcherNote {
-                        Text(note).foregroundStyle(.orange)
-                    } else if prefs.switcherShortcut == .commandTab {
-                        Text("Turns off the macOS ⌘Tab switcher while Vertical Dock runs, using a setting Apple doesn't document. It comes back when you quit, switch this off, or if Vertical Dock crashes.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Hold the keys and tap Tab to move down your open apps, ⇧Tab to move up, or a letter to jump. Let go to switch, or press Esc to cancel.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.caption)
-            }
-
-            Section {
-                Toggle("Hide the macOS Dock while Vertical Dock runs", isOn: $prefs.hideSystemDock)
-            } header: {
-                Text("macOS Dock")
-            } footer: {
-                Text("Quitting Vertical Dock always brings the macOS Dock back.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("General") {
-                Toggle("Open at login", isOn: $prefs.openAtLogin)
-                LabeledContent("Setup and permissions") {
-                    Button("Run setup again…", action: showSetup)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }

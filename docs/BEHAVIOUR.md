@@ -196,9 +196,9 @@ clicking either brings that one back.
 - 11b. The answer line says so, with Undo: the others come back as they were.
   ⌥-clicking the same thing again does the same as Undo.
 
-## Rule 12 — Side by side
+## Rule 12 — Pair
 
-- 12a. "Side by side with…" in a window's (or a single-window app's)
+- 12a. "Pair with…" in a window's (or a single-window app's)
   right-click menu lists the other windows on this desktop. Picking one puts
   that one on the left half and this one on the right, both in front: a
   group (rule 3), with Undo (rule 8).
@@ -282,3 +282,52 @@ anything up twice.
   it's in place for right now; if neither, the group.
 - 19d. Already in place and in front, only the keyboard moves: nothing
   jumps.
+
+## Rule 20 — Folders
+
+A folder is a heading with its apps under it, one level deep, on one faint
+background.
+
+- 20a. A click on the heading, or its letter, opens or closes the folder.
+  The heading says how many apps it holds.
+- 20b. A folder stays as you left it, open or closed, on each Space's list
+  and across restarts. Only you open or close one, apart from 20c and the
+  settings in 20f and 20g.
+- 20c. Dropping an app on a heading puts it last in the folder and opens
+  it. A drop between a folder's rows puts it there.
+- 20d. A closed folder's heading carries the mark of what's inside (rule 9):
+  a short bar when one of its apps is running, a tall bar and a light fill
+  when one is in front. Open, the heading has no mark: its rows have their
+  own.
+- 20e. A setting, **Closed folders list their running apps**, off by
+  default. On, a closed folder keeps the rows of its apps that are running,
+  in their order, and puts the rest away. **Show at most** says how many:
+  1, 2, 3, 5 or all of them (the default); with more running than that, the
+  first ones in the folder's order are listed. The heading has a mark (20d)
+  only for running apps that aren't listed. These rows come and go as apps
+  start and quit, and wait while the pointer is on the dock (7a).
+- 20f. A setting, **One folder open at a time**, off by default. On,
+  opening a folder (20a, 20c) closes the others.
+- 20g. A setting, **Close folders when you leave the dock**, off by
+  default. On, open folders close once the dock has closed or, when it's
+  always on screen, once the pointer has left it. Never during a drag, while
+  renaming or searching, or while the dock has the keyboard.
+- 20h. A heading's right-click menu has Open all folders and Close all
+  folders (with 20f on, only Close all).
+- 20i. Search finds apps in closed folders without opening them; the result
+  names the folder.
+- 20j. Apps put away in a closed folder have no letter; running apps listed
+  there (20e) do. An open folder with nothing in it says "Drop apps here".
+  A folder whose apps are all in arrangements steps aside (1b).
+- 20k. Opening uncovers the rows from the heading down, one after another,
+  each fading in as it's uncovered, while the rows below slide down and the
+  dock grows with them. Closing is the same backwards and a little quicker.
+  The chevron turns with it. With Reduce motion on in macOS, or while the
+  dock isn't showing, it's instant.
+- 20l. A setting, **Folders spring open during a drag**, on by default.
+  Holding a dragged app (from the dock or from Finder) on a closed folder's
+  heading for a moment springs the folder open, so the app can be dropped at
+  a place inside. Dropped in it, the folder stays open (20c). Dropped
+  anywhere else, or the drag given up, it goes back: the folder closes
+  again, and any folder it closed (20f) reopens. Springing another folder
+  sends the first one back.

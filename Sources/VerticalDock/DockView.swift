@@ -274,33 +274,7 @@ struct DockView: View {
         }
         ForEach(store.visibleEntries) { entry in
             if entry.isFolder {
-                // A folder is its header plus its apps on one faint shared
-                // background, instead of a folder icon and an indent: every
-                // icon stays in the same column.
-                VStack(alignment: .leading, spacing: 1) {
-                    FolderRow(folder: entry)
-                    if entry.isOpen {
-                        if entry.children.isEmpty {
-                            emptyFolder(entry.id)
-                        }
-                        ForEach(entry.children) { child in
-                            if let app = child.app {
-                                AppRow(ref: app, entryID: child.id, parentID: entry.id,
-                                       isLastChild: child.id == entry.children.last?.id)
-                                WindowRows(ref: app, indented: false)
-                            }
-                        }
-                    }
-                }
-                .padding(.bottom, entry.isOpen ? 3 : 0)
-                .background(alignment: .leading) {
-                    // 4pt in from the card's sides; ends inside the card when cut short.
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(entry.isOpen ? 0.035 : 0))
-                        .frame(width: compact ? DockPanelController.iconCardWidth - 8 : nil)
-                        .padding(.horizontal, 4)
-                }
-                .padding(.vertical, 2)
+                FolderSection(folder: entry)
             } else if let g = active[entry.id], store.renamingID != entry.id {
                 // Open: the layout's row becomes its live group, in its place.
                 SnapGroupCard(group: g, layoutEntry: entry)
@@ -325,18 +299,6 @@ struct DockView: View {
             .foregroundStyle(.tertiary)
             .padding(.leading, indent)
             .frame(maxWidth: .infinity, minHeight: prefs.textSize.row, alignment: .leading)
-    }
-
-    private func emptyFolder(_ fid: UUID) -> some View {
-        placeholder("Drop apps here", indent: 18)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(store.dropSpot == .into(fid) ? Color.accentColor.opacity(0.18) : .clear)
-                    .padding(.horizontal, 6)
-            )
-            .overlay(alignment: .bottom) { if store.dropSpot == .after(fid) { DropLine().offset(y: 3) } }
-            .modifier(ReportFrame(key: .emptyFolder(fid)))
-            .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .into(fid)))
     }
 
     /// Empty space at the end of the list: drop here to append, right-click for a new folder.
@@ -552,17 +514,17 @@ struct LaterRow: View {
     }
 }
 
-/// Rule 12a: "Side by side with…", listing the other windows here.
-struct SideBySideMenu: View {
+/// Rule 12a: "Pair with…", listing the other windows here.
+struct PairMenu: View {
     @EnvironmentObject var store: DockStore
     let window: WindowItem
 
     var body: some View {
         let others = store.partners(for: window)
         if !others.isEmpty {
-            Menu("Side by side with") {
+            Menu("Pair with") {
                 ForEach(others, id: \.window.id) { o in
-                    Button(o.label) { store.sideBySide(window, with: o.window) }
+                    Button(o.label) { store.pair(window, with: o.window) }
                 }
             }
         }
@@ -793,6 +755,10 @@ struct RowLabel: View {
     @Environment(\.dockVisibleWidth) private var visibleWidth
     /// A folder's heading: shorter and quieter than an app row.
     var header = false
+    /// A heading that shows the running bar (a closed folder, 20d).
+    var headerMark = false
+    /// The symbol turned a quarter: an open folder's chevron.
+    var symbolTurned = false
     /// Drawn in the icon's place, instead of `icon` or `symbol`.
     var glyph: AnyView? = nil
     @State private var hovering = false
@@ -829,6 +795,7 @@ struct RowLabel: View {
                         Image(systemName: symbol)
                             .font(.system(size: header ? 9 : 12, weight: header ? .semibold : .regular))
                             .foregroundStyle(header ? .tertiary : .secondary)
+                            .rotationEffect(.degrees(symbolTurned ? 90 : 0))
                     }
                 }
                 .frame(width: size.icon, height: size.icon)
@@ -887,7 +854,7 @@ struct RowLabel: View {
         .frame(height: header ? size.row - 6 : size.row)
         .cardFill(fill, radius: 7, inset: 6, compact: compact, visible: visibleWidth)
         .overlay(alignment: .leading) {
-            if running && !header {
+            if running && (!header || headerMark) {
                 Capsule()
                     .fill(front ? Color.primary : Color.primary.opacity(0.35))
                     .frame(width: 3, height: front ? 14 : 10)
@@ -901,7 +868,8 @@ struct RowLabel: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.1), value: hovering)
-        .animation(.easeOut(duration: 0.15), value: folderOpen)
+        .animation(FolderMotion.chevron, value: folderOpen)
+        .animation(FolderMotion.chevron, value: symbolTurned)
     }
 }
 
@@ -959,7 +927,7 @@ struct AppRow: View {
             Button("Focus (⌥-click)") { store.focusOn(ref) }
             if running { Button("New window (⌘-click)") { store.newWindow(ref) } }
             if let w = store.soleWindow[ref.key] {
-                SideBySideMenu(window: w)
+                PairMenu(window: w)
                 Button("Later") { store.putLater(w) }
             }
             if running { Button("Quit") { store.quit(ref) } }
@@ -983,7 +951,7 @@ struct AppRow: View {
 }
 
 /// Windows snapped together, as one card: a heading with a small map of
-/// how they're laid out ("Side by side", "3 columns"…), then each app on its
+/// how they're laid out, a title ("Pair", "3 windows"…), then each app on its
 /// own row. Clicking the heading shows them all; clicking an app shows them
 /// all with that one in front. Docked as icons, the map and the icons stay.
 struct SnapGroupCard: View {
@@ -1007,7 +975,7 @@ struct SnapGroupCard: View {
         let similar = saved == nil ? store.layoutWithSameApps(as: group) : nil
         VStack(alignment: .leading, spacing: 1) {
             RowLabel(
-                name: saved?.title ?? group.layout,
+                name: saved?.title ?? group.title,
                 dimmed: group.minimized,
                 showsIcon: prefs.iconsShown,
                 hoverable: !store.isDragging,
@@ -1121,6 +1089,158 @@ struct LayoutMap: View {
     }
 }
 
+/// Rule 20: a folder is its heading plus its apps on one faint shared
+/// background, instead of a folder icon and an indent: every icon stays in
+/// the same column.
+struct FolderSection: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    @Environment(\.compactDock) private var compact
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let folder: DockEntry
+    /// How far open it's drawn: 0 closed, 1 open (20k).
+    @State private var progress: CGFloat
+    /// Whether the rows that are put away while it's closed are built: while
+    /// it's open, and until it has finished closing.
+    @State private var mounted: Bool
+
+    init(folder: DockEntry) {
+        self.folder = folder
+        _progress = State(initialValue: folder.isOpen ? 1 : 0)
+        _mounted = State(initialValue: folder.isOpen)
+    }
+
+    var body: some View {
+        // 20e: rows that stay while it's closed.
+        let listed = store.listedInClosedFolders
+        let rows = folder.children.filter { $0.app != nil && (mounted || DockLayout.staysListed($0, listed: listed)) }
+        // The rows that open and close with it, numbered from the top (20k).
+        let moving = rows.filter { !DockLayout.staysListed($0, listed: listed) }.map(\.id)
+        let anyStay = moving.count < rows.count
+        // How much of the background and bottom edge shows.
+        let shown = max(progress, anyStay ? 1 : 0)
+        VStack(alignment: .leading, spacing: 0) {
+            FolderRow(folder: folder)
+            if mounted && folder.children.isEmpty {
+                emptyRow.padding(.top, 1).modifier(FolderReveal(progress: progress, index: 0, count: 1))
+            }
+            ForEach(rows) { child in
+                if let app = child.app {
+                    let stays = DockLayout.staysListed(child, listed: listed)
+                    VStack(alignment: .leading, spacing: 1) {
+                        AppRow(ref: app, entryID: child.id, parentID: folder.id,
+                               isLastChild: child.id == folder.children.last?.id)
+                        WindowRows(ref: app, indented: false)
+                    }
+                    .padding(.top, 1)
+                    .modifier(FolderReveal(progress: stays ? 1 : progress,
+                                           index: stays ? 0 : moving.firstIndex(of: child.id) ?? 0,
+                                           count: stays ? 1 : moving.count))
+                }
+            }
+        }
+        .padding(.bottom, 3 * shown)
+        .background(alignment: .leading) {
+            // 4pt in from the card's sides; ends inside the card when cut short.
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.035 * shown))
+                .frame(width: compact ? DockPanelController.iconCardWidth - 8 : nil)
+                .padding(.horizontal, 4)
+        }
+        .padding(.vertical, 2)
+        .onChange(of: folder.isOpen) { _, open in
+            let animated = !reduceMotion && store.foldersAnimate && !store.folderChangeUnseen
+            let id = folder.id
+            if open {
+                // Built closed first, then opened on the next turn: a row can
+                // only be uncovered from where it has been drawn.
+                mounted = true
+                let count = max(folder.children.count, 1)
+                DispatchQueue.main.async {
+                    guard store.isFolderOpen(id) else { return }
+                    withAnimation(animated ? FolderMotion.opening(rows: count) : nil) { progress = 1 }
+                }
+            } else {
+                withAnimation(animated ? FolderMotion.closing : nil) { progress = 0 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? FolderMotion.closeTime + 0.05 : 0)) {
+                    if !store.isFolderOpen(id) { mounted = false }
+                }
+            }
+        }
+    }
+
+    /// 20j: an open folder with nothing in it.
+    private var emptyRow: some View {
+        Text("Drop apps here")
+            .font(.system(size: 12))
+            .foregroundStyle(.tertiary)
+            .padding(.leading, 18)
+            .frame(maxWidth: .infinity, minHeight: prefs.textSize.row, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(store.dropSpot == .into(folder.id) ? Color.accentColor.opacity(0.18) : .clear)
+                    .padding(.horizontal, 6)
+            )
+            .overlay(alignment: .bottom) { if store.dropSpot == .after(folder.id) { DropLine().offset(y: 3) } }
+            .modifier(ReportFrame(key: .emptyFolder(folder.id)))
+            .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .into(folder.id)))
+    }
+}
+
+/// 20k: how a folder opens and closes.
+enum FolderMotion {
+    /// Quick start, long soft landing, like the dock's own opening. A little
+    /// longer for a folder with many rows, so each still has its moment.
+    static func opening(rows: Int) -> Animation {
+        .timingCurve(0.2, 0.9, 0.25, 1, duration: min(0.2 + 0.012 * Double(rows), 0.32))
+    }
+    static let closeTime: TimeInterval = 0.18
+    static let closing = Animation.timingCurve(0.3, 0, 0.2, 1, duration: closeTime)
+    static let chevron = Animation.timingCurve(0.2, 0.9, 0.25, 1, duration: 0.2)
+}
+
+/// 20k: uncovers a folder's row from its top edge, as far as the folder's
+/// own progress has reached it. The row really is that tall meanwhile, so
+/// the rows below, and the dock's height, follow it exactly.
+struct FolderReveal: ViewModifier, Animatable {
+    var progress: CGFloat
+    let index: Int
+    let count: Int
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let p = DockLayout.rowReveal(progress: progress, index: index, count: count)
+        RevealLayout(fraction: p) { content.offset(y: -(1 - p) * 5) }
+            .clipped()
+            .opacity(Double(p))
+            .allowsHitTesting(p >= 1)
+            .accessibilityHidden(p <= 0)
+            // A row still being uncovered isn't a place to drop on yet.
+            .transformPreference(RowFramesKey.self) { if p < 1 { $0 = [:] } }
+    }
+}
+
+/// Gives its one view its full width and `fraction` of its height, placed
+/// at the top.
+struct RevealLayout: Layout {
+    var fraction: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let s = subviews.first else { return .zero }
+        let size = s.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: size.width, height: size.height * fraction)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let s = subviews.first else { return }
+        s.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
 struct FolderRow: View {
     @EnvironmentObject var store: DockStore
     @ObservedObject private var prefs = Preferences.shared
@@ -1129,6 +1249,11 @@ struct FolderRow: View {
     var body: some View {
         let spot = store.dropSpot
         let hasOpenChildren = folder.isOpen && !folder.children.isEmpty
+        // 20d: closed, the heading carries the mark of what's inside.
+        let mark = DockLayout.folderMark(folder, running: Set(store.running.keys), front: store.frontKey,
+                                         listed: store.listedInClosedFolders)
+        let anyClosed = store.entries.contains { $0.isFolder && !$0.isOpen }
+        let anyOpen = store.entries.contains { $0.isFolder && $0.isOpen }
         Group {
             if store.renamingID == folder.id {
                 RenameField(initial: folder.title) { store.rename(folder.id, to: $0) }
@@ -1138,10 +1263,11 @@ struct FolderRow: View {
             } else {
                 RowLabel(
                     name: folder.title,
-                    running: false,
+                    running: mark != .plain,
+                    front: mark == .front,
                     // The open/closed chevron sits in the icon column; text-only
                     // keeps it at the end of the row instead.
-                    symbol: folder.isOpen ? "chevron.down" : "chevron.right",
+                    symbol: "chevron.right",
                     showsIcon: prefs.iconsShown,
                     folderOpen: prefs.iconsShown ? nil : folder.isOpen,
                     trailing: "\(folder.children.count)",
@@ -1151,7 +1277,9 @@ struct FolderRow: View {
                     isBeingDragged: store.dragPayload == .entry(folder.id),
                     hoverable: !store.isDragging,
                     hint: store.showHints ? store.hints[.folder(folder.id)] : nil,
-                    header: true
+                    header: true,
+                    headerMark: true,
+                    symbolTurned: folder.isOpen
                 )
                 .modifier(ClickOrDrag(payload: .entry(folder.id), title: folder.title) { store.toggle(folder.id) })
             }
@@ -1162,6 +1290,10 @@ struct FolderRow: View {
             Button("Rename") { store.beginRename(folder.id) }
             Button("Remove folder, keep apps") { store.remove(folder.id) }
             Divider()
+            // 20h. With one folder open at a time, there's no opening them all.
+            if anyClosed && !prefs.oneFolderOpen { Button("Open all folders") { store.setAllFolders(open: true) } }
+            if anyOpen { Button("Close all folders") { store.setAllFolders(open: false) } }
+            if anyOpen || (anyClosed && !prefs.oneFolderOpen) { Divider() }
             Button("New folder") { store.newFolder() }
             Button("Add divider below") { store.addDivider(after: folder.id) }
         }
@@ -1311,7 +1443,7 @@ struct WindowRow: View {
         .contextMenu {
             Button("Show") { store.focus(window) }
             Button("Focus (⌥-click)") { store.focusOn(window) }
-            SideBySideMenu(window: window)
+            PairMenu(window: window)
             Button("Later") { store.putLater(window) }
             Divider()
             if !window.minimized { Button("Minimize") { store.minimize(window) } }

@@ -119,8 +119,12 @@ struct SnapGroup: Identifiable, Equatable {
         var seen = Set<String>()
         return members.map(\.app).filter { seen.insert($0.key).inserted }
     }
-    /// How the windows are laid out: "Side by side", "3 columns", "Stacked"…
-    var layout: String { Snap.describe(members.map(\.frame)) }
+    /// What the card is called: "Pair", "3 windows"… The map beside it
+    /// shows how they're laid out.
+    var title: String { Snap.title(count: members.count) }
+    /// The title with the arrangement in words, for tooltips and VoiceOver,
+    /// where the map can't be seen: "Pair, side by side", "3 columns"…
+    var layout: String { Snap.spoken(members.map(\.frame)) }
 
     /// "Zen, Ghostty and Mail", for tooltips and VoiceOver.
     var names: String {
@@ -130,6 +134,16 @@ struct SnapGroup: Identifiable, Equatable {
 }
 
 extension Snap {
+    /// What a group of this many windows is called.
+    static func title(count n: Int) -> String { n == 2 ? "Pair" : "\(n) windows" }
+
+    /// A group's title and arrangement in words. Larger groups' arrangements
+    /// already say how many ("3 columns"), so they stand alone.
+    static func spoken(_ frames: [CGRect]) -> String {
+        let shape = describe(frames)
+        return frames.count == 2 ? "Pair, \(shape.lowercased())" : shape
+    }
+
     /// A short name for how windows are laid out.
     static func describe(_ frames: [CGRect]) -> String {
         let n = frames.count
