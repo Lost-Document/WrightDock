@@ -410,6 +410,8 @@ final class DockStore: ObservableObject {
     func focus(_ w: WindowItem) {
         pickedAt = Date()
         Windows.focus(w)
+        // The dot moves with the click, not once the window server catches up.
+        if frontWindow != w.id { frontWindow = w.id }
         collapseAfterChoice()
     }
 
@@ -642,7 +644,6 @@ final class DockStore: ObservableObject {
             pair.forEach { box.add(WindowBefore.read(pid: $0.0.pid, id: $0.0.id, element: $0.0.element)) }
             let down = pair.filter { Windows.isMinimized($0.0.element) }
             down.forEach { Windows.setMinimized($0.0.element, false) }
-            if !down.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
             Windows.place(pair.map { (pid: $0.0.pid, window: $0.0.element, frame: $0.1) })
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -1088,6 +1089,7 @@ final class DockStore: ObservableObject {
     /// The minimize button on a window row.
     func minimize(_ w: WindowItem) {
         Windows.minimize(w)
+        showAway(w)
         refreshWindowsSoon()
     }
 
@@ -1098,9 +1100,18 @@ final class DockStore: ObservableObject {
         refreshWindowsSoon()
     }
 
+    /// The row shows as put away at once; the real answer follows.
+    private func showAway(_ w: WindowItem) {
+        guard let key = allWindows.first(where: { $0.value.contains { $0.id == w.id } })?.key else { return }
+        allWindows[key] = allWindows[key]?.map {
+            $0.id == w.id ? WindowItem(id: $0.id, title: $0.title, minimized: true, pid: $0.pid, element: $0.element) : $0
+        }
+        showFreeWindows()
+    }
+
     /// Minimizing animates, so the list is checked again once it's done.
     private func refreshWindowsSoon() {
-        for delay in [0.35, 0.9] {
+        for delay in [0.12, 0.45, 1.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 MainActor.assumeIsolated { self?.refreshOnSpace() }
             }
@@ -1605,7 +1616,6 @@ final class DockStore: ObservableObject {
             }
             found.forEach { box.add(WindowBefore.read(pid: $0.pid, id: $0.member.windowID, element: $0.window)) }
             found.filter { away.contains($0.member.windowID) }.forEach { Windows.setMinimized($0.window, false) }
-            if !away.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
             let toPlace = found.filter { $0.member.frame.width > 0 }
             Windows.place(toPlace.map { (pid: $0.pid, window: $0.window, frame: $0.member.frame) })
             let moved = toPlace.map { ($0.member.windowID, $0.member.frame) }
@@ -1741,7 +1751,6 @@ final class DockStore: ObservableObject {
             guard let e = Windows.element(pid: m.pid, windowID: id) else { return }
             if Windows.isMinimized(e) {
                 Windows.setMinimized(e, false)
-                Thread.sleep(forTimeInterval: 0.45)
             }
             if target.width > 0 { Windows.place([(pid: m.pid, window: e, frame: target)]) }
             Task { @MainActor [weak self] in
@@ -2252,7 +2261,6 @@ final class DockStore: ObservableObject {
             }
             let down = picked.filter { $0.window.minimized }
             down.forEach { Windows.setMinimized($0.window.element, false) }
-            if !down.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
             var places: [(pid: pid_t, window: AXUIElement, frame: CGRect)] = []
             for p in picked {
                 let spot = target(p.slot, p.window)

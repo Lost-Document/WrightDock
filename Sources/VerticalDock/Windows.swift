@@ -233,12 +233,22 @@ enum Windows {
             return abs(f.minX - i.frame.minX) <= 2 && abs(f.minY - i.frame.minY) <= 2
                 && abs(f.width - i.frame.width) <= 2 && abs(f.height - i.frame.height) <= 2
         }
+        // No fixed wait for a window coming out of the Dock: moving it fails
+        // until it's out (about 0.15 s), so keep trying and check quickly.
         var left = items
-        for attempt in 0..<5 {
-            for i in left { setFrame(i.window, to: i.frame) }
-            Thread.sleep(forTimeInterval: attempt == 0 ? 0.08 : 0.12)
-            left = left.filter { !isPlaced($0) }
-            if left.isEmpty { return }
+        for attempt in 0..<10 {
+            let now = left
+            if now.count > 1 {
+                DispatchQueue.concurrentPerform(iterations: now.count) { setFrame(now[$0].window, to: now[$0].frame) }
+            } else {
+                now.forEach { setFrame($0.window, to: $0.frame) }
+            }
+            let until = Date().addingTimeInterval(attempt == 0 ? 0.1 : 0.07)
+            repeat {
+                left = left.filter { !isPlaced($0) }
+                if left.isEmpty { return }
+                Thread.sleep(forTimeInterval: 0.02)
+            } while Date() < until
         }
     }
 
@@ -440,7 +450,7 @@ enum Windows {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return }
         let attempt = { activate(app, allWindows: allWindows) }
         attempt()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid,
                   !app.isTerminated else { return }
             again?()

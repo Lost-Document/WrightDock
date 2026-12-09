@@ -63,7 +63,6 @@ final class UndoBox: @unchecked Sendable {
             let up = all.filter { !$0.minimized }
             let out = up.filter { Windows.isMinimized($0.element) }
             out.forEach { Windows.setMinimized($0.element, false) }
-            if !out.isEmpty { Thread.sleep(forTimeInterval: 0.45) }
             Windows.place(up.compactMap { b in b.frame.map { (pid: b.pid, window: b.element, frame: $0) } })
             // The app that was in front, first: bringing an app forward can
             // take its windows out of the Dock, so minimizing comes after.
