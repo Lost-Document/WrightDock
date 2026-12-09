@@ -50,6 +50,7 @@ enum Windows {
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let list = value as? [AXUIElement] else { return [] }
         var out: [WindowItem] = []
+        var frames: [CGWindowID: CGRect] = [:]
         for (i, w) in list.enumerated() {
             let minimized = bool(w, kAXMinimizedAttribute) ?? false
             var id: CGWindowID = 0
@@ -59,12 +60,27 @@ enum Windows {
             // it's placed by where it was last seen.
             if known && !minimized && !onScreen.contains(id) { continue }
             if known && minimized && !Spaces.minimizedWindow(id, belongsTo: here, seen: seen) { continue }
-            out.append(WindowItem(
-                id: known ? id : CGWindowID(UInt32.max) - CGWindowID(i),
-                title: cleanTitle(string(w, kAXTitleAttribute) ?? "", appName: appName),
-                minimized: minimized, pid: pid, element: w))
+            // Tabs are windows of their own to the window server. Hidden while
+            // their window shows, they all turn up once it's minimized: only
+            // the one standing for the stack is listed.
+            if known && minimized, let f = frame(of: w) {
+                if let twin = out.firstIndex(where: { $0.minimized && frames[$0.id] == f }) {
+                    if onScreen.contains(id) && !onScreen.contains(out[twin].id) {
+                        frames[id] = f
+                        out[twin] = Self.item(w, id, i, appName, pid)
+                    }
+                    continue
+                }
+                frames[id] = f
+            }
+            out.append(Self.item(w, known ? id : CGWindowID(UInt32.max) - CGWindowID(i), i, appName, pid))
         }
         return out
+    }
+
+    private static func item(_ w: AXUIElement, _ id: CGWindowID, _ i: Int, _ appName: String, _ pid: pid_t) -> WindowItem {
+        WindowItem(id: id, title: cleanTitle(string(w, kAXTitleAttribute) ?? "", appName: appName),
+                   minimized: bool(w, kAXMinimizedAttribute) ?? false, pid: pid, element: w)
     }
 
     /// Normal windows. Some apps (Zen and other Firefox-based browsers) call a
@@ -85,8 +101,34 @@ enum Windows {
                 break
             }
         }
-        if t.isEmpty || t.lowercased() == name { return "Untitled" }
+        // Terminals add the window size ("— 101×30"), which changes as you
+        // resize and says nothing about which window it is.
+        if let r = t.range(of: #"\s[—–-]\s\d{1,4}\s?[×x]\s?\d{1,4}$"#, options: .regularExpression) {
+            t.removeSubrange(r)
+        }
+        // And "user — " in front, the same on every window.
+        let user = NSUserName()
+        for separator in [" — ", " – ", " - "] where t.hasPrefix(user + separator) {
+            t = String(t.dropFirst(user.count + separator.count))
+            break
+        }
+        t = t.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty || t.lowercased() == name || t == user { return "Untitled" }
         return t
+    }
+
+    /// Windows of one app that read the same get "2", "3"… after the first,
+    /// in the order given, so each row can be told apart.
+    static func tellingApart(_ windows: [WindowItem]) -> [WindowItem] {
+        var counts: [String: Int] = [:]
+        windows.forEach { counts[$0.title, default: 0] += 1 }
+        var seen: [String: Int] = [:]
+        return windows.map { w in
+            guard counts[w.title, default: 0] > 1 else { return w }
+            seen[w.title, default: 0] += 1
+            let n = seen[w.title, default: 1]
+            return WindowItem(id: w.id, title: "\(w.title) \(n)", minimized: w.minimized, pid: w.pid, element: w.element)
+        }
     }
 
     /// Minimizes one app's normal windows on this Space and returns them.

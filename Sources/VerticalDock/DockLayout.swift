@@ -239,6 +239,103 @@ enum DockLayout {
         return min(max(progress * CGFloat(count) - CGFloat(index), 0), 1)
     }
 
+    // MARK: Solo (rule 22)
+
+    /// What a pick in the dock does besides bringing its thing out.
+    enum Pick: Equatable {
+        /// Nothing else (2a, 2b; with Solo on, an ⌥-click: 22c).
+        case add
+        /// Rule 11: the others are put away, and the same again brings them back.
+        case focus
+        /// 22a: the others are put away.
+        case alone
+    }
+
+    static func pick(solo: Bool, option: Bool) -> Pick {
+        if solo { return option ? .add : .alone }
+        return option ? .focus : .add
+    }
+
+    /// A window on screen, as Solo sees it.
+    struct Shown: Equatable {
+        var id: CGWindowID
+        var app: String?
+        var frame: CGRect
+    }
+
+    /// Which display a window is on: the one holding most of it.
+    static func display(of frame: CGRect, among displays: [CGRect]) -> Int? {
+        let areas = displays.map { d -> CGFloat in
+            let i = d.intersection(frame)
+            return i.isNull ? 0 : i.width * i.height
+        }
+        guard let best = areas.max(), best > 0 else { return nil }
+        return areas.firstIndex(of: best)
+    }
+
+    /// 22b, 22f: the windows a Solo pick puts away. Kept: the picked windows
+    /// and every window of the picked apps. Only displays a kept window is
+    /// showing on are cleared; with none showing yet, the pointer's.
+    static func soloPutsAway(_ shown: [Shown], keep: Set<CGWindowID>, apps: Set<String>,
+                             displays: [CGRect], pointer: CGPoint) -> [CGWindowID] {
+        func kept(_ w: Shown) -> Bool { keep.contains(w.id) || w.app.map(apps.contains) == true }
+        var cleared = Set(shown.filter(kept).compactMap { display(of: $0.frame, among: displays) })
+        if cleared.isEmpty, let i = displays.firstIndex(where: { $0.contains(pointer) }) { cleared = [i] }
+        return shown.filter { w in
+            guard !kept(w) else { return false }
+            // A window on no display we know of goes with the rest.
+            return display(of: w.frame, among: displays).map(cleared.contains) ?? true
+        }.map(\.id)
+    }
+
+    // MARK: Tiles (rule 21)
+
+    /// An arrangement as a grid of cells, one per window, in the order given.
+    struct Tile: Equatable {
+        struct Cell: Equatable {
+            var column: Int, row: Int
+            /// How many columns and lines it spans.
+            var columns: Int, rows: Int
+        }
+        var cells: [Cell]
+        var columns: Int
+        var rows: Int
+    }
+
+    /// 21a: where each window goes in its card's tile, from where the windows
+    /// are on screen (top left origin). Nil when the arrangement is listed
+    /// instead (21c): wider than `maxColumns`, or windows over each other.
+    static func tile(_ frames: [CGRect], maxColumns: Int = 2) -> Tile? {
+        guard frames.count > 1 else { return nil }
+        let union = frames.dropFirst().reduce(frames[0]) { $0.union($1) }
+        guard union.width > 0, union.height > 0 else { return nil }
+        // 21d: edges close together are one edge.
+        func edges(_ values: [CGFloat], within: CGFloat) -> [ClosedRange<CGFloat>] {
+            var out: [ClosedRange<CGFloat>] = []
+            for v in values.sorted() {
+                if let last = out.last, v - last.lowerBound <= within {
+                    out[out.count - 1] = last.lowerBound...v
+                } else {
+                    out.append(v...v)
+                }
+            }
+            return out
+        }
+        let xs = edges(frames.flatMap { [$0.minX, $0.maxX] }, within: max(24, union.width * 0.15))
+        let ys = edges(frames.flatMap { [$0.minY, $0.maxY] }, within: max(24, union.height * 0.15))
+        guard xs.count > 1, ys.count > 1, xs.count - 1 <= maxColumns else { return nil }
+        func index(_ v: CGFloat, _ e: [ClosedRange<CGFloat>]) -> Int { e.firstIndex { $0.contains(v) } ?? 0 }
+        var taken = Set<[Int]>()
+        var cells: [Tile.Cell] = []
+        for f in frames {
+            let c0 = index(f.minX, xs), c1 = index(f.maxX, xs), r0 = index(f.minY, ys), r1 = index(f.maxY, ys)
+            guard c1 > c0, r1 > r0 else { return nil }
+            for c in c0..<c1 { for r in r0..<r1 where !taken.insert([c, r]).inserted { return nil } }
+            cells.append(.init(column: c0, row: r0, columns: c1 - c0, rows: r1 - r0))
+        }
+        return Tile(cells: cells, columns: xs.count - 1, rows: ys.count - 1)
+    }
+
     // MARK: Where a drag would land
 
     /// Where a drop at this point would land, given each row's frame. Upper half

@@ -15,6 +15,8 @@ enum SelfTest {
         spotRules(&c)
         letterKeys(&c)
         folders(&c)
+        tiles(&c)
+        solo(&c)
         search(&c)
         switcher(&c)
         switchBack(&c)
@@ -611,6 +613,63 @@ enum SelfTest {
         c.equal(reveal(0.625).reduce(0, +), 2.5, "20k: the folder's height grows evenly as it opens")
     }
 
+    // MARK: Solo (rule 22)
+
+    private static func solo(_ c: inout Checker) {
+        c.expect(DockLayout.pick(solo: false, option: false) == .add, "2a: Solo off, a click only brings it out")
+        c.expect(DockLayout.pick(solo: false, option: true) == .focus, "11a: Solo off, ⌥-click is Focus")
+        c.expect(DockLayout.pick(solo: true, option: false) == .alone, "22a: Solo on, a pick puts the others away")
+        c.expect(DockLayout.pick(solo: true, option: true) == .add, "22c: Solo on, ⌥-click adds")
+
+        let left = CGRect(x: 0, y: 0, width: 1440, height: 900), right = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
+        func w(_ id: CGWindowID, _ app: String, x: CGFloat = 100) -> DockLayout.Shown {
+            .init(id: id, app: app, frame: CGRect(x: x, y: 100, width: 600, height: 400))
+        }
+        let shown = [w(1, "mail"), w(2, "mail"), w(3, "notes"), w(4, "safari"), w(5, "music", x: 1600)]
+        func away(keep: Set<CGWindowID> = [], apps: Set<String> = [], displays: [CGRect] = [left],
+                  pointer: CGPoint = .zero) -> [CGWindowID] {
+            DockLayout.soloPutsAway(shown, keep: keep, apps: apps, displays: displays, pointer: pointer)
+        }
+        c.equal(away(keep: [1]), [2, 3, 4, 5], "22b: picking one window puts away the rest, its app's other windows too")
+        c.equal(away(apps: ["mail"]), [3, 4, 5], "22b: picking an app keeps all of its windows")
+        c.equal(away(keep: [3, 4]), [1, 2, 5], "22b: picking a group keeps its windows")
+        c.equal(away(keep: [1], displays: [left, right]), [2, 3, 4], "22f: the other display is left alone")
+        c.equal(away(keep: [5], displays: [left, right]), [], "22f: a pick alone on its display puts nothing away")
+        c.equal(away(apps: ["xcode"], displays: [left, right], pointer: CGPoint(x: 1500, y: 50)), [5],
+                "22f: not showing yet, the pointer's display is cleared")
+        c.equal(DockLayout.display(of: CGRect(x: 1300, y: 0, width: 600, height: 400), among: [left, right]), 1,
+                "22f: a window across two displays is on the one holding most of it")
+    }
+
+    // MARK: Tiles (rule 21)
+
+    private static func tiles(_ c: inout Checker) {
+        typealias Cell = DockLayout.Tile.Cell
+        func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: x, y: y, width: w, height: h) }
+        let pair = DockLayout.tile([r(0, 0, 500, 800), r(510, 0, 490, 800)])
+        c.equal(pair.map { [$0.columns, $0.rows] }, [2, 1], "21a: a Pair side by side is one line of two cells")
+        c.expect(pair?.cells == [Cell(column: 0, row: 0, columns: 1, rows: 1), Cell(column: 1, row: 0, columns: 1, rows: 1)],
+                 "21a: each window has its cell, left then right")
+        let stacked = DockLayout.tile([r(0, 0, 1000, 400), r(0, 410, 1000, 390)])
+        c.equal(stacked.map { [$0.columns, $0.rows] }, [1, 2], "21a: stacked windows each have their own line")
+        let tall = DockLayout.tile([r(0, 0, 500, 800), r(500, 0, 500, 400), r(500, 400, 500, 400)])
+        c.expect(tall?.cells == [Cell(column: 0, row: 0, columns: 1, rows: 2), Cell(column: 1, row: 0, columns: 1, rows: 1),
+                                 Cell(column: 1, row: 1, columns: 1, rows: 1)],
+                 "21a: a tall window beside two stacked ones spans both lines")
+        let wideTop = DockLayout.tile([r(0, 0, 1000, 400), r(0, 400, 500, 400), r(500, 400, 500, 400)])
+        c.expect(wideTop?.cells.first == Cell(column: 0, row: 0, columns: 2, rows: 1), "21a: a wide window over two spans both columns")
+        c.equal(DockLayout.tile([r(0, 0, 500, 400), r(500, 0, 500, 400), r(0, 400, 500, 400), r(500, 400, 500, 400)])
+                    .map { [$0.columns, $0.rows] }, [2, 2], "21a: four in a grid are two lines of two")
+        c.expect(DockLayout.tile([r(0, 0, 330, 800), r(335, 0, 330, 800), r(670, 0, 330, 800)]) == nil,
+                 "21c: three side by side are listed, not tiled")
+        c.expect(DockLayout.tile([r(0, 0, 600, 800), r(300, 0, 700, 800)]) == nil, "21c: windows over each other are listed")
+        c.expect(DockLayout.tile([r(0, 0, 500, 800)]) == nil, "21c: one window is no tile")
+        c.equal(DockLayout.tile([r(0, 0, 500, 800), r(500, 0, 500, 720)]).map { [$0.columns, $0.rows] }, [2, 1],
+                "21d: a slightly shorter window still shares the line")
+        c.equal(DockLayout.tile([r(0, 0, 500, 800), r(500, 0, 500, 400)]).map { [$0.columns, $0.rows] }, [2, 2],
+                "21d: half the height is a line of its own")
+    }
+
     // MARK: Search
 
     private static func search(_ c: inout Checker) {
@@ -856,6 +915,10 @@ enum SelfTest {
         c.equal(Windows.cleanTitle("Notes", appName: "Notes"), "Untitled", "a title that's only the app's name reads Untitled")
         c.equal(Windows.cleanTitle("   ", appName: "Finder"), "Untitled", "an empty title reads Untitled")
         c.equal(Windows.cleanTitle("Downloads", appName: "Finder"), "Downloads", "other titles stay as they are")
+        c.equal(Windows.cleanTitle("\(NSUserName()) — -zsh — 101×30", appName: "Terminal"), "-zsh",
+                "a Terminal title loses the user and the window size")
+        c.equal(Windows.cleanTitle("build — 80×24", appName: "Terminal"), "build", "the size alone is dropped from a named window")
+        c.equal(Windows.cleanTitle("\(NSUserName()) — 80×24", appName: "Terminal"), "Untitled", "nothing left reads Untitled")
     }
 
     // MARK: Putting the macOS Dock back

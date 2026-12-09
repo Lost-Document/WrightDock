@@ -515,6 +515,22 @@ struct LaterRow: View {
 }
 
 /// Rule 12a: "Pair with…", listing the other windows here.
+/// The ⌥-click line of a row's menu: Focus (rule 11), or with Solo on,
+/// where a plain click already does that, adding to what's out (22c).
+struct FocusOrAdd: View {
+    @ObservedObject private var prefs = Preferences.shared
+    let focus: () -> Void
+    let add: () -> Void
+
+    var body: some View {
+        if prefs.solo {
+            Button("Add to what's out (⌥-click)", action: add)
+        } else {
+            Button("Focus (⌥-click)", action: focus)
+        }
+    }
+}
+
 struct PairMenu: View {
     @EnvironmentObject var store: DockStore
     let window: WindowItem
@@ -924,7 +940,7 @@ struct AppRow: View {
         .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: entryID.map { .before($0) } ?? .end))
         .contextMenu {
             Button(running ? "Show" : "Open") { store.open(ref) }
-            Button("Focus (⌥-click)") { store.focusOn(ref) }
+            FocusOrAdd(focus: { store.focusOn(ref) }, add: { store.open(ref) })
             if running { Button("New window (⌘-click)") { store.newWindow(ref) } }
             if let w = store.soleWindow[ref.key] {
                 PairMenu(window: w)
@@ -994,23 +1010,24 @@ struct SnapGroupCard: View {
             .help("\(saved?.title ?? group.layout): \(group.names)")
             .accessibilityLabel("\(saved?.title ?? group.layout): \(group.names)")
 
-            ForEach(Array(group.members.enumerated()), id: \.element.windowID) { i, m in
-                RowLabel(
-                    name: m.app.name,
-                    running: true,
-                    front: i == frontIndex,
-                    dimmed: group.minimized,
-                    icon: prefs.iconsShown ? store.icon(for: m.app) : nil,
-                    showsIcon: prefs.iconsShown,
-                    trailing: sameApp ? store.windowTitle(m.windowID) : nil,
-                    hoverable: !store.isDragging
-                )
-                .contentShape(Rectangle())
-                .gesture(tap {
-                    let mods = NSEvent.modifierFlags
-                    if let layoutEntry { store.clickLayout(layoutEntry, member: m, mods: mods) } else { store.click(group, member: m, mods: mods) }
-                })
-                .help(m.app.name)
+            if prefs.arrangementTiles, let tile = DockLayout.tile(group.members.map(\.frame)) {
+                cells(tile, sameApp: sameApp)
+            } else {
+                ForEach(Array(group.members.enumerated()), id: \.element.windowID) { i, m in
+                    RowLabel(
+                        name: m.app.name,
+                        running: true,
+                        front: i == frontIndex,
+                        dimmed: group.minimized,
+                        icon: prefs.iconsShown ? store.icon(for: m.app) : nil,
+                        showsIcon: prefs.iconsShown,
+                        trailing: sameApp ? store.windowTitle(m.windowID) : nil,
+                        hoverable: !store.isDragging
+                    )
+                    .contentShape(Rectangle())
+                    .gesture(tap { click(m) })
+                    .help(m.app.name)
+                }
             }
         }
         .padding(.bottom, 3)
@@ -1025,7 +1042,8 @@ struct SnapGroupCard: View {
         .padding(.vertical, 2)
         .contextMenu {
             Button("Show together") { store.reveal(group) }
-            Button("Focus (⌥-click)") { if let layoutEntry { store.focusOn(layoutEntry) } else { store.focusOn(group) } }
+            FocusOrAdd(focus: { if let layoutEntry { store.focusOn(layoutEntry) } else { store.focusOn(group) } },
+                       add: { store.addToWhatsOut(group, layout: layoutEntry) })
             Button("Minimize together") { store.minimize(group) }
             Divider()
             if let similar {
@@ -1048,11 +1066,90 @@ struct SnapGroupCard: View {
         }
     }
 
+    private func click(_ m: SnapGroup.Member) {
+        let mods = NSEvent.modifierFlags
+        if let layoutEntry { store.clickLayout(layoutEntry, member: m, mods: mods) } else { store.click(group, member: m, mods: mods) }
+    }
+
+    /// Rule 21: the windows as cells, laid out the way they're arranged.
+    private func cells(_ tile: DockLayout.Tile, sameApp: Bool) -> some View {
+        let line = prefs.textSize.row
+        // The card's own side inset; with the cell's padding, the first
+        // column's icons sit in the dock's icon column (21e).
+        let inset: CGFloat = 8
+        return GeometryReader { geo in
+            let column = max(geo.size.width - inset * 2, 0) / CGFloat(tile.columns)
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(group.members.enumerated()), id: \.element.windowID) { i, m in
+                    let cell = tile.cells[i]
+                    let title = sameApp ? store.windowTitle(m.windowID) : nil
+                    TileCell(name: title ?? m.app.name,
+                             icon: prefs.iconsShown ? store.icon(for: m.app) : nil,
+                             front: i == frontIndex, dimmed: group.minimized, firstColumn: cell.column == 0)
+                        .frame(width: max(column * CGFloat(cell.columns) - 2, 0),
+                               height: line * CGFloat(cell.rows) - 2)
+                        .contentShape(Rectangle())
+                        .gesture(tap { click(m) })
+                        .help(title.map { "\(m.app.name): \($0)" } ?? m.app.name)
+                        .accessibilityLabel(title.map { "\(m.app.name): \($0)" } ?? m.app.name)
+                        .accessibilityAddTraits(.isButton)
+                        .offset(x: inset + column * CGFloat(cell.column) + 1, y: line * CGFloat(cell.row) + 1)
+                }
+            }
+        }
+        .frame(height: line * CGFloat(tile.rows))
+    }
+
     /// Press and release in place, so the first click counts in this panel.
     private func tap(_ action: @escaping () -> Void) -> some Gesture {
         DragGesture(minimumDistance: 0).onEnded { v in
             if hypot(v.translation.width, v.translation.height) < 12 { action() }
         }
+    }
+}
+
+/// One window in a group or layout card drawn as a tile (rule 21).
+struct TileCell: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    @Environment(\.compactDock) private var compact
+    let name: String
+    let icon: NSImage?
+    let front: Bool
+    let dimmed: Bool
+    let firstColumn: Bool
+    @State private var hovering = false
+
+    private var fill: Color {
+        if front { return Color.primary.opacity(0.13) }
+        if hovering && !store.isDragging { return Color.primary.opacity(0.09) }
+        return Color.primary.opacity(dimmed ? 0.03 : 0.05)
+    }
+
+    var body: some View {
+        let size = prefs.textSize
+        HStack(spacing: 6) {
+            if let icon {
+                Image(nsImage: icon).resizable().interpolation(.high)
+                    .frame(width: size.icon, height: size.icon)
+                    .opacity(dimmed ? 0.7 : 1)
+            }
+            Text(name)
+                .font(.system(size: size.font, weight: front ? .medium : .regular))
+                .foregroundStyle(dimmed ? HierarchicalShapeStyle.secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .opacity(compact ? 0 : 1)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 5)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill).opacity(compact ? 0 : 1))
+        // 21e: narrowed to icons, only the first column shows.
+        .opacity(compact && !firstColumn ? 0 : 1)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.1), value: hovering)
     }
 }
 
@@ -1345,7 +1442,7 @@ struct LayoutRow: View {
         .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .before(entry.id)))
         .contextMenu {
             Button("Open layout") { store.openLayout(entry) }
-            Button("Focus (⌥-click)") { store.focusOn(entry) }
+            FocusOrAdd(focus: { store.focusOn(entry) }, add: { store.openLayout(entry) })
             if let g = store.groupWithSameApps(as: entry), store.layoutShown(by: g)?.id != entry.id {
                 Button("Update to the current arrangement") { store.updateLayout(entry.id, from: g) }
             }
@@ -1442,7 +1539,7 @@ struct WindowRow: View {
         })
         .contextMenu {
             Button("Show") { store.focus(window) }
-            Button("Focus (⌥-click)") { store.focusOn(window) }
+            FocusOrAdd(focus: { store.focusOn(window) }, add: { store.focus(window) })
             PairMenu(window: window)
             Button("Later") { store.putLater(window) }
             Divider()
@@ -1579,7 +1676,7 @@ struct ResultRow: View {
             match: store.query
         )
         .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.open(ref) }
+            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.pickApp(ref) }
         })
         .contextMenu {
             Button("Open") { store.open(ref) }
@@ -1609,7 +1706,7 @@ struct WindowResultRow: View {
         )
         .gesture(DragGesture(minimumDistance: 0).onEnded { v in
             if abs(v.translation.width) < 6, abs(v.translation.height) < 6 {
-                store.focus(window)
+                store.pickWindow(window)
                 store.query = ""
             }
         })

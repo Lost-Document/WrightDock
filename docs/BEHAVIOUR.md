@@ -331,3 +331,57 @@ background.
   anywhere else, or the drag given up, it goes back: the folder closes
   again, and any folder it closed (20f) reopens. Springing another folder
   sends the first one back.
+
+## Rule 21 — Tiles
+
+- 21a. A setting, **Draw groups and layouts as tiles**, off by default. On,
+  the card of a group or open layout draws its windows the way they're
+  arranged instead of one under another: windows side by side share a line,
+  stacked windows each have their own, and a tall window beside two stacked
+  ones spans both of their lines. A Pair side by side is one line.
+- 21b. Each window is a cell with its app's name (its title, when two cells
+  are the same app). A click on a cell is a click on that window (2b'); the
+  heading is as before. The window in front has a stronger fill and a
+  bolder name; put away, the whole tile is faint (9c).
+- 21c. A tile is at most two cells across. An arrangement that's wider
+  (three windows side by side), or whose windows lie over each other, is
+  listed as before.
+- 21d. Small differences aren't lines: edges closer together than 15% of
+  the arrangement's width or height (24pt at least) count as one edge, so
+  two windows of slightly different heights still share a line.
+- 21e. Docked as icons and narrowed, each line shows the icon of its first
+  window; the map in the heading shows them all.
+
+## Rule 22 — Solo
+
+One thing out at a time, without Stage Manager: the dock is the list of
+what's put away, and a pick swaps what's out.
+
+- 22a. A setting, **Solo**, off by default. On, picking something in the
+  dock brings it out as usual (rule 2), and then every other window is put
+  away (minimized). A pick is a click on a row, card or cell, its letter,
+  Return or a click in search, the dock's switcher, Back, and a window on
+  the Later shelf.
+- 22b. What stays out is what was picked: an app's windows, one window, a
+  group's or layout's windows (a layout that was closed: every window of
+  its apps). With "Clicking one shows" set to just that window (2b'), only
+  that window stays.
+- 22c. ⌥-click, which is Focus (rule 11) with Solo off, **adds** with Solo
+  on: the pick comes out and nothing is put away. So do Show, Open and
+  "Add to what's out" in a row's right-click menu.
+- 22d. Only a pick in the dock puts windows away. A window that comes out
+  any other way (a notification, a link opening the browser, macOS's own
+  ⌘Tab, a new window, a dialog) joins what's out and stays until the next
+  pick.
+- 22e. The pick comes out first and the others go a moment after, so the
+  desktop never shows empty in between. Picking again before that moment is
+  up only counts the last pick. Nothing is put away while a mouse button is
+  down.
+- 22f. With more than one display, only the displays the pick is showing on
+  are cleared; if it isn't showing anywhere yet (an app still starting),
+  the display the pointer is on.
+- 22g. It says what it did like any other action (rule 8, with Offer Undo
+  on): "Solo: Mail · 4 put away", and Undo brings those back.
+- 22h. Windows Solo put away are put away like any others: dimmed rows with
+  a dash (9b), and in the macOS Dock. Turning Solo off or quitting the dock
+  leaves them as they are.

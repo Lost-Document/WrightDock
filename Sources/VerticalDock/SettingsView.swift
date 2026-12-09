@@ -41,7 +41,7 @@ struct PreferencesView: View {
 
     /// Features that read or move windows, which macOS only allows with Accessibility.
     private var needsAccessibility: Bool {
-        prefs.windowTitles || prefs.snapGroups || prefs.clickToMinimize || prefs.docked != .off
+        prefs.windowTitles || prefs.snapGroups || prefs.clickToMinimize || prefs.solo || prefs.docked != .off
     }
 
     var body: some View {
@@ -108,10 +108,14 @@ struct PreferencesView: View {
             ToggleRow("Window titles", "Apps with two or more windows list them under their name.", $prefs.windowTitles)
             ToggleRow("Group snapped windows", "Windows snapped together share one card.", $prefs.snapGroups)
             if prefs.snapGroups {
+                ToggleRow("Draw them as tiles", "Windows side by side share a line, the way they're arranged.",
+                          $prefs.arrangementTiles).sub()
                 ChoiceRow("Clicking one shows", $prefs.memberClick,
                           [(.whole, "All of them"), (.inPlace, "Just it, in its place"),
                            (.onOwn, "Just it, where it was alone")], style: .menu).sub()
             }
+            ToggleRow("Solo", "Picking something in the dock puts every other window away. ⌥-click adds to what's out.",
+                      $prefs.solo)
             ToggleRow("Click again to minimize", "A click on what's already in front puts it away.", $prefs.clickToMinimize)
             ToggleRow("Offer Undo", "After the dock moves several windows, a line says so, with Undo (⌘Z).", $prefs.offerUndo)
         }

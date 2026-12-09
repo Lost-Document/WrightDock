@@ -391,7 +391,7 @@ final class DockStore: ObservableObject {
                     let order = DockLayout.stableOrder(list.map(\.id), known: self.windowOrder[key] ?? [])
                     self.windowOrder[key] = order
                     let index = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-                    found[key] = list.sorted { (index[$0.id] ?? 0) < (index[$1.id] ?? 0) }
+                    found[key] = Windows.tellingApart(list.sorted { (index[$0.id] ?? 0) < (index[$1.id] ?? 0) })
                 }
                 if minimizedHere != self.minimizedPIDs { self.minimizedPIDs = minimizedHere }
                 self.allWindows = found
@@ -487,6 +487,78 @@ final class DockStore: ObservableObject {
         }
     }
 
+    // MARK: Solo (rule 22)
+
+    private var soloRun = 0
+
+    private func pick(_ mods: NSEvent.ModifierFlags = []) -> DockLayout.Pick {
+        DockLayout.pick(solo: Preferences.shared.solo, option: mods.contains(.option))
+    }
+
+    /// Called once a pick is on its way out. 22a: with `.alone`, puts every
+    /// other window away a moment later (22e). Any pick cancels the last
+    /// one's putting away, if it hasn't happened yet.
+    private func picked(_ pick: DockLayout.Pick, keep: Set<CGWindowID>, apps: Set<String> = [], name: String) {
+        soloRun += 1
+        let run = soloRun
+        guard pick == .alone, Windows.isAllowed else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.soloRun == run, NSEvent.pressedMouseButtons == 0 else { return }
+            self.putOthersAway(keep: keep, apps: apps, name: name)
+        }
+    }
+
+    private func putOthersAway(keep: Set<CGWindowID>, apps: Set<String>, name: String) {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let windows = Spaces.realWindows(Spaces.screenWindows()).filter { $0.pid != own && $0.alpha > 0.01 }
+        var keys: [pid_t: String] = [:]
+        for (key, app) in running { keys[app.processIdentifier] = key }
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var displayIDs = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetActiveDisplayList(count, &displayIDs, &count)
+        let away = Set(DockLayout.soloPutsAway(
+            windows.map { .init(id: $0.id, app: keys[$0.pid], frame: $0.bounds) }, keep: keep, apps: apps,
+            displays: displayIDs.prefix(Int(count)).map { CGDisplayBounds($0) },
+            pointer: CGEvent(source: nil)?.location ?? .zero))
+        guard !away.isEmpty else { return }
+        // Front to back, so Undo can bring them back in the same order.
+        var pids: [pid_t] = []
+        for w in windows where away.contains(w.id) && !pids.contains(w.pid) { pids.append(w.pid) }
+        holdArrangements()
+        DispatchQueue.global(qos: .userInteractive).async {
+            let perApp = Windows.eachAtOnce(pids) { Windows.minimizeAll(pid: $0, onScreen: away) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let n = perApp.joined().count
+                self.refreshWindowsSoon()
+                guard n > 0 else { return }
+                self.say("Solo: \(name) · \(n) put away", undo: {
+                    DispatchQueue.global(qos: .userInteractive).async {
+                        DispatchQueue.concurrentPerform(iterations: perApp.count) { Windows.unminimize(perApp[$0]) }
+                    }
+                })
+            }
+        }
+    }
+
+    /// A pick with no modifier keys: a letter, search, the switcher.
+    func pickApp(_ r: AppRef) {
+        open(r)
+        picked(pick(), keep: Set((allWindows[r.key] ?? []).map(\.id)), apps: [r.key], name: r.name)
+    }
+
+    func pickWindow(_ w: WindowItem) {
+        focus(w)
+        picked(pick(), keep: [w.id], name: w.title)
+    }
+
+    /// 22c: brings it out and puts nothing away.
+    func addToWhatsOut(_ g: SnapGroup, layout: DockEntry?) {
+        soloRun += 1
+        if let layout { openLayout(layout) } else { reveal(g) }
+    }
+
     // MARK: Later (rule 15)
 
     /// Windows on the Later shelf, and when they were put there.
@@ -509,6 +581,7 @@ final class DockStore: ObservableObject {
         focus(w)
         recompose()
         refreshWindowsSoon()
+        picked(pick(), keep: [w.id], name: w.title)
     }
 
     func forgetLater(_ w: WindowItem) {
@@ -666,6 +739,7 @@ final class DockStore: ObservableObject {
         updateBackTarget()
         refreshWindowsSoon()
         collapseAfterChoice()
+        picked(pick(), keep: [w.id], name: w.title)
     }
 
     // MARK: The answer line and Undo (rule 8)
@@ -928,16 +1002,19 @@ final class DockStore: ObservableObject {
     /// What a click on a row does: brings it forward, or, with "Click again
     /// to minimize" on and it already in front of everything, minimizes it.
     func click(_ w: WindowItem, mods: NSEvent.ModifierFlags = []) {
-        if mods.contains(.option) { return focusOn(w) }
+        let pick = pick(mods)
+        if pick == .focus { return focusOn(w) }
         if minimizesOnClick(id: "w\(w.id)", showing: isShowing(windows: [w.id], pids: [w.pid], minimized: w.minimized)) {
             minimize(w)
         } else {
             focus(w)
+            picked(pick, keep: [w.id], name: w.title)
         }
     }
 
     func click(_ r: AppRef, mods: NSEvent.ModifierFlags = []) {
-        if mods.contains(.option) { return focusOn(r) }
+        let pick = pick(mods)
+        if pick == .focus { return focusOn(r) }
         if mods.contains(.command) { return newWindow(r) }
         // An app with one window here: its row stands for that window.
         if let w = soleWindow[r.key],
@@ -945,17 +1022,20 @@ final class DockStore: ObservableObject {
             minimize(w)
         } else {
             open(r)
+            picked(pick, keep: Set((allWindows[r.key] ?? []).map(\.id)), apps: [r.key], name: r.name)
         }
     }
 
     /// A click on a group's heading, or on one of its apps (which then gets
     /// the keyboard).
     func click(_ g: SnapGroup, member: SnapGroup.Member? = nil, mods: NSEvent.ModifierFlags = []) {
-        if mods.contains(.option) { return focusOn(g) }
+        let pick = pick(mods)
+        if pick == .focus { return focusOn(g) }
         // 2b': one window on its own, if that's the setting.
         if let member, Preferences.shared.memberClick != .whole {
             let place = keptGroups.first { $0.id == g.id }?.frames[member.windowID] ?? member.frame
-            return showOne(member, place: place)
+            showOne(member, place: place)
+            return picked(pick, keep: [member.windowID], name: member.app.name)
         }
         let showing = isShowing(windows: g.members.map(\.windowID), pids: g.members.map(\.pid), minimized: g.minimized,
                                 frames: Dictionary(g.members.map { ($0.windowID, $0.frame) }, uniquingKeysWith: { a, _ in a }))
@@ -964,6 +1044,7 @@ final class DockStore: ObservableObject {
             minimize(g)
         } else {
             reveal(g, focusing: member?.pid)
+            picked(pick, keep: Set(g.members.map(\.windowID)), name: g.names)
         }
     }
 
@@ -1255,12 +1336,14 @@ final class DockStore: ObservableObject {
                   let m = g.members.first(where: { $0.windowID == w }) else { return false }
             reveal(g, focusing: m.pid)
             raiseAfter(w, pid: m.pid)
+            picked(pick(), keep: Set(g.members.map(\.windowID)), name: g.names)
             return true
         case .layout(let lid, let w)?:
             guard let entry = layoutEntries.first(where: { $0.id.uuidString == lid }),
                   let m = layoutCards[entry.id]?.members.first(where: { $0.windowID == w }) else { return false }
             openLayout(entry, focusing: m.pid)
             raiseAfter(w, pid: m.pid)
+            pickedLayout(entry, pick())
             return true
         case nil:
             return false
@@ -1289,7 +1372,7 @@ final class DockStore: ObservableObject {
         switcherWindow = nil
         guard confirm, apps.indices.contains(index) else { return }
         if Preferences.shared.switchBack, bringBackArrangement(window: window, app: apps[index]) { return }
-        if let window { focus(window) } else { open(apps[index]) }
+        if let window { pickWindow(window) } else { pickApp(apps[index]) }
     }
 
     /// Q and H quit and hide in the switcher, so no row gets them.
@@ -1364,7 +1447,7 @@ final class DockStore: ObservableObject {
         case .app(let key):
             guard let r = (allDockApps + openNotInDock).first(where: { $0.key == key }) else { return false }
             showHints = false
-            open(r)
+            pickApp(r)
         }
         return true
     }
@@ -2046,10 +2129,12 @@ final class DockStore: ObservableObject {
     /// as it was (BEHAVIOUR.md 2c), or, already in front with "Click again
     /// to minimize" on, minimizes it (2b).
     func clickLayout(_ entry: DockEntry, member: SnapGroup.Member? = nil, mods: NSEvent.ModifierFlags = []) {
-        if mods.contains(.option) { return focusOn(entry) }
+        let pick = pick(mods)
+        if pick == .focus { return focusOn(entry) }
         if let member, Preferences.shared.memberClick != .whole {
             let place = openLayouts[entry.id]?.frames[member.windowID] ?? member.frame
-            return showOne(member, place: place)
+            showOne(member, place: place)
+            return picked(pick, keep: [member.windowID], name: member.app.name)
         }
         if let card = layoutCards[entry.id] {
             let showing = isShowing(windows: card.members.map(\.windowID), pids: card.members.map(\.pid), minimized: card.minimized,
@@ -2061,6 +2146,14 @@ final class DockStore: ObservableObject {
             }
         }
         openLayout(entry, focusing: member?.pid)
+        pickedLayout(entry, pick)
+    }
+
+    /// 22b: an open layout's windows stay; closed, every window of its apps.
+    private func pickedLayout(_ entry: DockEntry, _ pick: DockLayout.Pick) {
+        let keep = Set(layoutCards[entry.id]?.members.map(\.windowID) ?? [])
+        let apps = keep.isEmpty ? Set((entry.layout?.slots ?? []).map(\.app.key)) : []
+        picked(pick, keep: keep, apps: apps, name: entry.title)
     }
 
     /// Bumped by each layout opened, so an older one still waiting on its
@@ -2318,10 +2411,10 @@ final class DockStore: ObservableObject {
         let l = layoutResults
         if l.indices.contains(selection) { clickLayout(l[selection]); query = ""; return }
         let r = results
-        if r.indices.contains(selection - l.count) { return open(r[selection - l.count]) }
+        if r.indices.contains(selection - l.count) { return pickApp(r[selection - l.count]) }
         let w = windowResults
         guard w.indices.contains(selection - l.count - r.count) else { return }
-        focus(w[selection - l.count - r.count])
+        pickWindow(w[selection - l.count - r.count])
         query = ""
     }
 

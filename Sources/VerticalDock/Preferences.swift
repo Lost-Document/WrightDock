@@ -91,6 +91,20 @@ final class Preferences: ObservableObject {
         static let foldersCloseOnLeave = "foldersCloseOnLeave"
         static let foldersSpringOpen = "foldersSpringOpen"
         static let foldersListLimit = "foldersListLimit"
+        static let arrangementTiles = "arrangementTiles"
+        static let solo = "solo"
+    }
+
+    /// A pick in the dock puts every other window away (BEHAVIOUR.md rule
+    /// 22). Off by default.
+    @Published var solo: Bool {
+        didSet { UserDefaults.standard.set(solo, forKey: Key.solo) }
+    }
+
+    /// Group and layout cards draw their windows as they're arranged
+    /// (BEHAVIOUR.md rule 21). Off by default.
+    @Published var arrangementTiles: Bool {
+        didSet { UserDefaults.standard.set(arrangementTiles, forKey: Key.arrangementTiles) }
     }
 
     /// A drag resting on a closed folder's heading springs it open (20l).
@@ -259,6 +273,8 @@ final class Preferences: ObservableObject {
         foldersListLimit = max(d.integer(forKey: Key.foldersListLimit), 0)
         oneFolderOpen = d.bool(forKey: Key.oneFolderOpen)
         foldersCloseOnLeave = d.bool(forKey: Key.foldersCloseOnLeave)
+        arrangementTiles = d.bool(forKey: Key.arrangementTiles)
+        solo = d.bool(forKey: Key.solo)
         foldersSpringOpen = d.object(forKey: Key.foldersSpringOpen) as? Bool ?? true
         memberClick = MemberClick(rawValue: d.string(forKey: Key.memberClick) ?? "") ?? .whole
     }
