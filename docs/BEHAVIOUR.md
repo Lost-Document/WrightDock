@@ -128,6 +128,18 @@ clicking either brings that one back.
 - 4g. Just after a layout or group is brought back, windows are on the move:
   nothing ends for a couple of seconds.
 
+- 4h. A window snapped to an open layout's windows is told apart by what
+  the layout's own windows did. If they **gave way** (snapping reshaped them,
+  to make room), the layout's card **offers** to take the window in: "Add
+  Mail?" with **Add** and **Not now**. Add puts it in the open layout, where
+  everything is now; Not now stops it being offered again. Nothing is added
+  unasked. If the layout's windows **stayed** where the layout has them, the
+  window only sits beside the layout: a group of its own, hybrid (rule 1),
+  and not offered. The group's menu also has *Add to “layout” for now* (this
+  opening only) and *Save into “layout”* (kept for good). A group arranged
+  exactly as another saved layout is that layout (4b); the same apps
+  arranged differently only offer "Update".
+
 ## Rule 5 — Space for the dock
 
 - 5a. With "Keep space for it" on, windows don't sit under the dock: one
@@ -338,6 +350,14 @@ background.
   anywhere else, or the drag given up, it goes back: the folder closes
   again, and any folder it closed (20f) reopens. Springing another folder
   sends the first one back.
+
+- 20m. With 20e on, a closed folder that holds the app in front, and another
+  running app, lists just the app in front, as its one row: switching to an
+  app (⌘Tab, a click, anything) puts that app there. The folder's other
+  running apps tuck in as small icons right after the heading's name (up to
+  4, then "+n"); a click on one brings that app forward. Switching to
+  an app outside the folder lists it as 20e says. Rows wait while the
+  pointer is on the dock (7a). Not shown docked as icons.
 
 ## Rule 21 — Tiles
 

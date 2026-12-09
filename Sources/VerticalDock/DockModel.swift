@@ -975,7 +975,8 @@ final class DockStore: ObservableObject {
     }
 
     private var liveListed: Set<String> {
-        DockLayout.listedRunning(in: entries, running: Set(running.keys), limit: Preferences.shared.foldersListLimit)
+        DockLayout.listedRunning(in: entries, running: Set(running.keys), limit: Preferences.shared.foldersListLimit,
+                                 front: frontKey)
     }
 
     func isFolderOpen(_ id: UUID) -> Bool { entries.first { $0.id == id }?.isOpen ?? false }
@@ -1776,6 +1777,62 @@ final class DockStore: ObservableObject {
 
     var layoutEntries: [DockEntry] { entries.filter { $0.layout != nil } }
 
+    /// 4h: windows turned down for a layout.
+    private var declinedAdoption: [UUID: Set<CGWindowID>] = [:]
+
+    /// 4h: windows offered to open layouts, as the card shows them.
+    @Published private(set) var layoutOffers: [UUID: [CGWindowID]] = [:]
+
+    /// Names of the offered windows' apps.
+    func offerNames(_ id: UUID) -> String {
+        (layoutOffers[id] ?? []).compactMap { w in allWindows.values.joined().first { $0.id == w }?.pid }
+            .compactMap { NSRunningApplication(processIdentifier: $0)?.localizedName }.joined(separator: ", ")
+    }
+
+    /// "Add": the offered windows join the open layout, where they are now.
+    func acceptOffer(_ id: UUID) {
+        guard var o = openLayouts[id], let extra = layoutOffers[id] else { return }
+        var next = (o.slots.keys.max() ?? -1) + 1
+        for w in extra { o.slots[next] = w; next += 1 }
+        for w in o.windows { if let f = snaps.currentFrames[w] { o.frames[w] = f } }
+        openLayouts[id] = o
+        layoutOffers[id] = nil
+        refreshWindowsSoon()
+    }
+
+    /// "Not now": they aren't offered again.
+    func declineOffer(_ id: UUID) {
+        declinedAdoption[id, default: []].formUnion(layoutOffers[id] ?? [])
+        layoutOffers[id] = nil
+        refreshWindowsSoon()
+    }
+
+    /// The open layout this group is that layout plus more windows, if any:
+    /// "Add to layout" in its menu (4h).
+    func layoutGrown(into g: SnapGroup) -> DockEntry? {
+        let own = Set(g.members.map(\.windowID))
+        return layoutEntries.first { e in
+            guard let o = openLayouts[e.id] else { return false }
+            let w = Set(o.windows)
+            return w.isSubset(of: own) && w.count < own.count
+        }
+    }
+
+    /// Adds a group's other windows to the open layout it grew from.
+    func addToLayout(_ g: SnapGroup, _ id: UUID) {
+        guard var o = openLayouts[id] else { return }
+        let have = Set(o.windows)
+        var next = (o.slots.keys.max() ?? -1) + 1
+        for m in g.members where !have.contains(m.windowID) {
+            o.slots[next] = m.windowID
+            next += 1
+        }
+        for m in g.members { o.frames[m.windowID] = m.frame }
+        declinedAdoption[id] = nil
+        openLayouts[id] = o
+        refreshWindowsSoon()
+    }
+
     /// The saved layout this group is arranged as, if any: the card then
     /// goes by its name.
     func layoutShown(by g: SnapGroup) -> DockEntry? {
@@ -2091,6 +2148,7 @@ final class DockStore: ObservableObject {
         }
         input.kept = keptGroups
         input.holdUntil = arrangementsHoldUntil
+        input.declined = declinedAdoption
         input.mouseDown = NSEvent.pressedMouseButtons != 0
         input.current = snaps.currentFrames
         input.settling = snaps.settling()
@@ -2155,6 +2213,7 @@ final class DockStore: ObservableObject {
         visiting = stillVisiting
         show(\.laterShelf, out.later.compactMap(windowItem), name: "later") { $0.map(\.id) }
         openLayouts = out.open
+        if out.offers != layoutOffers { layoutOffers = out.offers }
         noteSession()
         closedByHand = out.closedByHand
         keptGroups = out.kept

@@ -241,6 +241,23 @@ enum SelfTest {
         o = Ownership.compose(input { _ in })
         c.equal(o.hiddenApps, [], "1c: with no arrangements, every app is in its row")
 
+        // 4h: a window snapped into an open layout.
+        let topRight = CGRect(x: 753, y: 30, width: 687, height: 435)
+        let bottomRight = CGRect(x: 753, y: 465, width: 687, height: 435)
+        let reshaped = snapped([1, 2, 3], [leftHalf, topRight, bottomRight])
+        o = Ownership.compose(input { $0.open = work; $0.snapped = [reshaped]
+            $0.current = [1: leftHalf, 2: topRight, 3: bottomRight, 4: elsewhere] })
+        c.equal(o.offers[L], [3], "4h: a window snapped in as the layout's windows give way is offered to the layout")
+        c.equal(o.cards[L], [1, 2], "4h: …and isn't in it until you say so")
+        o = Ownership.compose(input { $0.open = work; $0.snapped = [reshaped]; $0.declined = [L: [3]]
+            $0.current = [1: leftHalf, 2: topRight, 3: bottomRight, 4: elsewhere] })
+        c.equal(o.offers[L], nil, "4h: one turned down isn't offered again")
+        let beside = snapped([1, 2, 3], [leftHalf, rightHalf, CGRect(x: 1440, y: 30, width: 400, height: 870)])
+        o = Ownership.compose(input { $0.open = work; $0.snapped = [beside]
+            $0.current = [1: leftHalf, 2: rightHalf, 3: beside.frames[3]!, 4: elsewhere] })
+        c.equal(o.offers[L], nil, "4h: one that only sits beside the layout, its windows unmoved, isn't offered")
+        c.equal(o.looseGroups, ["1-2-3"], "4h: …a group beside the layout")
+
         // Rule 4: opening
         o = Ownership.compose(input { $0.snapped = [zenNotes]; $0.arranged = [L: [0: 1, 1: 2]] })
         c.equal(o.cards[L], [1, 2], "4b: windows arranged as a layout open it")
@@ -622,6 +639,17 @@ enum SelfTest {
         c.equal(DockLayout.listedRunning(in: [dev], running: [tk], limit: 1), [tk], "20e: the first one running, not the first one in the folder")
         c.equal(DockLayout.listedRunning(in: [dev], running: both, limit: 3), [xk, tk], "20e: fewer running than the most: all of them")
         c.equal(DockLayout.folderMark(dev, running: both, front: tk, listed: [xk]), .front, "20e: a running app that isn't listed still marks the heading")
+
+        // 20m: the app in front is the one listed; the others tuck in.
+        c.equal(DockLayout.listedRunning(in: [dev], running: both, limit: 0, front: tk), [tk], "20m: the front app's folder lists just that app")
+        c.equal(DockLayout.listedRunning(in: [dev], running: both, limit: 0, front: app("Notes").key), [xk, tk], "20m: front elsewhere: as set (20e)")
+        c.equal(DockLayout.listedRunning(in: [dev], running: [tk], limit: 0, front: tk), [tk], "20m: a lone running app is just listed")
+        var closedDev = dev
+        closedDev.isOpen = false
+        var openDev = dev
+        openDev.isOpen = true
+        c.equal(DockLayout.tucked(closedDev, running: both, listed: [tk]).map(\.key), [xk], "20m: the rest of its running apps tuck in beside the name")
+        c.equal(DockLayout.tucked(openDev, running: both, listed: []).count, 0, "20m: an open folder tucks nothing")
 
         // 20e, 20j: running apps stay listed under a closed folder, with letters.
         c.expect(DockLayout.staysListed(tower, listed: [tk]), "20e: a running app stays listed")

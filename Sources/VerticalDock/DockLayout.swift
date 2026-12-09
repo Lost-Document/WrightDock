@@ -164,14 +164,27 @@ enum DockLayout {
     }
 
     /// 20e: the running apps listed under closed folders: in each folder,
-    /// the first `limit` of them in its order (0: all of them).
-    static func listedRunning(in e: [DockEntry], running: Set<String>, limit: Int) -> Set<String> {
+    /// the first `limit` of them in its order (0: all of them). A folder
+    /// holding the app in front lists just that one: the others tuck in beside
+    /// its heading (20m).
+    static func listedRunning(in e: [DockEntry], running: Set<String>, limit: Int, front: String? = nil) -> Set<String> {
         var out = Set<String>()
         for f in e where f.isFolder {
             let keys = f.children.compactMap { $0.app?.key }.filter(running.contains)
-            out.formUnion(limit > 0 ? Array(keys.prefix(limit)) : keys)
+            if let front, keys.count > 1, keys.contains(front) {
+                out.insert(front)
+            } else {
+                out.formUnion(limit > 0 ? Array(keys.prefix(limit)) : keys)
+            }
         }
         return out
+    }
+
+    /// 20m: a closed folder's running apps that aren't listed as rows, in the
+    /// folder's order: they show as small icons beside its name.
+    static func tucked(_ folder: DockEntry, running: Set<String>, listed: Set<String>) -> [AppRef] {
+        guard !folder.isOpen else { return [] }
+        return folder.children.compactMap(\.app).filter { running.contains($0.key) && !listed.contains($0.key) }
     }
 
     /// 20d: a folder heading's mark. Open it has none, and closed it counts

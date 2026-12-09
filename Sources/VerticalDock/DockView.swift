@@ -823,6 +823,8 @@ struct RowLabel: View {
     var symbolTurned = false
     /// Drawn in the icon's place, instead of `icon` or `symbol`.
     var glyph: AnyView? = nil
+    /// Small things right after the name (a folder's tucked-in apps).
+    var afterName: AnyView? = nil
     @State private var hovering = false
 
     private var size: TextSize { prefs.textSize }
@@ -889,6 +891,7 @@ struct RowLabel: View {
                     .lineLimit(1)
                     .fixedSize()
             }
+            if let afterName, !compact { afterName }
             Spacer(minLength: 4)
             if compact {
                 EmptyView()
@@ -1035,6 +1038,7 @@ struct SnapGroupCard: View {
         let saved = layoutEntry ?? store.layoutShown(by: group)
         let exact = saved.map { store.layoutShown(by: group)?.id == $0.id } ?? false
         let similar = saved == nil ? store.layoutWithSameApps(as: group) : nil
+        let grownFrom = saved == nil ? store.layoutGrown(into: group) : nil
         let collapsed = layoutEntry.map { !$0.isOpen } ?? store.isCollapsed(group: group.id)
         let rowID = layoutEntry?.id ?? GroupPlacement.id(group.id)
         let spot = store.dropSpot
@@ -1064,6 +1068,9 @@ struct SnapGroupCard: View {
             .help("\(saved?.title ?? group.layout): \(group.names)")
             .accessibilityLabel("\(saved?.title ?? group.layout): \(group.names)")
 
+            if let layoutEntry, store.layoutOffers[layoutEntry.id] != nil {
+                OfferRow(layoutID: layoutEntry.id)
+            }
             if collapsed {
                 EmptyView()
             } else if prefs.arrangementTiles, let tile = DockLayout.tile(group.members.map(\.frame)) {
@@ -1105,6 +1112,10 @@ struct SnapGroupCard: View {
                        add: { store.addToWhatsOut(group, layout: layoutEntry) })
             Button("Minimize together") { store.minimize(group) }
             Divider()
+            if let grownFrom {
+                Button("Add to “\(grownFrom.title)” for now") { store.addToLayout(group, grownFrom.id) }
+                Button("Save into “\(grownFrom.title)”") { store.updateLayout(grownFrom.id, from: group) }
+            }
             if let similar {
                 Button("Update “\(similar.title)” to this arrangement") { store.updateLayout(similar.id, from: group) }
             }
@@ -1414,6 +1425,9 @@ struct FolderRow: View {
                                          listed: store.listedInClosedFolders)
         let anyClosed = store.entries.contains { $0.isFolder && !$0.isOpen }
         let anyOpen = store.entries.contains { $0.isFolder && $0.isOpen }
+        // 20m: running apps not listed as rows, tucked in beside the name.
+        let tucked = prefs.iconsShown
+            ? DockLayout.tucked(folder, running: Set(store.running.keys), listed: store.listedInClosedFolders) : []
         Group {
             if store.renamingID == folder.id {
                 RenameField(initial: folder.title) { store.rename(folder.id, to: $0) }
@@ -1439,7 +1453,8 @@ struct FolderRow: View {
                     hint: store.showHints ? store.hints[.folder(folder.id)] : nil,
                     header: true,
                     headerMark: true,
-                    symbolTurned: folder.isOpen
+                    symbolTurned: folder.isOpen,
+                    afterName: tucked.isEmpty ? nil : AnyView(TuckedApps(apps: tucked))
                 )
                 .modifier(ClickOrDrag(payload: .entry(folder.id), title: folder.title) { store.toggle(folder.id) })
             }
@@ -1457,6 +1472,78 @@ struct FolderRow: View {
             Button("New folder") { store.newFolder() }
             Button("Add divider below") { store.addDivider(after: folder.id) }
         }
+    }
+}
+
+/// 4h: a window snapped in beside an open layout, offered to it.
+struct OfferRow: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    @Environment(\.compactDock) private var compact
+    let layoutID: UUID
+
+    var body: some View {
+        if !compact {
+            let names = store.offerNames(layoutID)
+            HStack(spacing: 6) {
+                Image(systemName: "plus").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.accentColor)
+                    .frame(width: prefs.textSize.icon)
+                Text(names.isEmpty ? "Add this window?" : "Add \(names)?")
+                    .font(.system(size: prefs.textSize.font - 1))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                chip("Add", prominent: true) { store.acceptOffer(layoutID) }
+                chip("Not now", prominent: false) { store.declineOffer(layoutID) }
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 12)
+            .frame(height: prefs.textSize.row - 4)
+        }
+    }
+
+    private func chip(_ title: String, prominent: Bool, _ action: @escaping () -> Void) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(prominent ? Color.white : Color.secondary)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Capsule().fill(prominent ? Color.accentColor : Color.primary.opacity(0.08)))
+            .contentShape(Capsule())
+            .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                if hypot(v.translation.width, v.translation.height) < 6 { action() }
+            })
+    }
+}
+
+/// 20m: a closed folder's other running apps, as small icons beside its
+/// name. A click on one brings that app forward.
+struct TuckedApps: View {
+    @EnvironmentObject var store: DockStore
+    let apps: [AppRef]
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(apps.prefix(4), id: \.key) { app in
+                Image(nsImage: store.icon(for: app))
+                    .resizable().interpolation(.high)
+                    .frame(width: 13, height: 13)
+                    .opacity(0.85)
+                    .contentShape(Rectangle())
+                    // Its own press and release, which wins over the heading's.
+                    .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                        if hypot(v.translation.width, v.translation.height) < 6 {
+                            store.click(app, mods: NSEvent.modifierFlags)
+                        }
+                    })
+                    .help(app.name)
+            }
+            if apps.count > 4 {
+                Text("+\(apps.count - 4)")
+                    .font(.system(size: 9, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.leading, 2)
     }
 }
 

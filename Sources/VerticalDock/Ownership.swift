@@ -70,6 +70,8 @@ enum Ownership {
         var visiting: [CGWindowID: CGRect] = [:]
         /// Windows put on the Later shelf, and when (rule 15).
         var later: [CGWindowID: Date] = [:]
+        /// Windows turned down for a layout: not taken into it again (4h).
+        var declined: [UUID: Set<CGWindowID>] = [:]
         /// Nothing ends before this (4g), nor while a mouse button is down.
         var holdUntil = Date.distantPast
         var mouseDown = false
@@ -85,6 +87,8 @@ enum Ownership {
         var owned: Set<CGWindowID> = []
         /// Apps whose every window here is in an arrangement: their rows step aside.
         var hiddenApps: Set<String> = []
+        /// Windows the dock offers to add to an open layout (4h).
+        var offers: [UUID: [CGWindowID]] = [:]
         /// For next time.
         var open: [UUID: OpenLayout] = [:]
         var closedByHand: Set<UUID> = []
@@ -110,6 +114,30 @@ enum Ownership {
     static func near(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
             && abs(a.maxX - b.maxX) <= tolerance && abs(a.maxY - b.maxY) <= tolerance
+    }
+
+    /// 4h: the windows of a snapped group that grew from this open layout, and
+    /// where they are, if the group is the layout *reshaped* to take them in.
+    /// If the layout's own windows stayed where it has them, the newcomer
+    /// only sits beside the layout: a group of its own, not part of it.
+    static func adoptions(_ id: UUID, _ o: OpenLayout, alive: [CGWindowID], settled: [Group], open: [UUID: OpenLayout],
+                          input: Input) -> (windows: [CGWindowID], frames: [CGWindowID: CGRect]) {
+        let own = Set(alive)
+        guard let g = settled.filter({ own.isSubset(of: Set($0.windows)) && $0.windows.count > own.count })
+            .max(by: { $0.windows.count < $1.windows.count })
+        else { return ([], [:]) }
+        let reshaped = alive.contains { w in
+            guard let was = o.frames[w], let now = g.frames[w] else { return false }
+            return !near(now, was)
+        }
+        guard reshaped else { return ([], [:]) }
+        let taken = Set(open.filter { $0.key != id }.values.flatMap(\.windows))
+        let declined = input.declined[id] ?? []
+        let extra = g.windows.filter {
+            !own.contains($0) && !taken.contains($0) && !declined.contains($0)
+                && input.exists.contains($0) && input.here.contains($0)
+        }
+        return (extra, g.frames.filter { extra.contains($0.key) || own.contains($0.key) })
     }
 
     static func compose(_ input: Input) -> Output {
@@ -165,6 +193,10 @@ enum Ownership {
             let alive = o.windows.filter { input.exists.contains($0) }
             // 4e: all its windows closed.
             if alive.isEmpty { open[id] = nil; continue }
+            // 4h: a window snapped in while the layout's own windows gave way
+            // is offered to the layout, not added.
+            let joined = adoptions(id, o, alive: alive, settled: settled, open: open, input: input)
+            if !joined.windows.isEmpty { out.offers[id] = joined.windows }
             // 4d: snapped by themselves: follow your changes.
             if let g = settled.first(where: { Set($0.windows) == Set(alive) }) {
                 o.frames.merge(g.frames) { _, new in new }
