@@ -486,7 +486,8 @@ struct LayoutShelf: View {
 
     var body: some View {
         let shelf = store.inactiveLayouts
-        if !shelf.isEmpty && !compact {
+        // Docked as icons it takes the same room, so the card opens over the strip exactly.
+        if !shelf.isEmpty {
             VStack(alignment: .leading, spacing: 1) {
                 RowLabel(
                     name: "Layouts",
@@ -1483,7 +1484,8 @@ struct OfferRow: View {
     let layoutID: UUID
 
     var body: some View {
-        if !compact {
+        // Docked as icons it keeps its room, unseen, so the card opens over the strip exactly.
+        do {
             let names = store.offerNames(layoutID)
             HStack(spacing: 6) {
                 Image(systemName: "plus").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.accentColor)
@@ -1499,6 +1501,8 @@ struct OfferRow: View {
             .padding(.leading, 18)
             .padding(.trailing, 12)
             .frame(height: prefs.textSize.row - 4)
+            .opacity(compact ? 0 : 1)
+            .allowsHitTesting(!compact)
         }
     }
 
