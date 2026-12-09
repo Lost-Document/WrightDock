@@ -410,7 +410,9 @@ enum Windows {
         if w.minimized { AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
         AXUIElementSetAttributeValue(w.element, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementPerformAction(w.element, kAXRaiseAction as CFString)
-        bringForward(pid: w.pid) {
+        // Only this window: the app's other windows (one may be in a group)
+        // stay where they are in the stack.
+        bringForward(pid: w.pid, allWindows: false) {
             AXUIElementSetAttributeValue(w.element, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementPerformAction(w.element, kAXRaiseAction as CFString)
         }
@@ -418,14 +420,15 @@ enum Windows {
 
     /// One request to make an app active, through Accessibility when allowed.
     /// No retry: for apps brought forward on the way to another one.
-    static func activate(_ app: NSRunningApplication) {
+    /// With `allWindows` off, only the app's front window comes with it.
+    static func activate(_ app: NSRunningApplication, allWindows: Bool = true) {
         if app.isHidden { app.unhide() }
         if AXIsProcessTrusted() {
             let ax = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(ax, 0.5)
             AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         }
-        app.activate(options: [.activateAllWindows])
+        app.activate(options: allWindows ? [.activateAllWindows] : [])
     }
 
     /// Makes an app the active one, reliably. The dock is never the active app
@@ -433,9 +436,9 @@ enum Windows {
     /// from an app in the background (so a click needed repeating). Through
     /// Accessibility the request always counts; it's checked once more a moment
     /// later in case the app was still busy. `again` runs with that retry.
-    static func bringForward(pid: pid_t, again: (() -> Void)? = nil) {
+    static func bringForward(pid: pid_t, allWindows: Bool = true, again: (() -> Void)? = nil) {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return }
-        let attempt = { activate(app) }
+        let attempt = { activate(app, allWindows: allWindows) }
         attempt()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid,

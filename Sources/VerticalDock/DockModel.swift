@@ -428,6 +428,7 @@ final class DockStore: ObservableObject {
     }
 
     func focusOn(_ r: AppRef) {
+        if let w = soleWindow[r.key] { return focusOn(w) }
         let keep = Set((allWindows[r.key] ?? []).map(\.id))
         focusOn(id: "a\(r.key)", name: r.name, keep: keep) { [weak self] in self?.open(r) }
     }
@@ -1587,7 +1588,7 @@ final class DockStore: ObservableObject {
             topmost.first { $0.id == m.windowID }.map { Ownership.near($0.bounds, m.frame) } ?? false
         }
         if !g.minimized && Set(topmost.map(\.id)) == ids && inPlace {
-            if frontPID != last { Windows.bringForward(pid: last) }
+            if frontPID != last { Windows.bringForward(pid: last, allWindows: false) }
             return
         }
 
@@ -1627,12 +1628,12 @@ final class DockStore: ObservableObject {
         for f in found where f.pid != last && !others.contains(f.pid) { others.append(f.pid) }
         for pid in others {
             found.filter { $0.pid == pid }.map(\.window).forEach(Windows.raise)
-            if let app = NSRunningApplication(processIdentifier: pid) { Windows.activate(app) }
+            if let app = NSRunningApplication(processIdentifier: pid) { Windows.activate(app, allWindows: false) }
         }
         let lastWindows = found.filter { $0.pid == last }.map(\.window)
         DispatchQueue.main.asyncAfter(deadline: .now() + (others.isEmpty ? 0 : 0.05)) {
             lastWindows.forEach(Windows.raise)
-            Windows.bringForward(pid: last) { lastWindows.forEach(Windows.raise) }
+            Windows.bringForward(pid: last, allWindows: false) { lastWindows.forEach(Windows.raise) }
         }
     }
 
@@ -1748,7 +1749,7 @@ final class DockStore: ObservableObject {
                 if target.width > 0 { self.snaps.note(id, frame: target) }
                 self.holdArrangements()
                 Windows.raise(e)
-                Windows.bringForward(pid: m.pid) { Windows.raise(e) }
+                Windows.bringForward(pid: m.pid, allWindows: false) { Windows.raise(e) }
                 self.recheckGroupsSoon()
                 self.refreshWindowsSoon()
             }
@@ -2421,6 +2422,9 @@ final class DockStore: ObservableObject {
     // MARK: App actions
 
     func open(_ r: AppRef) {
+        // The row stands for its one window not in an arrangement: bring
+        // that one, not whichever the app would pick (it could be a group's).
+        if let w = soleWindow[r.key] { query = ""; return focus(w) }
         pickedAt = Date()
         // Running: bring it forward directly, then ask it to "reopen" as the
         // Dock does, which brings back a minimized window or opens a new one
