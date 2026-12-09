@@ -1490,6 +1490,26 @@ final class DockStore: ObservableObject {
     func isRunning(_ r: AppRef) -> Bool { running[r.key] != nil }
     func isFront(_ r: AppRef) -> Bool { frontKey == r.key }
 
+    /// Whether an app row's "in front" mark is true of what a click on it
+    /// brings forward: not when the app's front window is one in an
+    /// arrangement, or when the row stands for a different window.
+    func isFrontRow(_ r: AppRef) -> Bool {
+        guard isFront(r) else { return false }
+        guard let fw = frontWindow else { return true }
+        if ownedWindows.contains(fw) { return false }
+        if let sole = soleWindow[r.key] { return sole.id == fw }
+        return true
+    }
+
+    /// Which member of a card is in front: the window itself when it's one
+    /// of the card's, else (a window not shown yet) its app.
+    func frontMember(of g: SnapGroup) -> Int? {
+        if g.minimized { return nil }
+        if let fw = frontWindow, let i = g.members.firstIndex(where: { $0.windowID == fw }) { return i }
+        if let fw = frontWindow, windowItem(fw) != nil { return nil }
+        return g.members.firstIndex { $0.app.key == frontKey }
+    }
+
     var allDockApps: [AppRef] {
         entries.flatMap { $0.isFolder ? $0.children.compactMap(\.app) : [$0.app].compactMap { $0 } }
     }

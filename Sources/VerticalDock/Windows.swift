@@ -227,28 +227,39 @@ enum Windows {
         }
         defer { restore.forEach { AXUIElementSetAttributeValue($0, enhanced, kCFBooleanTrue) } }
 
-        func isPlaced(_ i: (pid: pid_t, window: AXUIElement, frame: CGRect)) -> Bool {
-            guard let p = point(i.window, kAXPositionAttribute), let s = size(i.window, kAXSizeAttribute) else { return false }
-            let f = CGRect(origin: p, size: s)
-            return abs(f.minX - i.frame.minX) <= 2 && abs(f.minY - i.frame.minY) <= 2
+        func read(_ i: (pid: pid_t, window: AXUIElement, frame: CGRect)) -> CGRect? {
+            guard let p = point(i.window, kAXPositionAttribute), let s = size(i.window, kAXSizeAttribute) else { return nil }
+            return CGRect(origin: p, size: s)
+        }
+        func isPlaced(_ i: (pid: pid_t, window: AXUIElement, frame: CGRect), _ f: CGRect) -> Bool {
+            abs(f.minX - i.frame.minX) <= 2 && abs(f.minY - i.frame.minY) <= 2
                 && abs(f.width - i.frame.width) <= 2 && abs(f.height - i.frame.height) <= 2
         }
-        // No fixed wait for a window coming out of the Dock: moving it fails
-        // until it's out (about 0.15 s), so keep trying and check quickly.
-        var left = items
+        // An app that sizes in steps (Terminal, by character cell) or has a
+        // minimum size never reaches the exact frame. Once it gives the same
+        // answer twice, in the right spot, that's as close as it gets:
+        // asking again only makes the window twitch.
+        var lastSeen: [Int: CGRect] = [:]
+        var left = Array(items.enumerated())
         for attempt in 0..<10 {
             let now = left
             if now.count > 1 {
-                DispatchQueue.concurrentPerform(iterations: now.count) { setFrame(now[$0].window, to: now[$0].frame) }
+                DispatchQueue.concurrentPerform(iterations: now.count) { setFrame(now[$0].element.window, to: now[$0].element.frame) }
             } else {
-                now.forEach { setFrame($0.window, to: $0.frame) }
+                now.forEach { setFrame($0.element.window, to: $0.element.frame) }
             }
             let until = Date().addingTimeInterval(attempt == 0 ? 0.1 : 0.07)
             repeat {
-                left = left.filter { !isPlaced($0) }
+                left = left.filter { n in
+                    guard let f = read(n.element) else { return true }
+                    if isPlaced(n.element, f) { return false }
+                    return !(attempt > 0 && lastSeen[n.offset] == f && abs(f.minX - n.element.frame.minX) <= 2
+                             && abs(f.minY - n.element.frame.minY) <= 2)
+                }
                 if left.isEmpty { return }
                 Thread.sleep(forTimeInterval: 0.02)
             } while Date() < until
+            for n in left { lastSeen[n.offset] = read(n.element) }
         }
     }
 

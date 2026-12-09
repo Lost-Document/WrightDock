@@ -917,7 +917,7 @@ struct AppRow: View {
         let below = entryID.map { spot == .after($0) } ?? false
         let belowFolder = isLastChild && parentID.map { spot == .after($0) } ?? false
         // Rule 9a: one mark.
-        let mark = RowMark.app(running: running, front: store.isFront(ref),
+        let mark = RowMark.app(running: running, front: store.isFrontRow(ref),
                                everyWindowAway: store.allMinimizedKeys.contains(ref.key) || store.running[ref.key]?.isHidden == true)
         RowLabel(
             name: ref.name,
@@ -979,7 +979,7 @@ struct SnapGroupCard: View {
     var layoutEntry: DockEntry? = nil
 
     private var frontIndex: Int? {
-        group.minimized ? nil : group.members.firstIndex { $0.app.key == store.frontKey }
+        store.frontMember(of: group)
     }
 
     var body: some View {
