@@ -265,28 +265,35 @@ struct DockView: View {
         spacesRow
         if prefs.showBack { BackRow() }
         let active = store.layoutCards
-        let loose = store.looseGroups
-        if !loose.isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(loose) { SnapGroupCard(group: $0) }
-            }
-            .padding(.bottom, 6)
-        }
-        ForEach(store.visibleEntries) { entry in
-            if entry.isFolder {
-                FolderSection(folder: entry)
-            } else if let g = active[entry.id], store.renamingID != entry.id {
-                // Open: the layout's row becomes its live group, in its place.
-                SnapGroupCard(group: g, layoutEntry: entry)
-                    .modifier(ReportFrame(key: .row(entry.id)))
-                    .padding(.vertical, 1)
-            } else if entry.layout != nil {
-                LayoutRow(entry: entry)
-            } else if entry.isDivider {
-                DividerRow(divider: entry)
-            } else if let app = entry.app {
-                AppRow(ref: app, entryID: entry.id, parentID: nil, isLastChild: false)
-                WindowRows(ref: app, indented: false)
+        let visible = Dictionary(store.visibleEntries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let groups = Dictionary(store.looseGroups.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Pinned entries and groups in one list: each where it was put.
+        ForEach(store.dockItems, id: \.self) { item in
+            switch item {
+            case .group(let key):
+                if let g = groups[key] {
+                    SnapGroupCard(group: g)
+                        .modifier(ReportFrame(key: .row(GroupPlacement.id(key))))
+                        .padding(.vertical, 1)
+                }
+            case .entry(let id):
+                if let entry = visible[id] {
+                    if entry.isFolder {
+                        FolderSection(folder: entry)
+                    } else if let g = active[entry.id], store.renamingID != entry.id {
+                        // Open: the layout's row becomes its live group, in its place.
+                        SnapGroupCard(group: g, layoutEntry: entry)
+                            .modifier(ReportFrame(key: .row(entry.id)))
+                            .padding(.vertical, 1)
+                    } else if entry.layout != nil {
+                        LayoutRow(entry: entry)
+                    } else if entry.isDivider {
+                        DividerRow(divider: entry)
+                    } else if let app = entry.app {
+                        AppRow(ref: app, entryID: entry.id, parentID: nil, isLastChild: false)
+                        WindowRows(ref: app, indented: false)
+                    }
+                }
             }
         }
         endZone(height: 8, showsLine: true)
@@ -343,6 +350,7 @@ struct DockView: View {
                     WindowRows(ref: r, indented: false)
                 }
                 if open.isEmpty { placeholder("Drop here to unpin", indent: 18) }
+                LayoutShelf()
                 LaterShelf()
                 endZone(height: trailingSpace, showsLine: false)
             }
@@ -353,6 +361,7 @@ struct DockView: View {
             )
             .modifier(ReportFrame(key: .openSection))
         } else {
+            LayoutShelf()
             LaterShelf()
             endZone(height: trailingSpace, showsLine: false)
         }
@@ -467,6 +476,43 @@ struct DesktopFooter: View {
 }
 
 /// Rule 15: windows put away to come back to, by title, newest last.
+/// Saved layouts that aren't out: one quiet row that opens to list them, so
+/// they don't take room in the dock while they aren't in use. Opening one
+/// (click) puts it in the list, in its place; drag one up to place it.
+struct LayoutShelf: View {
+    @EnvironmentObject var store: DockStore
+    @ObservedObject private var prefs = Preferences.shared
+    @Environment(\.compactDock) private var compact
+
+    var body: some View {
+        let shelf = store.inactiveLayouts
+        if !shelf.isEmpty && !compact {
+            VStack(alignment: .leading, spacing: 1) {
+                RowLabel(
+                    name: "Layouts",
+                    symbol: "chevron.right",
+                    showsIcon: prefs.iconsShown,
+                    trailing: "\(shelf.count)",
+                    hoverable: !store.isDragging,
+                    header: true,
+                    symbolTurned: store.layoutShelfOpen
+                )
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                    if hypot(v.translation.width, v.translation.height) < 12 {
+                        withAnimation(.easeInOut(duration: 0.18)) { store.layoutShelfOpen.toggle() }
+                    }
+                })
+                .help(store.layoutShelfOpen ? "Hide saved layouts" : "Show saved layouts that aren't out")
+                if store.layoutShelfOpen {
+                    ForEach(shelf) { LayoutRow(entry: $0, inShelf: true) }
+                }
+            }
+            .padding(.top, 6)
+        }
+    }
+}
+
 struct LaterShelf: View {
     @EnvironmentObject var store: DockStore
     @Environment(\.compactDock) private var compact
@@ -989,28 +1035,38 @@ struct SnapGroupCard: View {
         let saved = layoutEntry ?? store.layoutShown(by: group)
         let exact = saved.map { store.layoutShown(by: group)?.id == $0.id } ?? false
         let similar = saved == nil ? store.layoutWithSameApps(as: group) : nil
+        let collapsed = layoutEntry.map { !$0.isOpen } ?? store.isCollapsed(group: group.id)
+        let rowID = layoutEntry?.id ?? GroupPlacement.id(group.id)
+        let spot = store.dropSpot
         VStack(alignment: .leading, spacing: 1) {
             RowLabel(
                 name: saved?.title ?? group.title,
                 dimmed: group.minimized,
                 showsIcon: prefs.iconsShown,
+                isBeingDragged: store.dragPayload == .entry(rowID),
                 hoverable: !store.isDragging,
-                hoverButtons: group.minimized ? nil : AnyView(
-                    WindowButton(symbol: "minus", label: "Minimize together") { store.minimize(group) }
-                ),
+                hoverButtons: AnyView(HStack(spacing: 4) {
+                    WindowButton(symbol: collapsed ? "chevron.down" : "chevron.up",
+                                 label: collapsed ? "Show its windows" : "Fold up") { toggleCollapsed() }
+                    if !group.minimized {
+                        WindowButton(symbol: "minus", label: "Minimize together") { store.minimize(group) }
+                    }
+                }),
                 header: true,
                 glyph: AnyView(LayoutMap(frames: group.members.map(\.frame), highlight: frontIndex,
                                          dimmed: group.minimized))
             )
             .contentShape(Rectangle())
-            .gesture(tap {
+            .modifier(ClickOrDrag(payload: .entry(rowID), title: saved?.title ?? group.title) {
                 let mods = NSEvent.modifierFlags
                 if let layoutEntry { store.clickLayout(layoutEntry, mods: mods) } else { store.click(group, mods: mods) }
             })
             .help("\(saved?.title ?? group.layout): \(group.names)")
             .accessibilityLabel("\(saved?.title ?? group.layout): \(group.names)")
 
-            if prefs.arrangementTiles, let tile = DockLayout.tile(group.members.map(\.frame)) {
+            if collapsed {
+                EmptyView()
+            } else if prefs.arrangementTiles, let tile = DockLayout.tile(group.members.map(\.frame)) {
                 cells(tile, sameApp: sameApp)
             } else {
                 ForEach(Array(group.members.enumerated()), id: \.element.windowID) { i, m in
@@ -1039,8 +1095,11 @@ struct SnapGroupCard: View {
                 .frame(width: compact ? DockPanelController.iconCardWidth - 8 : nil)
                 .padding(.horizontal, 4)
         }
+        .overlay(alignment: .top) { if spot == .before(rowID) { DropLine().offset(y: -3) } }
+        .overlay(alignment: .bottom) { if spot == .after(rowID) { DropLine().offset(y: 3) } }
         .padding(.vertical, 2)
         .contextMenu {
+            Button(collapsed ? "Show its windows" : "Fold up") { toggleCollapsed() }
             Button("Show together") { store.reveal(group) }
             FocusOrAdd(focus: { if let layoutEntry { store.focusOn(layoutEntry) } else { store.focusOn(group) } },
                        add: { store.addToWhatsOut(group, layout: layoutEntry) })
@@ -1064,6 +1123,10 @@ struct SnapGroupCard: View {
                 Button("Ungroup") { store.ungroup(group) }
             }
         }
+    }
+
+    private func toggleCollapsed() {
+        if let layoutEntry { store.toggleCollapsed(layout: layoutEntry.id) } else { store.toggleCollapsed(group: group.id) }
     }
 
     private func click(_ m: SnapGroup.Member) {
@@ -1406,6 +1469,8 @@ struct LayoutRow: View {
     var selected = false
     /// In search results: no dragging, renaming or dropping.
     var inResults = false
+    /// On the shelf: can be dragged out, but isn't a place to drop.
+    var inShelf = false
 
     var body: some View {
         let spot = store.dropSpot
@@ -1422,11 +1487,11 @@ struct LayoutRow: View {
                     running: store.layoutCards[entry.id] != nil,
                     showsIcon: prefs.iconsShown,
                     highlighted: selected,
-                    lineAbove: !inResults && spot == .before(entry.id),
-                    lineBelow: !inResults && spot == .after(entry.id),
+                    lineAbove: !inResults && !inShelf && spot == .before(entry.id),
+                    lineBelow: !inResults && !inShelf && spot == .after(entry.id),
                     isBeingDragged: !inResults && store.dragPayload == .entry(entry.id),
                     hoverable: !store.isDragging,
-                    hint: store.showHints && !inResults ? store.hints[.layout(entry.id)] : nil,
+                    hint: store.showHints && !inResults && !inShelf ? store.hints[.layout(entry.id)] : nil,
                     match: inResults ? store.query : nil,
                     glyph: AnyView(LayoutMap(frames: slots.map(\.frame), highlight: nil, dimmed: false))
                 )
@@ -1438,8 +1503,8 @@ struct LayoutRow: View {
                 .accessibilityLabel("Layout \(entry.title): \(LayoutRow.apps(slots))")
             }
         }
-        .modifier(ReportFrame(key: .row(entry.id)))
-        .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: .before(entry.id)))
+        .modifier(OptionalFrame(key: inShelf ? nil : .row(entry.id)))
+        .onDrop(of: [.fileURL], delegate: FinderDrop(store: store, spot: inShelf ? .end : .before(entry.id)))
         .contextMenu {
             Button("Open layout") { store.openLayout(entry) }
             FocusOrAdd(focus: { store.focusOn(entry) }, add: { store.openLayout(entry) })

@@ -28,6 +28,7 @@ enum SelfTest {
         rowHold(&c)
         trail(&c)
         laterShelf(&c)
+        groupPlacement(&c)
         ownSpots(&c)
         visiting(&c)
         dockRestoreScript(&c)
@@ -53,6 +54,22 @@ enum SelfTest {
         c.equal(spots[1], home, "18a: not while it's still moving")
         spots = OwnSpots.learn(spots, current: [1: left], arranged: [], settling: [], holding: true)
         c.equal(spots[1], home, "18a: not just after the dock placed it")
+        // A window snapped alone, then grouped: its spot is where it floated.
+        let floating = CGRect(x: 300, y: 200, width: 900, height: 700)
+        var history: [CGWindowID: [CGRect]] = [:]
+        let before: [CGWindowID: CGRect] = [1: floating]
+        let snapped: [CGWindowID: CGRect] = [1: left]
+        OwnSpots.remember(replaced: before, by: snapped, in: &history)
+        let fixed = OwnSpots.uncontaminate(entering: [1], spots: snapped, current: [1: left], history: &history)
+        c.equal(fixed[1], floating, "18a: a window snapped before its group formed keeps where it floated as its spot")
+        let kept = OwnSpots.uncontaminate(entering: [1], spots: [1: floating], current: [1: left], history: &history)
+        c.equal(kept[1], floating, "18a: a spot that isn't the snap is left alone")
+        let moved = OwnSpots.edited(visiting: [1: home], current: [1: floating], settling: [], arrivedBy: { _ in false }, places: { _ in [left] })
+        c.equal(moved, [1: floating], "3e: a visiting window moved on its own keeps its new place")
+        c.expect(OwnSpots.edited(visiting: [1: home], current: [1: floating], settling: [1], arrivedBy: { _ in false }, places: { _ in [] }).isEmpty,
+                 "3e: not while it's still moving")
+        c.expect(OwnSpots.edited(visiting: [1: home], current: [1: left], settling: [], arrivedBy: { _ in false }, places: { _ in [left] }).isEmpty,
+                 "3e: back in its arrangement's place isn't an edit")
         let back = OwnSpots.returning([1, 2, 3], spots: [1: home, 2: home], current: [1: left, 2: left], stillArranged: [2])
         c.equal(back.map(\.window), [1], "18b: closing sends it home; not one still in another arrangement, nor one with no spot")
         c.expect(OwnSpots.returning([1], spots: [1: home], current: [1: home], stillArranged: []).isEmpty,
@@ -343,6 +360,57 @@ enum SelfTest {
         c.expect(Set(o.cards[L] ?? []).isDisjoint(with: o.cards[M] ?? []), "1: a window is in one layout's card only, even if two want it")
         o = Ownership.compose(input { $0.layouts = [M]; $0.open = work })
         c.equal(o.open[L], nil, "a removed layout is no longer open")
+    }
+
+    // MARK: docs/BEHAVIOUR.md rule 23
+
+    private static func groupPlacement(_ c: inout Checker) {
+        let a = pin("Finder"), b = pin("Firefox"), d = pin("Mail")
+        let entries = [a, b, d]
+        func shown(_ p: GroupPlacement, _ groups: [String]) -> [String] {
+            p.items(entries: entries, groups: groups).map {
+                switch $0 {
+                case .entry(let id): return entries.first { $0.id == id }!.title
+                case .group(let k): return "[\(k)]"
+                }
+            }
+        }
+        var p = GroupPlacement()
+        c.equal(shown(p, ["g1"]), ["[g1]", "Finder", "Firefox", "Mail"], "23a: a new group sits at the top")
+        p.move("g1", to: .after(b.id), entries: entries, groups: ["g1"])
+        c.equal(shown(p, ["g1"]), ["Finder", "Firefox", "[g1]", "Mail"], "23a: dragged under an app, it stays there")
+        p.move("g1", to: .before(a.id), entries: entries, groups: ["g1"])
+        c.equal(shown(p, ["g1"]), ["[g1]", "Finder", "Firefox", "Mail"], "23a: dragged above the first app, it's at the top")
+        p.move("g1", to: .end, entries: entries, groups: ["g1"])
+        c.equal(shown(p, ["g1"]), ["Finder", "Firefox", "Mail", "[g1]"], "23a: dragged to the end, it's last")
+
+        p.move("g2", to: .after(b.id), entries: entries, groups: ["g1", "g2"])
+        c.equal(shown(p, ["g1", "g2"]), ["Finder", "Firefox", "[g2]", "Mail", "[g1]"], "23a: two groups go where each was put")
+        p.move("g1", to: .before(GroupPlacement.id("g2")), entries: entries, groups: ["g1", "g2"])
+        c.equal(shown(p, ["g1", "g2"]), ["Finder", "Firefox", "[g1]", "[g2]", "Mail"], "23a: a group dropped above another goes above it")
+        c.equal(shown(p, ["g2"]), ["Finder", "Firefox", "[g2]", "Mail"], "23a: a group that's gone leaves no gap")
+
+        // An app dropped beside a group.
+        let under = p.resolve(.after(GroupPlacement.id("g2")), entries: entries, groups: ["g1", "g2"])
+        c.equal(under.spot, .after(b.id), "23b: an app dropped under a group lands under the groups of its place")
+        c.equal(under.follow, [], "23b: …and no group moves")
+        let over = p.resolve(.before(GroupPlacement.id("g2")), entries: entries, groups: ["g1", "g2"])
+        c.equal(over.spot, .after(b.id), "23b: an app dropped over a group lands in the same place…")
+        c.equal(over.follow, ["g2"], "23b: …and the group goes under it")
+        let x = pin("Xcode")
+        var moved = p
+        moved.place(over.follow, under: x.id)
+        c.equal(moved.items(entries: [a, b, x, d], groups: ["g1", "g2"]).count, 6, "23b: the group follows the app")
+        let top = GroupPlacement().resolve(.before(GroupPlacement.id("g")), entries: entries, groups: ["g"])
+        c.equal(top.spot, .before(a.id), "23b: over a group at the top, the app is first")
+
+        // The entry a group sits under leaves.
+        var left = GroupPlacement()
+        left.move("g1", to: .after(b.id), entries: entries, groups: ["g1"])
+        left.detach(b.id, entries: entries)
+        c.equal(left.items(entries: [a, d], groups: ["g1"]).count, 3, "23c: a group stays put when the entry above it is moved away")
+        let order = left.items(entries: [a, d], groups: ["g1"])
+        c.equal(order[1], .group("g1"), "23c: …right under what was above that entry")
     }
 
     // MARK: Helpers

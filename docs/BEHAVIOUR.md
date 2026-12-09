@@ -256,6 +256,13 @@ anything up twice.
 - 18a. **Each window has its own spot**: its size and place while it's in no
   group or open layout, learned once it has settled (not moving, no mouse
   button down, not just placed by the dock).
+- 18f. A window snapped on its own is learned where it was snapped, before
+  any group exists. When it then joins a group and its spot is just where the
+  group has it, its spot goes back to where it floated before: the dock keeps
+  each window's last few spots for this.
+- 18g. A window shown on its own (2b', 3e) and moved or resized there keeps
+  that: its new size and place become its spot, and it goes on visiting from
+  there, so the group stays. Floating windows learn the same way (18a).
 - 18b. Choosing Close layout or Ungroup sends each of its windows back to its
   own spot, unless it's in another arrangement right now (rule 1, hybrid).
   A window you drag out yourself stays where you dropped it, and that
@@ -385,3 +392,28 @@ what's put away, and a pick swaps what's out.
 - 22h. Windows Solo put away are put away like any others: dimmed rows with
   a dash (9b), and in the macOS Dock. Turning Solo off or quitting the dock
   leaves them as they are.
+
+## Rule 23 — Groups and layouts as items of the dock
+
+- 23a. A group is an item of the dock's list like an app or a folder: drag
+  it and it stays where it's dropped, under the entry it was put beneath.
+  New groups appear at the top. A group has no saved place, as it is found
+  on screen: its place lasts while it does. Saving it as a layout puts the
+  layout in the group's place.
+- 23b. Apps, folders and dividers can be dropped over or under a group. An
+  app dropped over a group goes just where the group was, and the group
+  moves under it.
+- 23c. Moving or removing the entry a group sits under leaves the group
+  where it looks to be.
+- 23d. A layout shows in one of three ways. **Out**: its card, in its place,
+  with its windows listed. **Out, folded up**: only its heading (the arrow
+  button on the heading, or "Fold up" in its menu); a group folds up the
+  same way. **Not out**: not in the list at all, but on the **Layouts**
+  shelf near the bottom, one row that opens to list them (closed by
+  default; it remembers how it was left). It is hidden while the dock is
+  docked as icons.
+- 23e. Opening a layout (click, search, letter key of its row) puts its
+  card back in its place in the list; closing it sends it back to the shelf.
+  A layout dragged from the shelf into the list is placed there.
+- 23f. Letter keys go only to rows in the list: layouts that aren't out are
+  found by search.

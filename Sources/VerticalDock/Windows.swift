@@ -441,8 +441,10 @@ enum Windows {
 
     /// One request to make an app active, through Accessibility when allowed.
     /// No retry: for apps brought forward on the way to another one.
-    /// With `allWindows` off, only the app's front window comes with it.
-    static func activate(_ app: NSRunningApplication, allWindows: Bool = true) {
+    /// Only the app's front window comes with it, for every app alike: pulling
+    /// all of an app's windows up reshuffles the ones that have several
+    /// (Finder) and reads as a jerk, where a one-window app (Zen) is clean.
+    static func activate(_ app: NSRunningApplication, allWindows: Bool = false) {
         if app.isHidden { app.unhide() }
         if AXIsProcessTrusted() {
             let ax = AXUIElementCreateApplication(app.processIdentifier)
@@ -457,7 +459,7 @@ enum Windows {
     /// from an app in the background (so a click needed repeating). Through
     /// Accessibility the request always counts; it's checked once more a moment
     /// later in case the app was still busy. `again` runs with that retry.
-    static func bringForward(pid: pid_t, allWindows: Bool = true, again: (() -> Void)? = nil) {
+    static func bringForward(pid: pid_t, allWindows: Bool = false, again: (() -> Void)? = nil) {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return }
         let attempt = { activate(app, allWindows: allWindows) }
         attempt()

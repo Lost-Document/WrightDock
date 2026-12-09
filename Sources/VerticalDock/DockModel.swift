@@ -163,6 +163,41 @@ final class DockStore: ObservableObject {
     @Published private(set) var dragTitle = ""
     var isDragging: Bool { dragPayload != nil }
 
+    /// Where each group sits among the pinned entries (groups are dock items).
+    @Published private(set) var groupPlacement = GroupPlacement()
+    /// Groups drawn as their heading only. Layouts keep this in their entry.
+    @Published private(set) var collapsedGroups: Set<String> = []
+    /// Whether the shelf of layouts that aren't out is open.
+    @Published var layoutShelfOpen = UserDefaults.standard.bool(forKey: "layoutShelfOpen") {
+        didSet { UserDefaults.standard.set(layoutShelfOpen, forKey: "layoutShelfOpen") }
+    }
+
+    /// The list in order: pinned entries and groups, each where it was put.
+    var dockItems: [DockItemRef] {
+        groupPlacement.items(entries: entries, groups: looseGroups.map(\.id))
+    }
+
+    /// Layouts that aren't out: kept on a shelf instead of the list.
+    var inactiveLayouts: [DockEntry] {
+        layoutEntries.filter { layoutCards[$0.id] == nil && renamingID != $0.id }
+    }
+
+    func isCollapsed(group key: String) -> Bool { collapsedGroups.contains(key) }
+
+    func toggleCollapsed(group key: String) {
+        if !collapsedGroups.insert(key).inserted { collapsedGroups.remove(key) }
+    }
+
+    /// An open layout's card shows its heading only, or all its windows.
+    func toggleCollapsed(layout id: UUID) {
+        guard let i = entries.firstIndex(where: { $0.id == id && $0.layout != nil }) else { return }
+        entries[i].isOpen.toggle()
+    }
+
+    private func groupKey(forRow id: UUID) -> String? {
+        looseGroups.map(\.id).first { GroupPlacement.id($0) == id }
+    }
+
     /// True while a pinned app (not a folder) is being dragged, so it can be unpinned.
     var isDraggingPinnedApp: Bool {
         guard case .entry(let id) = dragPayload else { return false }
@@ -505,10 +540,34 @@ final class DockStore: ObservableObject {
         soloRun += 1
         let run = soloRun
         guard pick == .alone, Windows.isAllowed else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, self.soloRun == run, NSEvent.pressedMouseButtons == 0 else { return }
-            self.putOthersAway(keep: keep, apps: apps, name: name)
+        // The others go as soon as the pick is in front, not after a fixed
+        // wait: checked every 30 ms, and gone anyway after 0.35 s.
+        // A window coming out of the Dock, or an app out of hiding, takes about
+        // 0.3 s to arrive: the others wait for it, so the desktop is never
+        // bare in between (22e), and then go as it lands.
+        let arriving = keep.contains { windowItem($0)?.minimized == true }
+            || apps.contains { running[$0]?.isHidden == true }
+            || keep.contains { id in windowItem(id).map { isAway($0) } == true }
+        let started = Date()
+        func attempt() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                guard let self, self.soloRun == run else { return }
+                guard NSEvent.pressedMouseButtons == 0 else { return }
+                let waited = Date().timeIntervalSince(started)
+                if waited < (arriving ? 0.3 : 0) { return attempt() }
+                if waited < (arriving ? 0.5 : 0.35), !self.pickIsInFront(keep: keep, apps: apps) { return attempt() }
+                self.putOthersAway(keep: keep, apps: apps, name: name)
+            }
         }
+        attempt()
+    }
+
+    /// Whether the topmost window is one the pick keeps.
+    private func pickIsInFront(keep: Set<CGWindowID>, apps: Set<String>) -> Bool {
+        let own = ProcessInfo.processInfo.processIdentifier
+        guard let top = Spaces.realWindows(Spaces.screenWindows()).first(where: { $0.pid != own && $0.alpha > 0.01 }) else { return false }
+        if keep.contains(top.id) { return true }
+        return running.contains { apps.contains($0.key) && $0.value.processIdentifier == top.pid }
     }
 
     private func putOthersAway(keep: Set<CGWindowID>, apps: Set<String>, name: String) {
@@ -529,14 +588,26 @@ final class DockStore: ObservableObject {
         var pids: [pid_t] = []
         for w in windows where away.contains(w.id) && !pids.contains(w.pid) { pids.append(w.pid) }
         holdArrangements()
+        // An app all of whose windows go is hidden: that's instant, where
+        // minimizing animates each window (the flicker of one thing leaving
+        // as another arrives). An app that keeps some, or has windows
+        // elsewhere, has its windows minimized.
+        let everything = Spaces.realWindows(Spaces.screenWindows(onScreenOnly: false))
+        let hide = pids.filter { pid in
+            pid != own && everything.filter { $0.pid == pid }.allSatisfy { away.contains($0.id) }
+        }.compactMap { NSRunningApplication(processIdentifier: $0) }
+        hide.forEach { $0.hide() }
+        let hiddenPIDs = Set(hide.map(\.processIdentifier))
+        let minimizePIDs = pids.filter { !hiddenPIDs.contains($0) }
         DispatchQueue.global(qos: .userInteractive).async {
-            let perApp = Windows.eachAtOnce(pids) { Windows.minimizeAll(pid: $0, onScreen: away) }
+            let perApp = Windows.eachAtOnce(minimizePIDs) { Windows.minimizeAll(pid: $0, onScreen: away) }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let n = perApp.joined().count
+                let n = perApp.joined().count + hide.count
                 self.refreshWindowsSoon()
                 guard n > 0 else { return }
                 self.say("Solo: \(name) · \(n) put away", undo: {
+                    hide.forEach { $0.unhide() }
                     DispatchQueue.global(qos: .userInteractive).async {
                         DispatchQueue.concurrentPerform(iterations: perApp.count) { Windows.unminimize(perApp[$0]) }
                     }
@@ -1557,7 +1628,12 @@ final class DockStore: ObservableObject {
     private let seams = SeamHandles()
 
     /// The pinned list as drawn: without apps that are in a group.
-    var visibleEntries: [DockEntry] { DockLayout.hiding(groupedKeys, in: entries) }
+    /// Layouts that aren't out are on their shelf instead.
+    var visibleEntries: [DockEntry] {
+        DockLayout.hiding(groupedKeys, in: entries).filter {
+            $0.layout == nil || layoutCards[$0.id] != nil || renamingID == $0.id
+        }
+    }
 
     private func setUpSnapGroups() {
         snaps.apps = { [weak self] in
@@ -1673,7 +1749,15 @@ final class DockStore: ObservableObject {
     /// its name for editing.
     func saveLayout(_ g: SnapGroup) {
         let entry = DockEntry(folderName: Layouts.suggestedName(g.members.map(\.app)), layout: layout(of: g))
-        entries.insert(entry, at: 0)
+        // In the group's own place.
+        var at = 0
+        let items = dockItems
+        if let g = items.firstIndex(of: .group(g.id)),
+           case .entry(let above)? = items[..<g].last(where: { if case .entry = $0 { return true } else { return false } }),
+           let i = entries.firstIndex(where: { $0.id == above }) {
+            at = i + 1
+        }
+        entries.insert(entry, at: at)
         beginRename(entry.id)
     }
 
@@ -1927,11 +2011,42 @@ final class DockStore: ObservableObject {
         return all
     }
 
+    /// Spots a window had before its latest one, newest last.
+    private var spotHistory: [CGWindowID: [CGRect]] = [:]
+    /// Windows that were in an arrangement at the last look.
+    private var lastArranged: Set<CGWindowID>?
+
     private func learnOwnSpots() {
         let holding = NSEvent.pressedMouseButtons != 0 || Date() < arrangementsHoldUntil
-        let learned = OwnSpots.learn(ownSpots, current: snaps.currentFrames, arranged: arrangedWindows,
+        let arranged = arrangedWindows
+        var learned = OwnSpots.learn(ownSpots, current: snaps.currentFrames, arranged: arranged,
                                      settling: snaps.settling(), holding: holding)
+        OwnSpots.remember(replaced: ownSpots, by: learned, in: &spotHistory)
+        // A window that just joined an arrangement: its latest spot may be
+        // the snap itself. Not one that came out on its own (visiting).
+        if let before = lastArranged {
+            let joined = arranged.subtracting(before).subtracting(visiting.keys)
+            learned = OwnSpots.uncontaminate(entering: joined, spots: learned, current: snaps.currentFrames, history: &spotHistory)
+        }
+        lastArranged = arranged
         if learned != ownSpots { ownSpots = learned }
+    }
+
+    /// A window shown on its own and edited there keeps its new size and
+    /// place: they become its spot, and it goes on visiting from there.
+    private func trackVisitingEdits() {
+        guard !visiting.isEmpty, NSEvent.pressedMouseButtons == 0 else { return }
+        let edited = OwnSpots.edited(
+            visiting: visiting, current: snaps.currentFrames, settling: snaps.settling(),
+            arrivedBy: { [visitingSince] w in visitingSince[w].map { Date().timeIntervalSince($0) < 3 } ?? false },
+            places: { [keptGroups, openLayouts] w in
+                keptGroups.compactMap { $0.frames[w] } + openLayouts.values.compactMap { $0.frames[w] }
+            })
+        guard !edited.isEmpty else { return }
+        var spots = ownSpots
+        for (w, frame) in edited { spots[w] = frame; visiting[w] = frame }
+        OwnSpots.remember(replaced: ownSpots, by: spots, in: &spotHistory)
+        ownSpots = spots
     }
 
     /// 18b: where windows go when what they were in is closed, worked out
@@ -2003,6 +2118,7 @@ final class DockStore: ObservableObject {
         input.here = Set(members.keys.filter(snaps.isOnThisSpace))
         input.away = Set(members.keys.filter { !snaps.isShowing($0) })
 
+        trackVisitingEdits()
         input.visiting = visiting
         // 15: the Later shelf's windows: whose, whether still there, whether away.
         input.later = laterWindows
@@ -2459,6 +2575,17 @@ final class DockStore: ObservableObject {
         // when it has none.
         if let app = running[r.key], !app.isTerminated {
             Windows.bringForward(pid: app.processIdentifier)
+            // Already showing a window: coming forward is all it needs. The
+            // reopen request after it makes some apps (Finder) shuffle their
+            // windows a second time, which reads as a jerk and a flicker.
+            let own = ProcessInfo.processInfo.processIdentifier
+            let showing = !app.isHidden && Spaces.realWindows(Spaces.screenWindows())
+                .contains { $0.pid == app.processIdentifier && $0.pid != own && $0.alpha > 0.01 }
+            if showing {
+                query = ""
+                collapseAfterChoice()
+                return
+            }
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
@@ -2518,7 +2645,9 @@ final class DockStore: ObservableObject {
     /// Removes an entry. Removing a folder keeps its apps, in the folder's place.
     func remove(_ id: UUID) {
         var e = entries
-        if DockLayout.remove(id, in: &e) { entries = e }
+        guard DockLayout.remove(id, in: &e) else { return }
+        groupPlacement.detach(id, entries: entries)
+        entries = e
     }
 
     func moveOut(_ id: UUID) {
@@ -2550,13 +2679,36 @@ final class DockStore: ObservableObject {
 
     /// Where a drop at this point would land. See `DockLayout.spot`.
     private func spot(for p: CGPoint, dragging payload: DragPayload) -> DropSpot? {
-        DockLayout.spot(for: p, dragging: payload, entries: entries, frames: rowFrames,
-                        maxX: DockPanelController.width)
+        // Groups are rows too: top level only, and nothing goes into them.
+        let stubs = looseGroups.map { DockEntry(id: GroupPlacement.id($0.id), isDivider: true) }
+        return DockLayout.spot(for: p, dragging: payload, entries: entries + stubs, frames: rowFrames,
+                               maxX: DockPanelController.width)
     }
 
     func drop(_ payload: DragPayload, at spot: DropSpot) {
+        let groups = looseGroups.map(\.id)
+        // A group dragged: it only changes its place among the entries.
+        if case .entry(let id) = payload, let key = groupKey(forRow: id) {
+            if spot == .before(id) || spot == .after(id) || spot == .into(id) { return }
+            groupPlacement.move(key, to: spot, entries: entries, groups: groups)
+            return
+        }
+        // Dropped beside a group: lands next to it, over or under.
+        let next = groupPlacement.resolve(spot, entries: entries, groups: groups)
+        let spot = next.spot
         var e = entries
         guard DockLayout.drop(payload, at: spot, in: &e) else { return }
+        var placement = groupPlacement
+        if case .entry(let id) = payload { placement.detach(id, entries: entries) }
+        if !next.follow.isEmpty {
+            var landed: UUID?
+            switch payload {
+            case .entry(let id): landed = id
+            case .app(let r): landed = DockLayout.findID(key: r.key, in: e)
+            }
+            if let landed { placement.place(next.follow, under: landed) }
+        }
+        if placement != groupPlacement { groupPlacement = placement }
         // 20f: a drop that opened a folder (20c) closes the others.
         if Preferences.shared.oneFolderOpen, let opened = DockLayout.folderOpened(from: entries, to: e) {
             DockLayout.keepOnlyOpen(opened, in: &e)
