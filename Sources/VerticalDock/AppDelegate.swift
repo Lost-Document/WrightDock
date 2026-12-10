@@ -46,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 let allowed = Windows.isAllowed
                 if Preferences.shared.accessibilityAllowed != allowed { Preferences.shared.accessibilityAllowed = allowed }
+                let screen = Cover.isAllowed
+                if Preferences.shared.screenAllowed != screen { Preferences.shared.screenAllowed = screen }
             }
         }
 

@@ -30,6 +30,7 @@ enum SelfTest {
         laterShelf(&c)
         groupPlacement(&c)
         ownSpots(&c)
+        makeSpace(&c)
         visiting(&c)
         dockRestoreScript(&c)
         savedFiles(&c)
@@ -44,6 +45,32 @@ enum SelfTest {
     }
 
     // MARK: docs/BEHAVIOUR.md rule 18
+
+    // MARK: docs/BEHAVIOUR.md rule 24
+
+    private static func makeSpace(_ c: inout Checker) {
+        let box = CGRect(x: 100, y: 30, width: 1000, height: 800)
+        let three = MakeSpace.cells(3, in: box)
+        c.equal(three.map(\.width).reduce(0, +), 1000, "24: three columns fill the box exactly")
+        c.equal(three.map(\.minX), [100, 433, 767], "24: three equal columns")
+        let four = MakeSpace.cells(4, in: box)
+        c.equal(four.map(\.height), [400, 400, 400, 400], "24: four windows are two rows of two")
+        let five = MakeSpace.cells(5, in: box)
+        c.equal(five.count, 5, "24: five windows get five cells")
+        c.equal(five.last?.maxX, 1100, "24: the last cell takes what's left")
+        let halves = [CGRect(x: 100, y: 30, width: 500, height: 800), CGRect(x: 600, y: 30, width: 500, height: 800)]
+        let plan = MakeSpace.plan(existing: halves, in: box)
+        c.equal(plan.existing.map(\.minX), [100, 433], "24: the windows already there keep their order and share the room")
+        c.equal(plan.newcomer.minX, 767, "24: the newcomer takes the last column")
+        let after = MakeSpace.plan(existing: halves, in: box, after: 0)
+        c.equal(after.newcomer.minX, 433, "24: next to a chosen window, it goes beside it")
+        c.equal(after.existing.map(\.minX), [100, 767], "24: and the others move over")
+        let area = CGRect(x: 66, y: 30, width: 2494, height: 1410)
+        c.equal(MakeSpace.box(of: [CGRect(x: 66, y: 30, width: 400, height: 300)], area: area), area,
+                "24: a small arrangement spreads over the whole area")
+        c.equal(MakeSpace.box(of: halves, area: CGRect(x: 100, y: 30, width: 1000, height: 800)), box,
+                "24: one that fills most of it keeps its own place")
+    }
 
     private static func ownSpots(_ c: inout Checker) {
         let home = CGRect(x: 300, y: 200, width: 800, height: 600)

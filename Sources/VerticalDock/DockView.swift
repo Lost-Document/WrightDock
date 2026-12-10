@@ -383,7 +383,7 @@ struct DockView: View {
             .fixedSize()
             .position(x: min(max(store.dragPoint.x + 28, 70), Self.cardWidth - 24),
                       y: store.dragPoint.y - 2)
-            .opacity(store.dropSpot == nil ? 0.5 : 1)
+            .opacity(store.dropSpot == nil && store.addTarget == nil ? 0.5 : 1)
             .allowsHitTesting(false)
         }
     }
@@ -588,6 +588,15 @@ struct PairMenu: View {
             Menu("Pair with") {
                 ForEach(others, id: \.window.id) { o in
                     Button(o.label) { store.pair(window, with: o.window) }
+                }
+            }
+        }
+        // Rule 24: the windows there make space for it.
+        let into = store.arrangements(for: window)
+        if !into.isEmpty {
+            Menu("Add to") {
+                ForEach(into, id: \.label) { a in
+                    Button(a.label) { store.makeSpace(for: window, in: a.target) }
                 }
             }
         }
@@ -1048,6 +1057,7 @@ struct SnapGroupCard: View {
                 name: saved?.title ?? group.title,
                 dimmed: group.minimized,
                 showsIcon: prefs.iconsShown,
+                highlighted: store.addTarget == (layoutEntry.map { .layout($0.id) } ?? .group(group.id)),
                 isBeingDragged: store.dragPayload == .entry(rowID),
                 hoverable: !store.isDragging,
                 hoverButtons: AnyView(HStack(spacing: 4) {
@@ -1690,9 +1700,23 @@ struct WindowRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         // Press-and-release, so the first click counts (see DesktopFooter).
-        .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-            if abs(v.translation.width) < 6, abs(v.translation.height) < 6 { store.click(window, mods: NSEvent.modifierFlags) }
-        })
+        // Press-and-release is a click; a clear pull drags the window onto a
+        // group or layout, which makes space for it (rule 24).
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(DockView.space))
+            .onChanged { v in
+                if store.windowDragging || hypot(v.translation.width, v.translation.height) > 10 {
+                    store.windowDragChanged(window, at: v.location)
+                }
+            }
+            .onEnded { v in
+                let moved = hypot(v.translation.width, v.translation.height)
+                if store.windowDragging && moved > 12 {
+                    store.windowDragEnded(window)
+                } else {
+                    store.cancelWindowDrag()
+                    if moved < 6 { store.click(window, mods: NSEvent.modifierFlags) }
+                }
+            })
         .contextMenu {
             Button("Show") { store.focus(window) }
             FocusOrAdd(focus: { store.focusOn(window) }, add: { store.focus(window) })

@@ -148,6 +148,24 @@ struct PreferencesView: View {
                     Button("Open Settings…") { Windows.openPermissionSettings() }.controlSize(.small)
                 }
             }
+            ToggleRow("Smooth motion", "Windows the dock moves, resizes or puts away dissolve into place; you never see them slide.",
+                      $prefs.smoothMotion)
+            if prefs.smoothMotion {
+                SettingRow("Screen Recording",
+                           note: prefs.screenAllowed
+                               ? "Lets the dock take the picture that dissolves away. Nothing is saved or sent."
+                               : "Needed for smooth motion: allow Vertical Dock under Privacy & Security, then reopen it.",
+                           noteColor: prefs.screenAllowed ? .secondary : .orange) {
+                    if prefs.screenAllowed {
+                        Text("Allowed").foregroundStyle(.secondary)
+                    } else {
+                        Button("Allow…") {
+                            Cover.requestPermission()
+                            Cover.openPermissionSettings()
+                        }.controlSize(.small)
+                    }
+                }.sub()
+            }
             SettingRow("Setup and permissions") {
                 Button("Run setup again…", action: showSetup).controlSize(.small)
             }

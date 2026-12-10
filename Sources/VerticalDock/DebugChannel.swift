@@ -39,6 +39,15 @@ final class DebugChannel {
         func id(_ i: Int) -> CGWindowID? { p.count > i ? CGWindowID(p[i]) : nil }
         func pid(of w: CGWindowID) -> pid_t? { Spaces.screenWindows(onScreenOnly: false).first { $0.id == w }?.pid }
         switch verb {
+        case "cover":
+            // cover: takes a snapshot, then holds a cover for 1.5 s.
+            Cover.shared.capture()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                Cover.shared.writeShot(to: "/tmp/cover-shot.png")
+                let t = Cover.shared.begin()
+                self.reply("cover \(t.map(String.init) ?? "none") allowed=\(Cover.isAllowed) enabled=\(Cover.shared.enabled)")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Cover.shared.end(t) }
+            }
         case "state":
             reply("STATE\n" + store.debugState())
         case "windows":

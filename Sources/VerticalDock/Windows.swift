@@ -140,6 +140,7 @@ enum Windows {
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let list = value as? [AXUIElement] else { return [] }
         var done: [AXUIElement] = []
+        SpaceReserver.holdStill()
         for w in list {
             guard string(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
                   bool(w, kAXMinimizedAttribute) != true else { continue }
@@ -153,6 +154,8 @@ enum Windows {
     }
 
     static func unminimize(_ windows: [AXUIElement]) {
+        // Nothing is moved while they're drawn growing out of the Dock.
+        SpaceReserver.holdStill()
         for w in windows.reversed() {
             AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
@@ -171,6 +174,7 @@ enum Windows {
     }
 
     static func minimize(_ w: WindowItem) {
+        SpaceReserver.holdStill()
         AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
     }
 
@@ -428,7 +432,10 @@ enum Windows {
 
     /// Brings a window forward (un-minimizing it first), then its app.
     static func focus(_ w: WindowItem) {
-        if w.minimized { AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
+        if w.minimized {
+            SpaceReserver.holdStill()
+            AXUIElementSetAttributeValue(w.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
         AXUIElementSetAttributeValue(w.element, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementPerformAction(w.element, kAXRaiseAction as CFString)
         // Only this window: the app's other windows (one may be in a group)

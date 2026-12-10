@@ -127,6 +127,8 @@ final class DockStore: ObservableObject {
     /// mode (BEHAVIOUR.md 1f). Cheap: no app is asked.
     private func keepCurrent() {
         let showing = expanded || Preferences.shared.docked == .icons
+        // A snapshot kept ready for smooth motion (rule 23) while the dock is open.
+        Cover.shared.keepFresh(expanded)
         if showing, liveRefresh == nil {
             liveRefresh = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -161,7 +163,7 @@ final class DockStore: ObservableObject {
     @Published private(set) var dragPayload: DragPayload?
     @Published private(set) var dragPoint: CGPoint = .zero
     @Published private(set) var dragTitle = ""
-    var isDragging: Bool { dragPayload != nil }
+    var isDragging: Bool { dragPayload != nil || windowDragging }
 
     /// Where each group sits among the pinned entries (groups are dock items).
     @Published private(set) var groupPlacement = GroupPlacement()
@@ -501,11 +503,13 @@ final class DockStore: ObservableObject {
         for w in others where !pids.contains(w.pid) { pids.append(w.pid) }
         let ids = Set(others.map(\.id))
         holdArrangements()
+        let cover = Cover.shared.begin()
         DispatchQueue.global(qos: .userInteractive).async {
             let perApp = Windows.eachAtOnce(pids) { Windows.minimizeAll(pid: $0, onScreen: ids) }
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self else { return Cover.shared.end(cover) }
                 bringOut()
+                Cover.shared.end(cover, settle: 0.25)
                 let n = perApp.joined().count
                 let back = {
                     // Everything but the app that was in front at once, then
@@ -540,6 +544,7 @@ final class DockStore: ObservableObject {
         soloRun += 1
         let run = soloRun
         guard pick == .alone, Windows.isAllowed else { return }
+        let cover = Cover.shared.begin()
         // The others go as soon as the pick is in front, not after a fixed
         // wait: checked every 30 ms, and gone anyway after 0.35 s.
         // A window coming out of the Dock, or an app out of hiding, takes about
@@ -551,12 +556,12 @@ final class DockStore: ObservableObject {
         let started = Date()
         func attempt() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
-                guard let self, self.soloRun == run else { return }
-                guard NSEvent.pressedMouseButtons == 0 else { return }
+                guard let self, self.soloRun == run else { return Cover.shared.end(cover, settle: 0) }
+                guard NSEvent.pressedMouseButtons == 0 else { return Cover.shared.end(cover, settle: 0) }
                 let waited = Date().timeIntervalSince(started)
                 if waited < (arriving ? 0.3 : 0) { return attempt() }
                 if waited < (arriving ? 0.5 : 0.35), !self.pickIsInFront(keep: keep, apps: apps) { return attempt() }
-                self.putOthersAway(keep: keep, apps: apps, name: name)
+                self.putOthersAway(keep: keep, apps: apps, name: name, cover: cover)
             }
         }
         attempt()
@@ -570,7 +575,7 @@ final class DockStore: ObservableObject {
         return running.contains { apps.contains($0.key) && $0.value.processIdentifier == top.pid }
     }
 
-    private func putOthersAway(keep: Set<CGWindowID>, apps: Set<String>, name: String) {
+    private func putOthersAway(keep: Set<CGWindowID>, apps: Set<String>, name: String, cover: Int? = nil) {
         let own = ProcessInfo.processInfo.processIdentifier
         let windows = Spaces.realWindows(Spaces.screenWindows()).filter { $0.pid != own && $0.alpha > 0.01 }
         var keys: [pid_t: String] = [:]
@@ -583,7 +588,7 @@ final class DockStore: ObservableObject {
             windows.map { .init(id: $0.id, app: keys[$0.pid], frame: $0.bounds) }, keep: keep, apps: apps,
             displays: displayIDs.prefix(Int(count)).map { CGDisplayBounds($0) },
             pointer: CGEvent(source: nil)?.location ?? .zero))
-        guard !away.isEmpty else { return }
+        guard !away.isEmpty else { return Cover.shared.end(cover, settle: 0) }
         // Front to back, so Undo can bring them back in the same order.
         var pids: [pid_t] = []
         for w in windows where away.contains(w.id) && !pids.contains(w.pid) { pids.append(w.pid) }
@@ -604,6 +609,7 @@ final class DockStore: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let n = perApp.joined().count + hide.count
+                Cover.shared.end(cover, settle: 0.1)
                 self.refreshWindowsSoon()
                 guard n > 0 else { return }
                 self.say("Solo: \(name) · \(n) put away", undo: {
@@ -695,6 +701,114 @@ final class DockStore: ObservableObject {
         .sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
     }
 
+    // MARK: Make space (rule 24)
+
+    /// A group or an open layout that a window can be added to.
+    enum AddTarget: Equatable {
+        case group(String)
+        case layout(UUID)
+    }
+
+    /// While a window row is dragged: the card under the pointer.
+    @Published private(set) var addTarget: AddTarget?
+    @Published private(set) var windowDragging = false
+
+    /// What a target is called, and the windows in it.
+    private func arrangement(_ t: AddTarget) -> (name: String, members: [SnapGroup.Member])? {
+        switch t {
+        case .group(let id):
+            looseGroups.first { $0.id == id }.map { ($0.title + ": " + $0.names, $0.members) }
+        case .layout(let id):
+            layoutCards[id].flatMap { card in layoutEntries.first { $0.id == id }.map { ($0.title, card.members) } }
+        }
+    }
+
+    /// 24a: the groups and open layouts this window could join.
+    func arrangements(for w: WindowItem) -> [(label: String, target: AddTarget)] {
+        var out: [(String, AddTarget)] = []
+        for g in looseGroups where !g.members.contains(where: { $0.windowID == w.id }) {
+            out.append(("\(g.title): \(g.names)", .group(g.id)))
+        }
+        for e in layoutEntries {
+            if let card = layoutCards[e.id], !card.members.contains(where: { $0.windowID == w.id }) {
+                out.append((e.title, .layout(e.id)))
+            }
+        }
+        return out
+    }
+
+    /// The card under a point, if the window can join it.
+    private func target(at p: CGPoint, for w: WindowItem) -> AddTarget? {
+        let can = arrangements(for: w)
+        for (_, t) in can {
+            let key: UUID
+            switch t {
+            case .group(let id): key = GroupPlacement.id(id)
+            case .layout(let id): key = id
+            }
+            if let f = rowFrames[.row(key)], f.contains(p) { return t }
+        }
+        return nil
+    }
+
+    func windowDragChanged(_ w: WindowItem, at p: CGPoint) {
+        if !windowDragging { windowDragging = true }
+        dragTitle = w.title
+        dragPoint = p
+        let t = target(at: p, for: w)
+        if t != addTarget { addTarget = t }
+    }
+
+    func windowDragEnded(_ w: WindowItem) {
+        let t = addTarget
+        cancelWindowDrag()
+        if let t { makeSpace(for: w, in: t) }
+    }
+
+    func cancelWindowDrag() {
+        windowDragging = false
+        addTarget = nil
+    }
+
+    /// 24b: the window joins the arrangement, and the windows already there
+    /// shrink and shift evenly to make room (MakeSpace). One undo.
+    func makeSpace(for w: WindowItem, in t: AddTarget) {
+        guard let (name, members) = arrangement(t), !members.contains(where: { $0.windowID == w.id }) else { return }
+        noteInput()
+        pickedAt = Date()
+        var area = Layouts.usableArea()
+        let reserved = DockPanelController.reservedWidth
+        if reserved > area.minX { area = CGRect(x: reserved, y: area.minY, width: area.maxX - reserved, height: area.height) }
+        let frames = members.map { snaps.currentFrames[$0.windowID] ?? $0.frame }
+        let plan = MakeSpace.plan(existing: frames, in: MakeSpace.box(of: frames, area: area))
+        let app = NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? w.title
+        let box = UndoBox()
+        say("\(app) added to \(name)", undo: box.restore)
+        holdArrangements()
+        let cover = Cover.shared.begin()
+        let places = zip(members, plan.existing).map { (member: $0, frame: $1) }
+        DispatchQueue.global(qos: .userInteractive).async {
+            var all: [(pid: pid_t, id: CGWindowID, window: AXUIElement, frame: CGRect)] = places.compactMap { p in
+                Windows.element(pid: p.member.pid, windowID: p.member.windowID).map { (p.member.pid, p.member.windowID, $0, p.frame) }
+            }
+            all.append((w.pid, w.id, w.element, plan.newcomer))
+            all.forEach { box.add(WindowBefore.read(pid: $0.pid, id: $0.id, element: $0.window)) }
+            let down = all.filter { Windows.isMinimized($0.window) }
+            down.forEach { Windows.setMinimized($0.window, false) }
+            Windows.place(all.map { (pid: $0.pid, window: $0.window, frame: $0.frame) })
+            Task { @MainActor [weak self] in
+                Cover.shared.end(cover, settle: down.isEmpty ? 0.1 : 0.25)
+                guard let self else { return }
+                for a in all { self.snaps.note(a.id, frame: a.frame) }
+                self.holdArrangements()
+                self.raiseTogether(all.map { (pid: $0.pid, window: $0.window) }, last: w.pid)
+                self.recheckGroupsSoon()
+                self.refreshWindowsSoon()
+            }
+        }
+        collapseAfterChoice()
+    }
+
     /// 12a: `other` on the left half, `w` on the right, both in front.
     func pair(_ w: WindowItem, with other: WindowItem) {
         noteInput()
@@ -710,6 +824,7 @@ final class DockStore: ObservableObject {
         let names = [other, w].map { NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? $0.title }
         say("\(names[0]) and \(names[1]) paired", undo: box.restore)
         holdArrangements()
+        let cover = Cover.shared.begin()
         DispatchQueue.global(qos: .userInteractive).async {
             let pair = [(other, left), (w, right)]
             pair.forEach { box.add(WindowBefore.read(pid: $0.0.pid, id: $0.0.id, element: $0.0.element)) }
@@ -717,6 +832,7 @@ final class DockStore: ObservableObject {
             down.forEach { Windows.setMinimized($0.0.element, false) }
             Windows.place(pair.map { (pid: $0.0.pid, window: $0.0.element, frame: $0.1) })
             Task { @MainActor [weak self] in
+                Cover.shared.end(cover, settle: down.isEmpty ? 0.1 : 0.25)
                 guard let self else { return }
                 for (item, frame) in pair { self.snaps.note(item.id, frame: frame) }
                 self.holdArrangements()
@@ -1702,6 +1818,7 @@ final class DockStore: ObservableObject {
 
         // Back as it was (BEHAVIOUR.md 2b): out of the Dock, back in place, forward.
         holdArrangements()
+        let cover = Cover.shared.begin()
         let members = g.members
         for m in members { visiting[m.windowID] = nil }
         let box = UndoBox()
@@ -1718,6 +1835,7 @@ final class DockStore: ObservableObject {
             let moved = toPlace.map { ($0.member.windowID, $0.member.frame) }
             let raise = found.map { (pid: $0.pid, window: $0.window) }
             Task { @MainActor [weak self] in
+                Cover.shared.end(cover, settle: away.isEmpty ? 0.1 : 0.25)
                 guard let self else { return }
                 for (id, frame) in moved { self.snaps.note(id, frame: frame) }
                 self.holdArrangements()
@@ -1908,13 +2026,18 @@ final class DockStore: ObservableObject {
             visiting[id] = nil
         }
         holdArrangements()
+        let cover = Cover.shared.begin()
         DispatchQueue.global(qos: .userInteractive).async {
-            guard let e = Windows.element(pid: m.pid, windowID: id) else { return }
+            guard let e = Windows.element(pid: m.pid, windowID: id) else {
+                Task { @MainActor in Cover.shared.end(cover) }
+                return
+            }
             if Windows.isMinimized(e) {
                 Windows.setMinimized(e, false)
             }
             if target.width > 0 { Windows.place([(pid: m.pid, window: e, frame: target)]) }
             Task { @MainActor [weak self] in
+                Cover.shared.end(cover, settle: away ? 0.25 : 0.1)
                 guard let self else { return }
                 if target.width > 0 { self.snaps.note(id, frame: target) }
                 self.holdArrangements()
@@ -2118,12 +2241,14 @@ final class DockStore: ObservableObject {
     private func sendHome(_ moves: [(window: CGWindowID, frame: CGRect)]) {
         guard !moves.isEmpty else { return }
         let items = moves.compactMap { m in snaps.members([m.window]).first.map { (pid: $0.pid, id: m.window, frame: m.frame) } }
+        let cover = Cover.shared.begin()
         DispatchQueue.global(qos: .userInteractive).async {
             let found = items.compactMap { i in
                 Windows.element(pid: i.pid, windowID: i.id).map { (pid: i.pid, window: $0, frame: i.frame) }
             }
             Windows.place(found)
             Task { @MainActor [weak self] in
+                Cover.shared.end(cover, settle: 0.1)
                 guard let self else { return }
                 for i in items { self.snaps.note(i.id, frame: i.frame) }
                 self.recheckGroupsSoon()
@@ -2325,6 +2450,7 @@ final class DockStore: ObservableObject {
             run.frames = o.frames
         }
         holdArrangements()
+        if layoutCover == nil { layoutCover = Cover.shared.begin() }
         if layout.slots.count > 1 { say("\(entry.title) brought back", undo: run.undo.restore) }
         placeLayout(run)
         collapseAfterChoice()
@@ -2479,6 +2605,9 @@ final class DockStore: ObservableObject {
         }
     }
 
+    /// The cover over a layout coming together, until its last look.
+    private var layoutCover: Int?
+
     private func layoutLooked(_ r: LayoutRun, counts: [String: Int]) {
         var run = r
         let slots = run.layout.slots
@@ -2509,7 +2638,11 @@ final class DockStore: ObservableObject {
         let settling = run.placed.contains { run.started.contains(slots[$0.key].app.key) && run.look - $0.value.look < LayoutRun.settle }
         let waitingOn = empty.contains { running[slots[$0].app.key] != nil || run.started.contains(slots[$0].app.key) }
         run.look += 1
-        guard run.look < LayoutRun.looks, waitingOn || settling else { return }
+        guard run.look < LayoutRun.looks, waitingOn || settling else {
+            Cover.shared.end(layoutCover, settle: 0.25)
+            layoutCover = nil
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + LayoutRun.interval) { [weak self] in
             MainActor.assumeIsolated { self?.placeLayout(run) }
         }

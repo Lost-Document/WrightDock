@@ -147,6 +147,10 @@ clicking either brings that one back.
 - 5b. Never while a mouse button is down, and never a window that is
   minimizing, coming back, or minimized.
 - 5c. An app that keeps moving its window back is left alone for a while.
+- 5d. A dock button that minimizes or brings back a window (a row, its
+  buttons, Show desktop, Focus) holds the space keeper off from the moment it
+  is pressed, not from when the app reports it, so the window is never moved
+  while it is drawn into or out of the macOS Dock.
 
 ## Rule 7 — Rows stay put
 
@@ -437,3 +441,42 @@ what's put away, and a pick swaps what's out.
   A layout dragged from the shelf into the list is placed there.
 - 23f. Letter keys go only to rows in the list: layouts that aren't out are
   found by search.
+
+## Rule 23 — Smooth motion
+
+The dock moves, resizes, hides and brings back windows. None of that should be
+watched: it shows one dissolve from how the screen was to how it is.
+
+- 23a. A setting, **Smooth motion**, off by default. It needs Screen Recording;
+  without it the setting says so and everything works as before.
+- 23b. Whenever the dock opens, it keeps a picture of the windows on each
+  display ready (refreshed twice a second, never over a drag). Nothing is
+  saved or sent; it's only ever held in memory and shown back.
+- 23c. An action that moves windows (a pick under Solo, Focus, bringing a
+  group or layout back, showing one window of one, Pair, Ungroup, Close
+  layout) puts that picture up first, over every window and under the dock.
+  The windows move, resize, minimize and hide beneath it.
+- 23d. Once the action has landed (a window coming out of the Dock needs a
+  moment more), the picture fades over about a quarter of a second, easing
+  out, in place: only its opacity changes, nothing scales or moves. It never stays more than 1.6 seconds.
+- 23e. A second action while one is up shares the picture; one while it is
+  fading takes it back up. With no fresh picture, an action just runs.
+
+## Rule 24 — Make space
+
+A window can join a group or an open layout, and the windows already there
+make room for it.
+
+- 24a. A window row's right-click menu has **Add to**, listing every group
+  and open layout the window isn't in. Dragging the row onto a group's or
+  layout's card does the same; the card lights up while it can take it.
+- 24b. The windows already there and the newcomer share the arrangement's
+  area evenly: up to three as equal columns, four or more as two rows. They
+  keep their reading order and the newcomer takes the last cell.
+- 24c. The area is where the arrangement is now, or the whole usable area
+  (not under the dock, rule 5a) when it takes up less than 40% of it.
+- 24d. Minimized windows come out, everything is placed in one go (behind
+  smooth motion's dissolve when it's on, rule 23), and all of it comes
+  forward with the newcomer in front.
+- 24e. It says what it did and offers Undo (rule 8): every window goes back
+  as it was.

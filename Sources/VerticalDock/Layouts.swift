@@ -124,3 +124,58 @@ enum Layouts {
         return apps.filter { seen.insert($0.key).inserted }.map(\.name).joined(separator: " + ")
     }
 }
+
+/// Rule 24: room for one more window in an arrangement.
+enum MakeSpace {
+    /// Where `n` windows go in `box`: up to three as equal columns, four or
+    /// more in two equal rows (the last cell takes what's left, so the cells
+    /// always fill the box exactly). In whole points. Reading order.
+    static func cells(_ n: Int, in box: CGRect) -> [CGRect] {
+        guard n > 0 else { return [] }
+        let rows = n <= 3 ? 1 : 2
+        var out: [CGRect] = []
+        var left = n
+        for r in 0..<rows {
+            let inRow = r == rows - 1 ? left : Int((Double(n) / Double(rows)).rounded(.up))
+            let top = (box.minY + box.height * CGFloat(r) / CGFloat(rows)).rounded()
+            let bottom = r == rows - 1 ? box.maxY : (box.minY + box.height * CGFloat(r + 1) / CGFloat(rows)).rounded()
+            for c in 0..<inRow {
+                let l = (box.minX + box.width * CGFloat(c) / CGFloat(inRow)).rounded()
+                let rgt = c == inRow - 1 ? box.maxX : (box.minX + box.width * CGFloat(c + 1) / CGFloat(inRow)).rounded()
+                out.append(CGRect(x: l, y: top, width: rgt - l, height: bottom - top))
+            }
+            left -= inRow
+        }
+        return out
+    }
+
+    /// The room the arrangement keeps: where its windows are now, or the
+    /// whole usable area when they take up little of it.
+    static func box(of frames: [CGRect], area: CGRect) -> CGRect {
+        guard let first = frames.first else { return area }
+        let union = frames.dropFirst().reduce(first) { $0.union($1) }.intersection(area)
+        return union.width >= area.width * 0.4 && union.height >= area.height * 0.4 ? union : area
+    }
+
+    /// The new frames: each existing window keeps its place in reading
+    /// order, the newcomer last (or `after` that index of `existing`).
+    /// Returns the existing frames in the order given, and the newcomer's.
+    static func plan(existing: [CGRect], in box: CGRect, after: Int? = nil) -> (existing: [CGRect], newcomer: CGRect) {
+        let order = existing.indices.sorted { a, b in
+            let (fa, fb) = (existing[a], existing[b])
+            if abs(fa.minY - fb.minY) > box.height / 4 { return fa.minY < fb.minY }
+            return fa.minX < fb.minX
+        }
+        var slots = order
+        let cells = cells(existing.count + 1, in: box)
+        // The newcomer's cell: after the chosen window, else last.
+        let newcomerSlot = after.flatMap { order.firstIndex(of: $0) }.map { $0 + 1 } ?? existing.count
+        var out = [CGRect](repeating: .zero, count: existing.count)
+        slots.insert(-1, at: min(newcomerSlot, slots.count))
+        var newcomer = box
+        for (cell, who) in zip(cells, slots) {
+            if who < 0 { newcomer = cell } else { out[who] = cell }
+        }
+        return (out, newcomer)
+    }
+}

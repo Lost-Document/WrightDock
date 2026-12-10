@@ -93,7 +93,17 @@ final class Preferences: ObservableObject {
         static let foldersListLimit = "foldersListLimit"
         static let arrangementTiles = "arrangementTiles"
         static let solo = "solo"
+        static let smoothMotion = "smoothMotion"
     }
+
+    /// Smooth motion (BEHAVIOUR.md rule 23): the dock hides the moving and
+    /// resizing of windows behind a dissolve. Needs Screen Recording. Off by default.
+    @Published var smoothMotion: Bool {
+        didSet { UserDefaults.standard.set(smoothMotion, forKey: Key.smoothMotion) }
+    }
+
+    /// Whether macOS currently allows Screen Recording. Checked with Accessibility.
+    @Published var screenAllowed = Cover.isAllowed
 
     /// A pick in the dock puts every other window away (BEHAVIOUR.md rule
     /// 22). Off by default.
@@ -275,6 +285,7 @@ final class Preferences: ObservableObject {
         foldersCloseOnLeave = d.bool(forKey: Key.foldersCloseOnLeave)
         arrangementTiles = d.bool(forKey: Key.arrangementTiles)
         solo = d.bool(forKey: Key.solo)
+        smoothMotion = d.bool(forKey: Key.smoothMotion)
         foldersSpringOpen = d.object(forKey: Key.foldersSpringOpen) as? Bool ?? true
         memberClick = MemberClick(rawValue: d.string(forKey: Key.memberClick) ?? "") ?? .whole
     }
