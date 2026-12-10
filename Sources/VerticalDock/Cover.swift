@@ -84,8 +84,37 @@ final class Cover {
         capture()
     }
 
-    func capture() {
-        guard enabled, !capturing, panels.isEmpty else { return }
+    private var waiters: [() -> Void] = []
+    /// Set for the one call that follows a capture made on purpose.
+    private var justCaptured = false
+
+    /// Called first thing by an action that wants a cover. If the snapshot
+    /// doesn't match the screen right now, takes a fresh one (a few hundredths
+    /// of a second) and then runs the action again; true means the caller
+    /// stops, it'll be run. A cover already up is shared; one still fading is
+    /// dropped: it shows the screen from before the last action, which would
+    /// ghost over this one.
+    func hold(_ redo: @escaping () -> Void) -> Bool {
+        guard enabled else { return false }
+        if holds > 0 { return false }
+        if justCaptured { justCaptured = false; return false }
+        if !panels.isEmpty { generation += 1; hide() }
+        if !shots.isEmpty, Date().timeIntervalSince(shotAt) < Self.freshFor, signature() == shotSignature { return false }
+        capture { [weak self] in
+            self?.justCaptured = true
+            redo()
+            self?.justCaptured = false
+        }
+        return true
+    }
+
+    func capture(then done: (() -> Void)? = nil) {
+        guard enabled, panels.isEmpty else { return done?() ?? () }
+        if capturing {
+            if let done { waiters.append(done) }
+            return
+        }
+        if let done { waiters.append(done) }
         capturing = true
         let before = signature()
         let own = ProcessInfo.processInfo.processIdentifier
@@ -118,6 +147,9 @@ final class Cover {
                 self.shotAt = Date()
                 self.shotSignature = before
             }
+            let done = self.waiters
+            self.waiters = []
+            done.forEach { $0() }
         }
     }
 
@@ -132,14 +164,8 @@ final class Cover {
             holds += 1
             return generation
         }
-        // Still fading from the last one: take it back up, it's the same "before".
-        if !panels.isEmpty {
-            holds = 1
-            generation += 1
-            shownAt = Date()
-            layers.forEach { $0.removeAllAnimations(); $0.opacity = 1 }
-            return armWatchdog()
-        }
+        // One still fading shows the screen from before the last action.
+        if !panels.isEmpty { generation += 1; hide() }
         guard !shots.isEmpty, Date().timeIntervalSince(shotAt) < Self.freshFor, signature() == shotSignature else { return nil }
         holds = 1
         generation += 1

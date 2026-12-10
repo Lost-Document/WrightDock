@@ -488,6 +488,7 @@ final class DockStore: ObservableObject {
     /// 11a: brings `bringOut` out, and puts every other window on this
     /// desktop away. 11b: the same again brings them back.
     private func focusOn(id: String, name: String, keep: Set<CGWindowID>, bringOut: @escaping () -> Void) {
+        if focused?.id != id, Cover.shared.hold({ [weak self] in self?.focusOn(id: id, name: name, keep: keep, bringOut: bringOut) }) { return }
         noteInput()
         if let f = focused, f.id == id {
             focused = nil
@@ -773,6 +774,7 @@ final class DockStore: ObservableObject {
     /// 24b: the window joins the arrangement, and the windows already there
     /// shrink and shift evenly to make room (MakeSpace). One undo.
     func makeSpace(for w: WindowItem, in t: AddTarget) {
+        if Cover.shared.hold({ [weak self] in self?.makeSpace(for: w, in: t) }) { return }
         guard let (name, members) = arrangement(t), !members.contains(where: { $0.windowID == w.id }) else { return }
         noteInput()
         pickedAt = Date()
@@ -811,6 +813,7 @@ final class DockStore: ObservableObject {
 
     /// 12a: `other` on the left half, `w` on the right, both in front.
     func pair(_ w: WindowItem, with other: WindowItem) {
+        if Cover.shared.hold({ [weak self] in self?.pair(w, with: other) }) { return }
         noteInput()
         pickedAt = Date()
         var area = Layouts.usableArea()
@@ -1794,6 +1797,7 @@ final class DockStore: ObservableObject {
     /// of everything, it only hands that app the keyboard: clicking again
     /// changes nothing on screen.
     func reveal(_ g: SnapGroup, focusing chosen: pid_t? = nil) {
+        if Cover.shared.hold({ [weak self] in self?.reveal(g, focusing: chosen) }) { return }
         pickedAt = Date()
         // A click while the last one is still bringing them forward.
         if let until = revealing[g.id], until > Date() { return }
@@ -2008,6 +2012,7 @@ final class DockStore: ObservableObject {
     /// 2b': only this window comes out and forward: to its place in the
     /// arrangement, or to its own spot (then it's visiting, 3e).
     private func showOne(_ m: SnapGroup.Member, place: CGRect) {
+        if Cover.shared.hold({ [weak self] in self?.showOne(m, place: place) }) { return }
         noteInput()
         pickedAt = Date()
         let id = m.windowID
@@ -2427,6 +2432,7 @@ final class DockStore: ObservableObject {
     /// one, as clicking them in the Dock would; their windows are placed as
     /// they appear, for up to ten seconds.
     func openLayout(_ entry: DockEntry, focusing focus: pid_t? = nil, asLastTime: Bool = false) {
+        if Cover.shared.hold({ [weak self] in self?.openLayout(entry, focusing: focus, asLastTime: asLastTime) }) { return }
         guard let layout = entry.layout, !layout.slots.isEmpty else { return }
         pickedAt = Date()
         layoutRun += 1
