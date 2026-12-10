@@ -510,7 +510,7 @@ final class DockStore: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return Cover.shared.end(cover) }
                 bringOut()
-                Cover.shared.end(cover, settle: 0.4)
+                Cover.shared.end(cover, settle: 0.32)
                 let n = perApp.joined().count
                 let back = {
                     // Everything but the app that was in front at once, then
@@ -818,7 +818,7 @@ final class DockStore: ObservableObject {
             down.forEach { Windows.setMinimized($0.window, false) }
             Windows.place(all.map { (pid: $0.pid, window: $0.window, frame: $0.frame) })
             Task { @MainActor [weak self] in
-                Cover.shared.end(cover, settle: down.isEmpty ? 0.1 : 0.4)
+                Cover.shared.end(cover, settle: down.isEmpty ? 0.1 : 0.32)
                 guard let self else { return }
                 for a in all { self.snaps.note(a.id, frame: a.frame) }
                 self.holdArrangements()
@@ -854,7 +854,7 @@ final class DockStore: ObservableObject {
             down.forEach { Windows.setMinimized($0.0.element, false) }
             Windows.place(pair.map { (pid: $0.0.pid, window: $0.0.element, frame: $0.1) })
             Task { @MainActor [weak self] in
-                Cover.shared.end(cover, settle: down.isEmpty ? 0.1 : 0.4)
+                Cover.shared.end(cover, settle: down.isEmpty ? 0.1 : 0.32)
                 guard let self else { return }
                 for (item, frame) in pair { self.snaps.note(item.id, frame: frame) }
                 self.holdArrangements()
@@ -1864,7 +1864,7 @@ final class DockStore: ObservableObject {
             let moved = toPlace.map { ($0.member.windowID, $0.member.frame) }
             let raise = found.map { (pid: $0.pid, window: $0.window) }
             Task { @MainActor [weak self] in
-                Cover.shared.end(cover, settle: away.isEmpty ? 0.1 : 0.4)
+                Cover.shared.end(cover, settle: away.isEmpty ? 0.1 : 0.32)
                 guard let self else { return }
                 for (id, frame) in moved { self.snaps.note(id, frame: frame) }
                 self.holdArrangements()
@@ -2067,7 +2067,7 @@ final class DockStore: ObservableObject {
             }
             if target.width > 0 { Windows.place([(pid: m.pid, window: e, frame: target)]) }
             Task { @MainActor [weak self] in
-                Cover.shared.end(cover, settle: away ? 0.4 : 0.1)
+                Cover.shared.end(cover, settle: away ? 0.32 : 0.1)
                 guard let self else { return }
                 if target.width > 0 { self.snaps.note(id, frame: target) }
                 self.holdArrangements()
@@ -2672,7 +2672,7 @@ final class DockStore: ObservableObject {
         let waitingOn = empty.contains { running[slots[$0].app.key] != nil || run.started.contains(slots[$0].app.key) }
         run.look += 1
         guard run.look < LayoutRun.looks, waitingOn || settling else {
-            Cover.shared.end(layoutCover, settle: 0.4)
+            Cover.shared.end(layoutCover, settle: 0.32)
             layoutCover = nil
             return
         }

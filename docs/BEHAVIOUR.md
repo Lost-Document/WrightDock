@@ -454,11 +454,12 @@ watched: it shows one dissolve from how the screen was to how it is.
   saved or sent; it's only ever held in memory and shown back.
 - 23c. An action that moves windows (a pick under Solo, Focus, bringing a
   group or layout back, showing one window of one, Pair, Ungroup, Close
-  layout) puts that picture up first, over every window and under the dock.
+  layout) puts that picture up first, over every window, macOS's own minimize animation included, with the dock's
+  own windows cut out; the menu bar and the macOS Dock are never in it.
   The windows move, resize, minimize and hide beneath it.
 - 23d. Once the action has landed (a window coming out of the Dock needs a
-  moment more), the picture fades over about a quarter of a second, easing
-  out, in place: only its opacity changes, nothing scales or moves. It never stays more than 1.6 seconds.
+  moment more), the old windows fade out and then the new ones fade in, like a switch (about
+  a quarter of a second in all), in place: only its opacity changes, nothing scales or moves. It never stays more than 1.6 seconds.
 - 23e. A second action while one is up shares the picture; one while it is
   fading takes it back up. With no fresh picture, an action just runs.
 

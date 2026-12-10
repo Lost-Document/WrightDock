@@ -27,10 +27,14 @@ final class Cover {
     static let freshFor: TimeInterval = 4
     /// A cover never stays longer than this, whatever the action is doing.
     static let longest: TimeInterval = 1.6
-    static let fadeTime: TimeInterval = 0.26
+    /// A switch: the old windows fade away, then the new ones fade in.
+    static let fadeOutTime: TimeInterval = 0.09
+    static let fadeInTime: TimeInterval = 0.13
+    static let gap: TimeInterval = 0.02
     static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
 
-    private struct Shot { let image: CGImage; let screen: NSScreen }
+    /// `windows`: the windows on their own. `desk`: the desktop alone, behind them.
+    private struct Shot { let windows: CGImage; let desk: CGImage?; let screen: NSScreen }
     private var shots: [Shot] = []
     private var shotAt = Date.distantPast
     /// How the windows stood when the snapshot was taken: ids, places and order.
@@ -39,10 +43,18 @@ final class Cover {
     private var timer: Timer?
 
     private var panels: [NSPanel] = []
-    private var layers: [CALayer] = []
+    private var windowLayers: [CALayer] = []
+    private var deskLayers: [CALayer] = []
     private var holds = 0
     private var shownAt = Date.distantPast
     private var generation = 0
+
+    private static let tracing = ProcessInfo.processInfo.environment["VD_COVERLOG"] != nil
+    private func trace(_ s: @autoclosure () -> String) {
+        guard Self.tracing else { return }
+        print(String(format: "%.3f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000)), s())
+        fflush(stdout)
+    }
 
     var enabled: Bool { Preferences.shared.smoothMotion && Self.isAllowed }
 
@@ -97,11 +109,13 @@ final class Cover {
     /// ghost over this one.
     func hold(_ redo: @escaping () -> Void) -> Bool {
         guard enabled else { return false }
+        trace("hold holds=\(holds) shots=\(shots.count) age=\(Date().timeIntervalSince(shotAt)) match=\(signature() == shotSignature)")
         if holds > 0 { return false }
         if justCaptured { justCaptured = false; return false }
         if !panels.isEmpty { generation += 1; hide() }
         if !shots.isEmpty, Date().timeIntervalSince(shotAt) < Self.freshFor, signature() == shotSignature { return false }
         capture { [weak self] in
+            self?.trace("captured, redo")
             self?.justCaptured = true
             redo()
             self?.justCaptured = false
@@ -122,15 +136,12 @@ final class Cover {
         Task { @MainActor [weak self] in
             var found: [Shot] = []
             if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
-                // The whole screen as it is, wallpaper and menu bar too, bar the dock's
-                // own windows: so the dissolve is from one whole picture to the next,
-                // and a window that arrives doesn't show before the old one goes.
-                let ours = content.windows.filter { $0.owningApplication?.processID == own }
-                for display in content.displays {
-                    guard let screen = NSScreen.screens.first(where: {
-                        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID
-                    }) else { continue }
-                    let filter = SCContentFilter(display: display, excludingWindows: ours)
+                let windows = content.windows.filter { $0.windowLayer == 0 && $0.owningApplication?.processID != own && $0.isOnScreen }
+                // The desktop alone (wallpaper, desktop icons): what shows between
+                // the old windows going and the new ones coming.
+                let desktop = content.windows.filter { $0.windowLayer < 0 && $0.isOnScreen }
+                func grab(_ display: SCDisplay, _ list: [SCWindow]) async -> CGImage? {
+                    let filter = SCContentFilter(display: display, including: list)
                     let config = SCStreamConfiguration()
                     let scale = CGFloat(filter.pointPixelScale)
                     config.width = Int(filter.contentRect.width * scale)
@@ -138,14 +149,21 @@ final class Cover {
                     config.showsCursor = false
                     config.backgroundColor = .clear
                     config.capturesAudio = false
-                    if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
-                        found.append(Shot(image: image, screen: screen))
-                    }
+                    return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                }
+                for display in content.displays {
+                    guard let screen = NSScreen.screens.first(where: {
+                        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID
+                    }) else { continue }
+                    guard let image = await grab(display, windows) else { continue }
+                    let desk = desktop.isEmpty ? nil : await grab(display, desktop)
+                    found.append(Shot(windows: image, desk: desk, screen: screen))
                 }
             }
             guard let self else { return }
             self.capturing = false
             // Taken while something was moving: not a picture of any one moment.
+            self.trace("capture done found=\(found.count) stable=\(self.signature() == before)")
             if !found.isEmpty, self.signature() == before {
                 self.shots = found
                 self.shotAt = Date()
@@ -164,6 +182,7 @@ final class Cover {
     /// Every `begin` that returned a token must be matched by an `end`.
     func begin() -> Int? {
         guard enabled else { return nil }
+        trace("begin holds=\(holds) panels=\(panels.count) match=\(signature() == shotSignature) age=\(Date().timeIntervalSince(shotAt))")
         if holds > 0 {
             holds += 1
             return generation
@@ -193,6 +212,7 @@ final class Cover {
     /// to land, e.g. a window growing out of the Dock). Fades once every
     /// holder has ended.
     func end(_ token: Int?, settle: TimeInterval = 0.06) {
+        trace("end token=\(String(describing: token)) holds=\(holds) settle=\(settle)")
         guard token != nil, holds > 0 else { return }
         holds -= 1
         if holds == 0 { fade(after: settle) }
@@ -200,7 +220,7 @@ final class Cover {
 
     /// Debug: the first snapshot, as a PNG.
     func writeShot(to path: String) {
-        guard let image = shots.first?.image,
+        guard let image = shots.first?.windows,
               let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(dest, image, nil)
         CGImageDestinationFinalize(dest)
@@ -221,27 +241,43 @@ final class Cover {
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
             let view = NSView(frame: NSRect(origin: .zero, size: shot.screen.frame.size))
             view.wantsLayer = true
-            let layer = CALayer()
-            layer.frame = view.bounds
-            layer.contents = shot.image
-            layer.contentsGravity = .resize
-            layer.contentsScale = shot.screen.backingScaleFactor
-            // The dock's own windows stay in view: cut out of the picture.
-            let hole = CGMutablePath()
-            hole.addRect(view.bounds)
-            for w in NSApp.windows where w.isVisible && !panels.contains(where: { $0 === w }) && w.frame.intersects(shot.screen.frame) {
-                hole.addRect(w.frame.offsetBy(dx: -shot.screen.frame.minX, dy: -shot.screen.frame.minY))
+            let stack = CALayer()
+            stack.frame = view.bounds
+            func picture(_ image: CGImage) -> CALayer {
+                let layer = CALayer()
+                layer.frame = view.bounds
+                layer.contents = image
+                layer.contentsGravity = .resize
+                layer.contentsScale = shot.screen.backingScaleFactor
+                return layer
+            }
+            if let desk = shot.desk {
+                let layer = picture(desk)
+                stack.addSublayer(layer)
+                deskLayers.append(layer)
+            }
+            let layer = picture(shot.windows)
+            stack.addSublayer(layer)
+            windowLayers.append(layer)
+            // Only the screen the windows live on: the menu bar and the macOS
+            // Dock stay live, and so do the dock's own windows (cut out).
+            let frame = shot.screen.frame
+            let area = shot.screen.visibleFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            let cut = CGMutablePath()
+            cut.addRect(area)
+            for w in NSApp.windows where w.isVisible && !panels.contains(where: { $0 === w }) {
+                let r = w.frame.offsetBy(dx: -frame.minX, dy: -frame.minY).intersection(area)
+                if !r.isNull, r.width > 0, r.height > 0 { cut.addRect(r) }
             }
             let mask = CAShapeLayer()
             mask.frame = view.bounds
-            mask.path = hole
+            mask.path = cut
             mask.fillRule = .evenOdd
-            layer.mask = mask
-            view.layer?.addSublayer(layer)
+            stack.mask = mask
+            view.layer?.addSublayer(stack)
             panel.contentView = view
             panel.orderFrontRegardless()
             panels.append(panel)
-            layers.append(layer)
         }
     }
 
@@ -267,10 +303,9 @@ final class Cover {
     }
 
     private func dissolve(_ mine: Int) {
-        let curve = CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.25, 1)
+        trace("dissolve")
+        let total = Self.fadeOutTime + Self.gap + Self.fadeInTime
         CATransaction.begin()
-        CATransaction.setAnimationDuration(Self.fadeTime)
-        CATransaction.setAnimationTimingFunction(curve)
         CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.generation == mine, self.holds == 0 else { return }
@@ -280,15 +315,31 @@ final class Cover {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { MainActor.assumeIsolated { self.capture() } }
             }
         }
-        // Only the opacity changes: the picture stays exactly where it was,
-        // so nothing seems to slide or shift as it goes.
-        for layer in layers { layer.opacity = 0 }
+        let now = CACurrentMediaTime()
+        func fade(_ layer: CALayer, after delay: TimeInterval, for time: TimeInterval) {
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 1
+            a.toValue = 0
+            a.beginTime = now + delay
+            a.duration = time
+            a.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.6, 1)
+            a.fillMode = .both
+            a.isRemovedOnCompletion = false
+            layer.opacity = 0
+            layer.add(a, forKey: "fade")
+        }
+        // Like a switch: the old windows go (the desktop is all there is for
+        // a moment), then the new ones come in. Nothing moves, only opacity.
+        let hasDesk = !deskLayers.isEmpty
+        for layer in windowLayers { fade(layer, after: 0, for: hasDesk ? Self.fadeOutTime : total * 0.7) }
+        for layer in deskLayers { fade(layer, after: Self.fadeOutTime + Self.gap, for: Self.fadeInTime) }
         CATransaction.commit()
     }
 
     private func hide() {
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
-        layers.removeAll()
+        windowLayers.removeAll()
+        deskLayers.removeAll()
     }
 }
