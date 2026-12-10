@@ -23,8 +23,8 @@ final class Cover {
         }
     }
 
-    /// How long a snapshot stays good for. The dock refreshes it twice a second.
-    static let freshFor: TimeInterval = 1.2
+    /// How long a snapshot stays good for, if the windows haven't changed.
+    static let freshFor: TimeInterval = 4
     /// A cover never stays longer than this, whatever the action is doing.
     static let longest: TimeInterval = 1.6
     static let fadeTime: TimeInterval = 0.26
@@ -32,6 +32,8 @@ final class Cover {
     private struct Shot { let image: CGImage; let screen: NSScreen }
     private var shots: [Shot] = []
     private var shotAt = Date.distantPast
+    /// How the windows stood when the snapshot was taken: ids, places and order.
+    private var shotSignature = ""
     private var capturing = false
     private var timer: Timer?
 
@@ -59,16 +61,33 @@ final class Cover {
         }
     }
 
+    /// The windows as they stand: every normal window on screen, front to
+    /// back, with where it is. A snapshot only stands for the screen while
+    /// this is the same as when it was taken, so a stale one is never shown.
+    private func signature() -> String {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { w -> String? in
+            guard (w[kCGWindowLayer as String] as? Int) == 0,
+                  (w[kCGWindowOwnerPID as String] as? pid_t) != own,
+                  let id = w[kCGWindowNumber as String] as? Int,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            return "\(id):\(Int(b["X"] ?? 0)),\(Int(b["Y"] ?? 0)),\(Int(b["Width"] ?? 0)),\(Int(b["Height"] ?? 0))"
+        }.joined(separator: "|")
+    }
+
     private func tick() {
         guard enabled else { return keepFresh(false) }
-        // Nothing is captured over a drag, or while a cover is up.
-        guard holds == 0, NSEvent.pressedMouseButtons == 0 else { return }
+        // Nothing is captured over a drag, or while a cover is up, or again
+        // when nothing has changed.
+        guard holds == 0, NSEvent.pressedMouseButtons == 0, signature() != shotSignature else { return }
         capture()
     }
 
     func capture() {
         guard enabled, !capturing, panels.isEmpty else { return }
         capturing = true
+        let before = signature()
         let own = ProcessInfo.processInfo.processIdentifier
         Task { @MainActor [weak self] in
             var found: [Shot] = []
@@ -93,7 +112,12 @@ final class Cover {
             }
             guard let self else { return }
             self.capturing = false
-            if !found.isEmpty { self.shots = found; self.shotAt = Date() }
+            // Taken while something was moving: not a picture of any one moment.
+            if !found.isEmpty, self.signature() == before {
+                self.shots = found
+                self.shotAt = Date()
+                self.shotSignature = before
+            }
         }
     }
 
@@ -116,7 +140,7 @@ final class Cover {
             layers.forEach { $0.removeAllAnimations(); $0.opacity = 1 }
             return armWatchdog()
         }
-        guard !shots.isEmpty, Date().timeIntervalSince(shotAt) < Self.freshFor else { return nil }
+        guard !shots.isEmpty, Date().timeIntervalSince(shotAt) < Self.freshFor, signature() == shotSignature else { return nil }
         holds = 1
         generation += 1
         shownAt = Date()
@@ -182,26 +206,43 @@ final class Cover {
 
     private func fade(after delay: TimeInterval) {
         let mine = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.generation == mine, self.holds == 0, !self.panels.isEmpty else { return }
-            let curve = CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.25, 1)
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(Self.fadeTime)
-            CATransaction.setAnimationTimingFunction(curve)
-            CATransaction.setCompletionBlock { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.generation == mine, self.holds == 0 else { return }
-                    self.hide()
-                    // What's on screen now is the next "before".
-                    self.shotAt = .distantPast
-                    self.capture()
-                }
+        let deadline = Date().addingTimeInterval(delay + 0.5)
+        var last = ""
+        var steady = 0
+        // Waits for the windows to stop moving (two looks the same, 40 ms
+        // apart), so what's revealed is where things came to rest.
+        func settle() {
+            guard self.generation == mine, self.holds == 0, !self.panels.isEmpty else { return }
+            let now = self.signature()
+            steady = now == last ? steady + 1 : 0
+            last = now
+            if steady < 2, Date() < deadline {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { MainActor.assumeIsolated { settle() } }
+                return
             }
-            // Only the opacity changes: the picture stays exactly where it was,
-            // so nothing seems to slide or shift as it goes.
-            for layer in self.layers { layer.opacity = 0 }
-            CATransaction.commit()
+            self.dissolve(mine)
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { settle() } }
+    }
+
+    private func dissolve(_ mine: Int) {
+        let curve = CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.25, 1)
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(Self.fadeTime)
+        CATransaction.setAnimationTimingFunction(curve)
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == mine, self.holds == 0 else { return }
+                self.hide()
+                // What's on screen once it has come to rest is the next "before".
+                self.shotAt = .distantPast
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { MainActor.assumeIsolated { self.capture() } }
+            }
+        }
+        // Only the opacity changes: the picture stays exactly where it was,
+        // so nothing seems to slide or shift as it goes.
+        for layer in layers { layer.opacity = 0 }
+        CATransaction.commit()
     }
 
     private func hide() {
