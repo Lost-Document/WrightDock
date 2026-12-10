@@ -28,6 +28,7 @@ final class Cover {
     /// A cover never stays longer than this, whatever the action is doing.
     static let longest: TimeInterval = 1.6
     static let fadeTime: TimeInterval = 0.26
+    static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
 
     private struct Shot { let image: CGImage; let screen: NSScreen }
     private var shots: [Shot] = []
@@ -120,13 +121,16 @@ final class Cover {
         let own = ProcessInfo.processInfo.processIdentifier
         Task { @MainActor [weak self] in
             var found: [Shot] = []
-            if let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) {
-                let windows = content.windows.filter { $0.windowLayer == 0 && $0.owningApplication?.processID != own && $0.isOnScreen }
+            if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+                // The whole screen as it is, wallpaper and menu bar too, bar the dock's
+                // own windows: so the dissolve is from one whole picture to the next,
+                // and a window that arrives doesn't show before the old one goes.
+                let ours = content.windows.filter { $0.owningApplication?.processID == own }
                 for display in content.displays {
                     guard let screen = NSScreen.screens.first(where: {
                         ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID
                     }) else { continue }
-                    let filter = SCContentFilter(display: display, including: windows)
+                    let filter = SCContentFilter(display: display, excludingWindows: ours)
                     let config = SCStreamConfiguration()
                     let scale = CGFloat(filter.pointPixelScale)
                     config.width = Int(filter.contentRect.width * scale)
@@ -207,13 +211,13 @@ final class Cover {
         for shot in shots {
             let panel = NSPanel(contentRect: shot.screen.frame, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
-            panel.level = NSWindow.Level(rawValue: 2) // over windows, under the dock
+            panel.level = Self.level // above even the animation macOS draws for a window leaving or returning
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = false
             panel.ignoresMouseEvents = true
             panel.animationBehavior = .none
-            panel.sharingType = .none
+            panel.sharingType = .readOnly // recordings show what you see
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
             let view = NSView(frame: NSRect(origin: .zero, size: shot.screen.frame.size))
             view.wantsLayer = true
@@ -222,6 +226,17 @@ final class Cover {
             layer.contents = shot.image
             layer.contentsGravity = .resize
             layer.contentsScale = shot.screen.backingScaleFactor
+            // The dock's own windows stay in view: cut out of the picture.
+            let hole = CGMutablePath()
+            hole.addRect(view.bounds)
+            for w in NSApp.windows where w.isVisible && !panels.contains(where: { $0 === w }) && w.frame.intersects(shot.screen.frame) {
+                hole.addRect(w.frame.offsetBy(dx: -shot.screen.frame.minX, dy: -shot.screen.frame.minY))
+            }
+            let mask = CAShapeLayer()
+            mask.frame = view.bounds
+            mask.path = hole
+            mask.fillRule = .evenOdd
+            layer.mask = mask
             view.layer?.addSublayer(layer)
             panel.contentView = view
             panel.orderFrontRegardless()

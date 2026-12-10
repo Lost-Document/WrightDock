@@ -534,6 +534,24 @@ final class DockStore: ObservableObject {
 
     private var soloRun = 0
 
+    /// The cover for a pick that Solo follows with putting the rest away: up
+    /// from before the click, so nothing of the swap is seen. `picked` takes
+    /// it over; one that isn't used is let go when the click is done.
+    private var preCover: Int?
+
+    private func coverPick(_ mods: NSEvent.ModifierFlags, redo: @escaping () -> Void) -> Bool {
+        guard pick(mods) == .alone, Windows.isAllowed, Cover.shared.enabled else { return false }
+        if Cover.shared.hold(redo) { return true }
+        preCover = Cover.shared.begin()
+        return false
+    }
+
+    private func endPreCover() {
+        guard let c = preCover else { return }
+        preCover = nil
+        Cover.shared.end(c, settle: 0)
+    }
+
     private func pick(_ mods: NSEvent.ModifierFlags = []) -> DockLayout.Pick {
         DockLayout.pick(solo: Preferences.shared.solo, option: mods.contains(.option))
     }
@@ -545,7 +563,8 @@ final class DockStore: ObservableObject {
         soloRun += 1
         let run = soloRun
         guard pick == .alone, Windows.isAllowed else { return }
-        let cover = Cover.shared.begin()
+        let cover = preCover ?? Cover.shared.begin()
+        preCover = nil
         // The others go as soon as the pick is in front, not after a fixed
         // wait: checked every 30 ms, and gone anyway after 0.35 s.
         // A window coming out of the Dock, or an app out of hiding, takes about
@@ -1195,6 +1214,8 @@ final class DockStore: ObservableObject {
     /// What a click on a row does: brings it forward, or, with "Click again
     /// to minimize" on and it already in front of everything, minimizes it.
     func click(_ w: WindowItem, mods: NSEvent.ModifierFlags = []) {
+        if coverPick(mods, redo: { [weak self] in self?.click(w, mods: mods) }) { return }
+        defer { endPreCover() }
         let pick = pick(mods)
         if pick == .focus { return focusOn(w) }
         if minimizesOnClick(id: "w\(w.id)", showing: isShowing(windows: [w.id], pids: [w.pid], minimized: w.minimized)) {
@@ -1206,6 +1227,8 @@ final class DockStore: ObservableObject {
     }
 
     func click(_ r: AppRef, mods: NSEvent.ModifierFlags = []) {
+        if coverPick(mods, redo: { [weak self] in self?.click(r, mods: mods) }) { return }
+        defer { endPreCover() }
         let pick = pick(mods)
         if pick == .focus { return focusOn(r) }
         if mods.contains(.command) { return newWindow(r) }
@@ -1222,6 +1245,8 @@ final class DockStore: ObservableObject {
     /// A click on a group's heading, or on one of its apps (which then gets
     /// the keyboard).
     func click(_ g: SnapGroup, member: SnapGroup.Member? = nil, mods: NSEvent.ModifierFlags = []) {
+        if coverPick(mods, redo: { [weak self] in self?.click(g, member: member, mods: mods) }) { return }
+        defer { endPreCover() }
         let pick = pick(mods)
         if pick == .focus { return focusOn(g) }
         // 2b': one window on its own, if that's the setting.
@@ -2466,6 +2491,8 @@ final class DockStore: ObservableObject {
     /// as it was (BEHAVIOUR.md 2c), or, already in front with "Click again
     /// to minimize" on, minimizes it (2b).
     func clickLayout(_ entry: DockEntry, member: SnapGroup.Member? = nil, mods: NSEvent.ModifierFlags = []) {
+        if coverPick(mods, redo: { [weak self] in self?.clickLayout(entry, member: member, mods: mods) }) { return }
+        defer { endPreCover() }
         let pick = pick(mods)
         if pick == .focus { return focusOn(entry) }
         if let member, Preferences.shared.memberClick != .whole {
