@@ -617,9 +617,10 @@ final class DockStore: ObservableObject {
         // minimizing animates each window (the flicker of one thing leaving
         // as another arrives). An app that keeps some, or has windows
         // elsewhere, has its windows minimized.
-        let everything = Spaces.realWindows(Spaces.screenWindows(onScreenOnly: false))
+        // Windows already minimized or elsewhere don't count: hiding the app
+        // leaves them as they are.
         let hide = pids.filter { pid in
-            pid != own && everything.filter { $0.pid == pid }.allSatisfy { away.contains($0.id) }
+            pid != own && windows.filter { $0.pid == pid }.allSatisfy { away.contains($0.id) }
         }.compactMap { NSRunningApplication(processIdentifier: $0) }
         hide.forEach { $0.hide() }
         let hiddenPIDs = Set(hide.map(\.processIdentifier))

@@ -455,7 +455,7 @@ watched: it shows one dissolve from how the screen was to how it is.
 - 23c. An action that moves windows (a pick under Solo, Focus, bringing a
   group or layout back, showing one window of one, Pair, Ungroup, Close
   layout) puts that picture up first, over every window, macOS's own minimize animation included, with the dock's
-  own windows cut out; the menu bar and the macOS Dock are never in it.
+  own windows riding above it (live, no cut-out seam); the menu bar and the macOS Dock are never in it.
   The windows move, resize, minimize and hide beneath it.
 - 23d. Once the action has landed (a window coming out of the Dock needs a
   moment more), the old windows fade out and then the new ones fade in, like a switch (about

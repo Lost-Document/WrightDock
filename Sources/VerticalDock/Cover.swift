@@ -31,7 +31,7 @@ final class Cover {
     static let fadeOutTime: TimeInterval = 0.09
     static let fadeInTime: TimeInterval = 0.13
     static let gap: TimeInterval = 0.02
-    static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
+    static let level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) - 8)
 
     /// `windows`: the windows on their own. `desk`: the desktop alone, behind them.
     private struct Shot { let windows: CGImage; let desk: CGImage?; let screen: NSScreen }
@@ -46,6 +46,7 @@ final class Cover {
     private var windowLayers: [CALayer] = []
     private var deskLayers: [CALayer] = []
     private var holds = 0
+    private var lifted: [(NSWindow, NSWindow.Level)] = []
     private var shownAt = Date.distantPast
     private var generation = 0
 
@@ -265,10 +266,6 @@ final class Cover {
             let area = shot.screen.visibleFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
             let cut = CGMutablePath()
             cut.addRect(area)
-            for w in NSApp.windows where w.isVisible && !panels.contains(where: { $0 === w }) {
-                let r = w.frame.offsetBy(dx: -frame.minX, dy: -frame.minY).intersection(area)
-                if !r.isNull, r.width > 0, r.height > 0 { cut.addRect(r) }
-            }
             let mask = CAShapeLayer()
             mask.frame = view.bounds
             mask.path = cut
@@ -278,6 +275,12 @@ final class Cover {
             panel.contentView = view
             panel.orderFrontRegardless()
             panels.append(panel)
+        }
+        // The dock's own windows ride above the cover, so they are never
+        // cut out of it (a cut leaves a seam) and stay live.
+        for w in NSApp.windows where w.isVisible && !panels.contains(where: { $0 === w }) {
+            lifted.append((w, w.level))
+            w.level = NSWindow.Level(rawValue: Self.level.rawValue + 1 + max(0, w.level.rawValue - NSWindow.Level.floating.rawValue))
         }
     }
 
@@ -337,6 +340,8 @@ final class Cover {
     }
 
     private func hide() {
+        for (w, level) in lifted { w.level = level }
+        lifted.removeAll()
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
         windowLayers.removeAll()
