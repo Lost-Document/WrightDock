@@ -86,8 +86,25 @@ ctl "tile:$TE=right"; sleep 1.4
 ok "Right Half moves it right" 'near "$(tex)" "$((AREA_X + HALF))"'
 ctl "pick:$LAYOUT"; sleep 4
 ok "opening the layout puts it back" 'near "$(tex)" "$AREA_X"'
+
+echo "Dragging and menus"
+ctl savelayout:VDSmoke2; sleep 1
+dump; SECOND="$(grep -o 'layout:[A-F0-9-]*' "$DUMP" | tail -1)"
+order() { dump; grep -o 'layout:[A-F0-9-]*' "$DUMP" | grep -n -e "$LAYOUT" -e "$SECOND" | sed -E 's/^[0-9]+://' | tr '\n' ' '; }
+ok "a second layout lands after the first" '[[ "$(order)" == "$LAYOUT $SECOND " ]]'
+ctl open; sleep 0.5
+ctl "drag:$SECOND>$LAYOUT=before"; sleep 0.6
+ok "dragging a row above another moves it there" '[[ "$(order)" == "$SECOND $LAYOUT " ]]'
+ctl "drag:$SECOND>$LAYOUT=after"; sleep 0.6
+ok "and below it moves it back" '[[ "$(order)" == "$LAYOUT $SECOND " ]]'
+ctl "menu:$SECOND"; sleep 0.2
+ok "a layout's menu offers Open, Update, Rename and Remove" 'has "menu=Open.*Update.*Rename.*Remove"'
+ctl "menu:$TE"; sleep 0.2
+ok "an app's menu offers the halves and saving a layout" 'has "menu=.*Left_Half.*Right_Half.*Save_Windows_as_Layout"'
+ctl close; sleep 0.4
+ctl "remove:$SECOND"; sleep 0.4
 ctl "remove:$LAYOUT"; sleep 0.5
-ok "removing the layout removes its row" '! has "\"VDSmoke\""'
+ok "removing the layouts removes their rows" '! has "\"VDSmoke"'
 
 echo "Switcher"
 ctl switch; sleep 0.4

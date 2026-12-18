@@ -86,6 +86,13 @@ final class DockListView: NSView {
         return NSPoint(x: metrics.pad + metrics.icon / 2, y: frames[i].midY)
     }
 
+    /// A row's place, scrolled into view, for the same checks.
+    func frame(ofRow id: String) -> NSRect? {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        scrollToVisible(frames[i])
+        return frames[i]
+    }
+
     private func closeRect(_ f: NSRect) -> NSRect { NSRect(x: f.maxX - 12 - 18, y: f.midY - 9, width: 18, height: 18) }
     private func minimizeRect(_ f: NSRect) -> NSRect { closeRect(f).offsetBy(dx: -22, dy: 0) }
 
@@ -355,7 +362,11 @@ final class DockListView: NSView {
         }
         let isApp: Bool
         if case .app = rows[pressed.index].kind { isApp = true } else { isApp = false }
-        drag?.drop = drop(at: p, forApp: isApp)
+        var to: Drop? = drop(at: p, forApp: isApp)
+        // An app that isn't in your list is only added by dropping it on the
+        // list, not by a click that slid a little.
+        if case .app(_, _, nil) = rows[pressed.index].kind, let d = to, case .end = d.target, p.y > (d.lineY ?? 0) + 8 { to = nil }
+        drag?.drop = to
         autoscroll(with: event)
         needsDisplay = true
     }
@@ -388,7 +399,7 @@ final class DockListView: NSView {
     }
 
     private func isDraggable(_ row: Row) -> Bool {
-        guard Store.shared.query.isEmpty else { return false }
+        guard Store.shared.query.isEmpty, !Store.shared.isSwitching else { return false }
         switch row.kind {
         case .app, .folder, .divider, .layout: return true
         default: return false

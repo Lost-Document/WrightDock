@@ -494,13 +494,16 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         store.noteInput()
         // A click while the switcher is up is the pick: letting go of the key
         // afterwards mustn't pick something else.
-        if store.isSwitching { AppSwitcher.shared.cancel() }
+        let wasSwitching = store.isSwitching
+        if wasSwitching { AppSwitcher.shared.cancel() }
         if case .window(let w, _) = row.kind, part != .row {
             if part == .close { store.close(w) } else { store.minimize(w) }
             return
         }
+        // The switcher's own key is still held: it isn't ⌘-click or ⌥-click.
         let flags = event.modifierFlags
-        store.pick(row, Store.Modifiers(command: flags.contains(.command), option: flags.contains(.option)))
+        store.pick(row, wasSwitching ? Store.Modifiers(showOnly: true)
+                                     : Store.Modifiers(command: flags.contains(.command), option: flags.contains(.option)))
         if !store.query.isEmpty { endSearch() }
     }
 
@@ -528,7 +531,9 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         var anchor: UUID?
 
         switch row?.kind {
-        case .app(let ref, let pid, let entry):
+        case .app(let ref, let pid, let found):
+            // A search result doesn't say whether the app is in your list: look.
+            let entry = found ?? DockList.entry(forPath: ref.path, in: store.entries)
             anchor = entry
             add(pid == nil ? "Open" : "Show") { [store] in if let row { store.pick(row, Store.Modifiers(option: true)) } }
             if let pid {
@@ -556,7 +561,6 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             add("Close") { [store] in store.close(w) }
             menu.addItem(.separator())
             addArranging(w, to: menu)
-            return menu
         case .layout(let id, let name, _):
             anchor = id
             add("Open") { [store] in if let row { store.pick(row) } }
@@ -582,7 +586,10 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         add("Add Divider") { [store] in store.addDivider(after: anchor) }
         add("Save Windows as Layout…") { [weak self] in
-            if let name = self?.ask("Layout name", "Layout") { self?.store.saveLayout(named: name) }
+            // Asking for the name brings this app forward: note what was in front first.
+            guard let self else { return }
+            let before = self.store.state
+            if let name = self.ask("Layout name", "Layout") { self.store.saveLayout(named: name, from: before) }
         }
         menu.addItem(.separator())
         add("Settings…") { SettingsWindow.show() }
@@ -623,11 +630,14 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     // MARK: For checking the app from Terminal
 
+    private var lastMenu = ""
+
     func describe() -> String {
         var out = ["mode=\(settings.mode.rawValue) expanded=\(expanded) key=\(panel.isKeyWindow) visible=\(panel.isVisible) switching=\(switching) fullscreen=\(inFullScreen)",
                    "frame=\(panel.frame) open=\(openFrame) screen=\(screen?.frame ?? .zero) visible=\(screen?.visibleFrame ?? .zero)",
                    "access=\(AX.trusted) dockChanged=\(SystemDock.shared.isChanged) holdsSpace=\(SystemDock.shared.holdsSpace)",
                    "query=\"\(store.query)\" selection=\(store.selection.map(String.init) ?? "-") apps=\(store.state.apps.count) front=\(store.state.frontPid ?? 0)/\(store.state.frontWindow ?? 0)"]
+        if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
             let hint = store.hints[row.id].map { String($0) } ?? " "
             out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")")
@@ -677,6 +687,27 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     panel.sendEvent(e)
                 }
             }
+        case "drag":
+            // drag:<row>><row>=before|after|into — a real press, drag and let-go through the window.
+            let kv = (parts.count > 1 ? parts[1] : "").components(separatedBy: "=")
+            let ids = (kv.first ?? "").components(separatedBy: ">")
+            guard kv.count == 2, ids.count == 2, let target = list.frame(ofRow: ids[1]),
+                  let source = list.frame(ofRow: ids[0]) else { break }
+            let x = settings.metrics.pad + settings.metrics.icon / 2
+            let from = NSPoint(x: x, y: source.midY)
+            let to = NSPoint(x: x, y: kv[1] == "before" ? target.minY + 2 : (kv[1] == "after" ? target.maxY - 2 : target.midY + 2))
+            let steps: [(NSEvent.EventType, NSPoint)] = [(.leftMouseDown, from), (.leftMouseDragged, NSPoint(x: x, y: (from.y + to.y) / 2)),
+                                                         (.leftMouseDragged, to), (.leftMouseUp, to)]
+            for (type, p) in steps {
+                if let e = NSEvent.mouseEvent(with: type, location: list.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    panel.sendEvent(e)
+                }
+            }
+        case "menu":
+            // menu:<row> — what the right-click menu would offer, written into the next dump.
+            let row = parts.count > 1 ? store.shown.first(where: { $0.id == parts[1] }) : nil
+            lastMenu = (menu(for: row)?.items ?? []).map { $0.isSeparatorItem ? "-" : $0.title + ($0.hasSubmenu ? ">" : "") }.joined(separator: "|")
         case "set":
             let kv = (parts.count > 1 ? parts[1] : "").split(separator: "=").map(String.init)
             guard kv.count == 2 else { break }

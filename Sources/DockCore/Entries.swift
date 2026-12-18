@@ -83,6 +83,15 @@ public enum DockList {
         apps(in: entries).contains { $0.path == path }
     }
 
+    /// The id of the entry holding this app, wherever it is in the list.
+    public static func entry(forPath path: String, in entries: [Entry]) -> UUID? {
+        for e in entries {
+            if e.app?.path == path { return e.id }
+            if let inner = entry(forPath: path, in: e.children) { return inner }
+        }
+        return nil
+    }
+
     public static func find(_ id: UUID, in entries: [Entry]) -> Entry? {
         for e in entries {
             if e.id == id { return e }

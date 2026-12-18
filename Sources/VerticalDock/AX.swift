@@ -263,7 +263,7 @@ enum AX {
             for item in children(list) {
                 guard let label = string(item, "AXStatusLabel"), !label.isEmpty,
                       let v = value(item, kAXURLAttribute as String), let url = v as? URL else { continue }
-                out[url.standardizedFileURL.path] = label.allSatisfy(\.isNumber) ? label : (label.count <= 3 ? label : "•")
+                out[Paths.canonical(url)] = label.allSatisfy(\.isNumber) ? label : (label.count <= 3 ? label : "•")
             }
         }
         return out

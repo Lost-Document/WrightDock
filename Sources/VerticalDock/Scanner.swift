@@ -87,7 +87,7 @@ final class Scanner {
         let seeds: [AppSeed] = NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.activationPolicy == .regular, app.processIdentifier != me, !app.isTerminated,
                   let url = app.bundleURL else { return nil }
-            return AppSeed(pid: app.processIdentifier, path: url.standardizedFileURL.path,
+            return AppSeed(pid: app.processIdentifier, path: Paths.canonical(url),
                            name: app.localizedName ?? AppRef(path: url.path).name, hidden: app.isHidden)
         }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier

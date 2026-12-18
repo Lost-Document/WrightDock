@@ -61,10 +61,21 @@ final class Store {
     // MARK: Loading and saving
 
     func load() {
-        if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([Entry].self, from: data) {
-            entries = saved
+        let data = try? Data(contentsOf: file)
+        if let data, let saved = try? JSONDecoder().decode([Entry].self, from: data) {
+            entries = Paths.canonical(saved)
+            if entries != saved { save() }
         } else {
-            entries = importOldDock() ?? Self.starter()
+            // A list that's there but can't be read is kept aside, not written over.
+            if data != nil {
+                let aside = file.deletingLastPathComponent().appendingPathComponent("dock-unreadable.json")
+                try? FileManager.default.removeItem(at: aside)
+                try? FileManager.default.moveItem(at: file, to: aside)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    self?.onNotice?("Your list couldn't be read. It was kept as dock-unreadable.json")
+                }
+            }
+            entries = Paths.canonical(importOldDock() ?? Self.starter())
             save()
         }
         recompose()
@@ -81,7 +92,7 @@ final class Store {
     }
 
     private static func starter() -> [Entry] {
-        ["/System/Library/CoreServices/Finder.app", "/System/Applications/Safari.app", "/System/Applications/Mail.app",
+        ["/System/Library/CoreServices/Finder.app", "/Applications/Safari.app", "/System/Applications/Mail.app",
          "/System/Applications/Notes.app", "/System/Applications/System Settings.app"]
             .filter { FileManager.default.fileExists(atPath: $0) }
             .map { .app(AppRef(path: $0)) }
@@ -150,8 +161,11 @@ final class Store {
         }
         let newResults = query.isEmpty ? [] : Search.results(query, apps: AppIndex.shared.apps, state: state, entries: entries)
         guard newRows != rows || newResults != results else { return }
+        // The arrow keys' row is followed by what it is, not where it was.
+        let selected = switcher == nil ? selection.flatMap { $0 < shown.count ? shown[$0].id : nil } : nil
         rows = newRows
         results = newResults
+        if let selected, let i = shown.firstIndex(where: { $0.id == selected }), i != selection { selection = i }
         // Letters stay with their rows for as long as the rows exist.
         if !showHints { hints = Hints.assign(rows, keeping: hints) }
         if let s = selection, s >= shown.count { selection = shown.isEmpty ? nil : shown.count - 1 }
@@ -414,8 +428,8 @@ final class Store {
     }
 
     /// Saves the windows that are out right now as a layout in your list.
-    func saveLayout(named name: String) {
-        Placer.capture(state) { [self] layout in
+    func saveLayout(named name: String, from state: SystemState? = nil) {
+        Placer.capture(state ?? self.state) { [self] layout in
             guard !layout.slots.isEmpty else { onNotice?("No windows are out to save"); return }
             setEntries(DockList.inserting(.layout(name, layout), at: .end, in: entries))
         }
@@ -508,6 +522,7 @@ final class Store {
     // MARK: Window and app buttons
 
     func minimize(_ w: WindowInfo) {
+        noteInput()
         AX.actions.async {
             AX.setMinimized(w, true)
             DispatchQueue.main.async { Scanner.shared.request() }
@@ -515,14 +530,15 @@ final class Store {
     }
 
     func close(_ w: WindowInfo) {
+        noteInput()
         AX.actions.async {
             AX.close(w)
             DispatchQueue.main.async { Scanner.shared.request() }
         }
     }
 
-    func hide(pid: pid_t) { NSRunningApplication(processIdentifier: pid)?.hide() }
-    func quit(pid: pid_t) { NSRunningApplication(processIdentifier: pid)?.terminate() }
+    func hide(pid: pid_t) { noteInput(); NSRunningApplication(processIdentifier: pid)?.hide() }
+    func quit(pid: pid_t) { noteInput(); NSRunningApplication(processIdentifier: pid)?.terminate() }
 
     // MARK: Editing the list
 
@@ -593,7 +609,7 @@ final class Store {
     func add(paths: [String], at target: DropTarget) {
         var list = entries
         var target = target
-        for path in paths where path.hasSuffix(".app") && !DockList.contains(list, path: path) {
+        for path in paths.map(Paths.canonical) where path.hasSuffix(".app") && !DockList.contains(list, path: path) {
             let entry = Entry.app(AppRef(path: path, name: AppIndex.displayName(path)))
             list = DockList.inserting(entry, at: target, in: list)
             target = .after(entry.id)
@@ -627,10 +643,11 @@ final class AppIndex {
             var seen: Set<String> = [found[0].path]
             func look(_ dir: String, depth: Int) {
                 for item in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !item.hasPrefix(".") {
-                    let path = dir + "/" + item
                     if item.hasSuffix(".app") {
+                        let path = Paths.canonical(dir + "/" + item)
                         if seen.insert(path).inserted { found.append(AppRef(path: path, name: Self.displayName(path))) }
                     } else if depth < 1 {
+                        let path = dir + "/" + item
                         var isDir: ObjCBool = false
                         if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue { look(path, depth: depth + 1) }
                     }

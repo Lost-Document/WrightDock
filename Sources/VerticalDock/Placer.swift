@@ -62,7 +62,7 @@ enum Placer {
         // NSRunningApplication's list is kept up to date on the main thread.
         DispatchQueue.main.sync {
             NSWorkspace.shared.runningApplications
-                .first { $0.bundleURL?.standardizedFileURL.path == path && !$0.isTerminated }
+                .first { $0.bundleURL.map(Paths.canonical) == Paths.canonical(path) && !$0.isTerminated }
                 .map { Running(pid: $0.processIdentifier, name: $0.localizedName ?? "") }
         }
     }
