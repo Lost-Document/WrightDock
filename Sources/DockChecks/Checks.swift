@@ -174,6 +174,36 @@ struct Editing {
         expect(DockList.moving(f.id, to: .before(b.id), in: [f, g]) == [f, g])
     }
 
+    func arrangingPlaces() {
+        let area = CGRect(x: 54, y: 30, width: 2506, height: 1410)
+        // Left, again a third, again two thirds, again the half.
+        expect(Arrange.next(.left, from: nil) == Arrange.left)
+        expect(Arrange.next(.left, from: Arrange.left) == Arrange.leftThird)
+        expect(Arrange.next(.left, from: Arrange.leftThird) == Arrange.leftTwoThirds)
+        expect(Arrange.next(.left, from: Arrange.leftTwoThirds) == Arrange.left)
+        expect(Arrange.next(.right, from: Arrange.left) == Arrange.right)
+        // A window placed with a gap still counts as being there.
+        let gapped = Arrange.fraction(of: Arrange.frame(of: Arrange.right, in: area, gap: 12), in: area)
+        expect(Arrange.next(.right, from: gapped) == Arrange.rightThird)
+        // Two halves with a gap are one gap apart and a gap from the edges.
+        let l = Arrange.frame(of: Arrange.left, in: area, gap: 12), r = Arrange.frame(of: Arrange.right, in: area, gap: 12)
+        expect(r.minX - l.maxX == 12 && l.minX == area.minX + 12 && r.maxX == area.maxX - 12 && l.minY == area.minY + 12)
+        expect(Arrange.frame(of: Arrange.left, in: area, gap: 0) == Arrange.frame(of: Arrange.left, in: area))
+        expect(Arrange.named.count == 15 && Set(Arrange.named.map(\.0)).count == 15)
+    }
+
+    func snappingToEdges() {
+        let screen = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+        expect(Arrange.snap(pointer: CGPoint(x: 0, y: 700), screen: screen) == Arrange.left)
+        expect(Arrange.snap(pointer: CGPoint(x: 2559, y: 700), screen: screen) == Arrange.right)
+        expect(Arrange.snap(pointer: CGPoint(x: 1200, y: 0), screen: screen) == Arrange.full)
+        expect(Arrange.snap(pointer: CGPoint(x: 0, y: 40), screen: screen) == Arrange.topLeft)
+        expect(Arrange.snap(pointer: CGPoint(x: 2559, y: 1400), screen: screen) == Arrange.bottomRight)
+        expect(Arrange.snap(pointer: CGPoint(x: 2500, y: 2), screen: screen) == Arrange.topRight)
+        expect(Arrange.snap(pointer: CGPoint(x: 1200, y: 700), screen: screen) == nil)
+        expect(Arrange.snap(pointer: CGPoint(x: 1200, y: 1439), screen: screen) == nil)
+    }
+
     func removingAndFinding() {
         let a = Entry.app(zen), b = Entry.app(mail)
         let f = Entry.folder("Work", [b])
@@ -400,6 +430,10 @@ func runAll() {
     Editing().intoAndOutOfAFolder()
     current = "Editing.foldersAreOneLevelDeep"
     Editing().foldersAreOneLevelDeep()
+    current = "Editing.arrangingPlaces"
+    Editing().arrangingPlaces()
+    current = "Editing.snappingToEdges"
+    Editing().snappingToEdges()
     current = "Editing.removingAndFinding"
     Editing().removingAndFinding()
     current = "Editing.theFileSurvivesARoundTripAndMissingFields"

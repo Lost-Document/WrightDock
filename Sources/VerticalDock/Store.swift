@@ -445,6 +445,20 @@ final class Store {
         tile(w, box)
     }
 
+    /// The left or right key: the half, and from there a third, then two thirds.
+    func tileFront(_ side: Arrange.Side) {
+        guard let pid = state.frontPid, let app = state.apps.first(where: { $0.pid == pid }),
+              let w = app.windows.first(where: { $0.id == state.frontWindow && !$0.minimized }) ?? app.windows.first(where: { !$0.minimized }) else {
+            tileFront(Arrange.next(side, from: nil))
+            return
+        }
+        let area = Placer.usableArea()
+        AX.actions.async {
+            let now = AX.frame(of: w).map { Arrange.fraction(of: $0, in: area) }
+            DispatchQueue.main.async { self.tile(w, Arrange.next(side, from: now)) }
+        }
+    }
+
     func sideBySide(left: WindowInfo, right: WindowInfo) {
         noteInput()
         Placer.tile([(right, Arrange.right), (left, Arrange.left)]) { Scanner.shared.request() }

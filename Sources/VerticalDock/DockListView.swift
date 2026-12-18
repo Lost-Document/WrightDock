@@ -496,6 +496,12 @@ final class DockListView: NSView {
         needsDisplay = true
     }
 
+    /// A drag given up over the dock (Escape) ends without leaving: clear its line.
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        fileDrop = nil
+        needsDisplay = true
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let files = paths(sender)
         let what = whatDrop(sender)

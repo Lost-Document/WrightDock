@@ -21,6 +21,7 @@ enum Placer {
     /// the first one in front.
     static func tile(_ windows: [(WindowInfo, CGRect)], then done: @escaping () -> Void = {}) {
         let area = usableArea()
+        let gap = Settings.shared.gap.points
         AX.actions.async {
             for (w, _) in windows {
                 guard let e = AX.element(for: w), AX.bool(e, kAXMinimizedAttribute as String) == true else { continue }
@@ -28,7 +29,7 @@ enum Placer {
                 AX.waitUntilOut(e)
             }
             NSRunningApplication(processIdentifier: windows.first?.0.pid ?? 0)?.unhide()
-            AX.place(windows.compactMap { w, box in AX.element(for: w).map { (w.pid, $0, Arrange.frame(of: box, in: area)) } })
+            AX.place(windows.compactMap { w, box in AX.element(for: w).map { (w.pid, $0, Arrange.frame(of: box, in: area, gap: gap)) } })
             for (w, _) in windows.reversed() { AX.show(w) }
             DispatchQueue.main.async(execute: done)
         }

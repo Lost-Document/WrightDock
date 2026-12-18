@@ -46,10 +46,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppSwitcher.shared.sync()
             self.syncBackKey()
             self.syncArrangeKeys()
+            Snapper.shared.sync()
             Store.shared.recompose()
         }
         syncBackKey()
         syncArrangeKeys()
+        Snapper.shared.sync()
 
         HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { DockController.shared.toggleSearch() }
 
@@ -102,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var arrangeIDs: [UInt32] = []
     private var arrangeOn = false
 
-    /// ⌃⌥← ⌃⌥→ ⌃⌥Return for the window in front, only while the setting is on.
+    /// The arranging keys for the window in front, only while the setting is on.
     private func syncArrangeKeys() {
         guard Settings.shared.arrangeKeys != arrangeOn else { return }
         arrangeOn = Settings.shared.arrangeKeys
@@ -110,11 +112,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         arrangeIDs = []
         var problem: String?
         if arrangeOn {
-            let keys: [(Int, String, CGRect)] = [(kVK_LeftArrow, "⌃⌥←", Arrange.left), (kVK_RightArrow, "⌃⌥→", Arrange.right),
-                                                 (kVK_Return, "⌃⌥Return", Arrange.full)]
+            let letters = KeyboardLayout.latinKeyCodes()
+            func letter(_ c: Character, _ fallback: Int) -> UInt32 { letters[c] ?? UInt32(fallback) }
+            let keys: [(UInt32, String, () -> Void)] = [
+                (UInt32(kVK_LeftArrow), "⌃⌥←", { Store.shared.tileFront(.left) }),
+                (UInt32(kVK_RightArrow), "⌃⌥→", { Store.shared.tileFront(.right) }),
+                (UInt32(kVK_UpArrow), "⌃⌥↑", { Store.shared.tileFront(Arrange.top) }),
+                (UInt32(kVK_DownArrow), "⌃⌥↓", { Store.shared.tileFront(Arrange.bottom) }),
+                (UInt32(kVK_Return), "⌃⌥Return", { Store.shared.tileFront(Arrange.full) }),
+                (letter("c", kVK_ANSI_C), "⌃⌥C", { Store.shared.tileFront(Arrange.centre) }),
+                (letter("u", kVK_ANSI_U), "⌃⌥U", { Store.shared.tileFront(Arrange.topLeft) }),
+                (letter("i", kVK_ANSI_I), "⌃⌥I", { Store.shared.tileFront(Arrange.topRight) }),
+                (letter("j", kVK_ANSI_J), "⌃⌥J", { Store.shared.tileFront(Arrange.bottomLeft) }),
+                (letter("k", kVK_ANSI_K), "⌃⌥K", { Store.shared.tileFront(Arrange.bottomRight) }),
+            ]
             var taken: [String] = []
-            for (code, name, box) in keys {
-                if let id = HotKeys.shared.register(keyCode: UInt32(code), modifiers: UInt32(controlKey | optionKey), { Store.shared.tileFront(box) }) {
+            for (code, name, action) in keys {
+                if let id = HotKeys.shared.register(keyCode: code, modifiers: UInt32(controlKey | optionKey), action) {
                     arrangeIDs.append(id)
                 } else {
                     taken.append(name)

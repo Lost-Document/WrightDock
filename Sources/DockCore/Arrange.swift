@@ -28,6 +28,68 @@ public enum Arrange {
     public static let left = CGRect(x: 0, y: 0, width: 0.5, height: 1)
     public static let right = CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
     public static let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+    public static let top = CGRect(x: 0, y: 0, width: 1, height: 0.5)
+    public static let bottom = CGRect(x: 0, y: 0.5, width: 1, height: 0.5)
+    public static let topLeft = CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
+    public static let topRight = CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5)
+    public static let bottomLeft = CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5)
+    public static let bottomRight = CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
+    public static let leftThird = CGRect(x: 0, y: 0, width: 1.0 / 3, height: 1)
+    public static let middleThird = CGRect(x: 1.0 / 3, y: 0, width: 1.0 / 3, height: 1)
+    public static let rightThird = CGRect(x: 2.0 / 3, y: 0, width: 1.0 / 3, height: 1)
+    public static let leftTwoThirds = CGRect(x: 0, y: 0, width: 2.0 / 3, height: 1)
+    public static let rightTwoThirds = CGRect(x: 1.0 / 3, y: 0, width: 2.0 / 3, height: 1)
+    public static let centre = CGRect(x: 0.15, y: 0.1, width: 0.7, height: 0.8)
+
+    /// Every named place, for menus and checks.
+    public static let named: [(String, CGRect)] = [
+        ("Left Half", left), ("Right Half", right), ("Fill", full), ("Top Half", top), ("Bottom Half", bottom),
+        ("Top Left", topLeft), ("Top Right", topRight), ("Bottom Left", bottomLeft), ("Bottom Right", bottomRight),
+        ("Left Third", leftThird), ("Middle Third", middleThird), ("Right Third", rightThird),
+        ("Left Two Thirds", leftTwoThirds), ("Right Two Thirds", rightTwoThirds), ("Centre", centre),
+    ]
+
+    public enum Side: Sendable { case left, right }
+
+    /// What the left or right key gives: the half, and pressed again with the
+    /// window already there, a third, then two thirds, then the half again.
+    /// `current` is where the window is now, as a fraction of the usable area.
+    public static func next(_ side: Side, from current: CGRect?) -> CGRect {
+        let steps = side == .left ? [left, leftThird, leftTwoThirds] : [right, rightThird, rightTwoThirds]
+        guard let current, let i = steps.firstIndex(where: { close($0, current) }) else { return steps[0] }
+        return steps[(i + 1) % steps.count]
+    }
+
+    /// Near enough to be the same place: a gap between windows, or an app
+    /// that sizes in whole character cells, moves a window a little.
+    public static func close(_ a: CGRect, _ b: CGRect, within t: CGFloat = 0.025) -> Bool {
+        abs(a.minX - b.minX) < t && abs(a.minY - b.minY) < t && abs(a.maxX - b.maxX) < t && abs(a.maxY - b.maxY) < t
+    }
+
+    /// The frame for a place, with a gap: the whole gap at the screen's
+    /// edges, half of it at an inner edge, so two windows side by side are
+    /// one gap apart.
+    public static func frame(of box: CGRect, in area: CGRect, gap: CGFloat) -> CGRect {
+        let f = frame(of: box, in: area)
+        guard gap > 0 else { return f }
+        let l = box.minX < 0.001 ? gap : gap / 2, r = box.maxX > 0.999 ? gap : gap / 2
+        let t = box.minY < 0.001 ? gap : gap / 2, b = box.maxY > 0.999 ? gap : gap / 2
+        return CGRect(x: f.minX + l, y: f.minY + t, width: max(50, f.width - l - r), height: max(50, f.height - t - b)).integral
+    }
+
+    /// Where a window let go at the pointer would snap: at the left or right
+    /// edge of the screen, that half; near a corner, that quarter; at the
+    /// top, the whole screen. Nil anywhere else. Top left origin.
+    public static func snap(pointer p: CGPoint, screen: CGRect, edge: CGFloat = 5, corner: CGFloat = 110) -> CGRect? {
+        let atLeft = p.x <= screen.minX + edge, atRight = p.x >= screen.maxX - edge - 1
+        let atTop = p.y <= screen.minY + edge
+        let nearTop = p.y <= screen.minY + corner, nearBottom = p.y >= screen.maxY - corner
+        let nearLeft = p.x <= screen.minX + corner, nearRight = p.x >= screen.maxX - corner
+        if atLeft { return nearTop ? topLeft : (nearBottom ? bottomLeft : left) }
+        if atRight { return nearTop ? topRight : (nearBottom ? bottomRight : right) }
+        if atTop { return nearLeft ? topLeft : (nearRight ? topRight : full) }
+        return nil
+    }
 
     public static func fraction(of frame: CGRect, in area: CGRect) -> CGRect {
         guard area.width > 0, area.height > 0 else { return .zero }

@@ -26,6 +26,7 @@ field() { dump; grep -o "$1=[^ ]*" "$DUMP" | head -1 | cut -d= -f2-; }
 has() { dump; grep -q -- "$1" "$DUMP"; }
 front() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null; }
 tewidth() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 1 of (get size of window 1)' 2>/dev/null; }
+tey() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 2 of (get position of window 1)' 2>/dev/null; }
 tex() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 1 of (get position of window 1)' 2>/dev/null; }
 ok() { if eval "$2"; then PASS=$((PASS + 1)); echo "  ok    $1"; else FAIL=$((FAIL + 1)); echo "  FAIL  $1"; echo "        (in front: $(front); the dock says: $(grep -o 'front=[0-9/]*' "$DUMP" 2>/dev/null | head -1) $(grep -o 'expanded=[a-z]* key=[a-z]*' "$DUMP" 2>/dev/null | head -1))"; fi; }
 # For things the Mac does in its own time: looks for up to five seconds.
@@ -35,6 +36,10 @@ near() { [[ -n "$1" && -n "$2" ]] && (( $1 - $2 <= 3 && $2 - $1 <= 3 )); }
 defaults write dev.osama.verticaldock v2.debug -bool true
 SOLO="$(defaults read dev.osama.verticaldock v2.solo 2>/dev/null || echo 0)"
 AGAIN="$(defaults read dev.osama.verticaldock v2.clickAgainPutsAway 2>/dev/null || echo 0)"
+GAP="$(defaults read dev.osama.verticaldock v2.gap 2>/dev/null || echo none)"
+SNAP="$(defaults read dev.osama.verticaldock v2.snap 2>/dev/null || echo 1)"
+WIDTH="$(defaults read dev.osama.verticaldock v2.width 2>/dev/null || echo regular)"
+DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo regular)"
 WAS="$(front)"
 
 cleanup() {
@@ -42,6 +47,8 @@ cleanup() {
     osascript -e 'quit app "TextEdit" saving no' >/dev/null 2>&1
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
     [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
+    [[ "$SNAP" == "1" ]] && ctl set:snap=true || ctl set:snap=false
+    ctl "set:gap=$GAP"; ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"
     [[ -n "$WAS" ]] && osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1
     sleep 0.3
     defaults delete dev.osama.verticaldock v2.debug >/dev/null 2>&1
@@ -52,7 +59,7 @@ trap cleanup EXIT
 dump
 if ! [[ -s "$DUMP" ]]; then echo "The dock didn't answer. Is this build new enough to have the debug channel?"; exit 1; fi
 ok "Accessibility is allowed" 'has "access=true"'
-ctl set:solo=false; ctl set:clickAgain=false
+ctl set:solo=false; ctl set:clickAgain=false; ctl set:gap=none; ctl set:snap=true
 
 echo "Windows"
 echo scratch > "$WORK/vd-smoke.txt"
@@ -90,6 +97,9 @@ ok "and it can be removed" '! has "vd-smoke.txt\""'
 echo "Arranging"
 VIS="$(dump; grep -o 'visible=([^)]*)' "$DUMP" | tail -1)"
 AREA_X="$(echo "$VIS" | sed -E 's/visible=\(([0-9.]+), .*/\1/' | cut -d. -f1)"
+AREA_Y=$(( $(dump; sed -n 2p "$DUMP" | sed -E 's/.*screen=\(0.0, 0.0, [0-9.]+, ([0-9]+).*/\1/') - $(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, [0-9.]+, ([0-9]+).*/\1/') ))
+AREA_H="$(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, [0-9.]+, ([0-9]+).*/\1/')"
+SCREEN_W="$(sed -n 2p "$DUMP" | sed -E 's/.*screen=\(0.0, 0.0, ([0-9]+).*/\1/')"
 AREA_W="$(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, ([0-9.]+), .*/\1/' | cut -d. -f1)"
 HALF=$(( (AREA_W + 1) / 2 ))
 ctl "tile:$TE=left"; sleep 1.4
@@ -99,6 +109,42 @@ ctl tilefront:right; sleep 1.4
 ok "arranging the window in front moves it right" 'near "$(tex)" "$((AREA_X + HALF))"'
 ctl tilefront:left; sleep 1.4
 ok "and back to the left" 'near "$(tex)" "$AREA_X"'
+ctl tilefront:left; sleep 1.4
+ok "the same key again makes it a third" 'near "$(tewidth)" "$(( (AREA_W + 1) / 3 ))"'
+ctl tilefront:Bottom_Right; sleep 1.4
+ok "a corner is a quarter of the screen" 'near "$(tewidth)" "$HALF" && near "$(tex)" "$((AREA_X + HALF))" && near "$(tey)" "$((AREA_Y + AREA_H / 2))"'
+ctl set:gap=large; sleep 0.3; ctl tilefront:Left_Half; sleep 1.4
+ok "a gap keeps windows off the edges" 'near "$(tex)" "$((AREA_X + 16))" && near "$(tewidth)" "$((HALF - 24))"'
+ctl set:gap=none; sleep 0.3
+
+echo "Snapping"
+ctl tilefront:Centre; sleep 1.4
+X0="$(tex)"; Y0="$(tey)"
+ctl "snap:down=$((X0 + 120)),$((Y0 + 12))"
+osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to set position of window 1 to {$((X0 + 60)), $((Y0 + 40))}" >/dev/null 2>&1; sleep 0.4
+ctl "snap:drag=$((X0 + 400)),$((Y0 + 300))"; sleep 0.2
+ok "a window dragged in the open shows no outline" '[[ "$(field snap)" == "held" ]]'
+ctl "snap:drag=$((SCREEN_W - 1)),700"; sleep 0.3
+ok "at the right edge the outline is the right half" '[[ "$(field snap)" == "Right_Half" ]]'
+ctl "snap:drag=$((SCREEN_W - 1)),30"; sleep 0.3
+ok "near the corner it's the quarter" '[[ "$(field snap)" == "Top_Right" ]]'
+ctl "snap:drag=$((SCREEN_W - 1)),700"; sleep 0.2
+ctl snap:up; sleep 1.4
+ok "letting go snaps it there" 'near "$(tex)" "$((AREA_X + HALF))" && near "$(tewidth)" "$HALF"'
+ok "and the outline is gone" '[[ "$(field snap)" == "idle" ]]'
+ctl "snap:down=$((AREA_X + HALF + 300)),400"; sleep 0.2
+ctl "snap:drag=1,700"; sleep 0.3
+ok "a drag that doesn't move the window never snaps" '[[ "$(field snap)" == "held" ]]'
+ctl snap:up; sleep 0.3
+ctl tilefront:Left_Half; sleep 1.4
+
+echo "Look"
+W0="$(field width)"; R0="$(field row)"
+ctl set:width=wide; ctl set:density=compact; sleep 0.4
+ok "Wide and Compact change the dock's sizes" '(( $(field width) > W0 || $(field row) < R0 ))'
+ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"; sleep 0.3
+
+echo "Layouts"
 ctl savelayout:VDSmoke; sleep 1
 ok "saving a layout adds a row" 'has "\"VDSmoke\""'
 LAYOUT="$(grep -o 'layout:[A-F0-9-]*' "$DUMP" | tail -1)"

@@ -11,9 +11,29 @@ final class DockPanel: NSPanel {
 private final class RootView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// See-through: the desktop shows faintly through, like a Finder sidebar.
+    var translucent = false {
+        didSet {
+            guard translucent != oldValue else { return }
+            if translucent, effect.superview == nil {
+                effect.material = .sidebar
+                effect.blendingMode = .behindWindow
+                effect.state = .active
+                effect.frame = bounds
+                effect.autoresizingMask = [.width, .height]
+                addSubview(effect, positioned: .below, relativeTo: nil)
+            }
+            effect.isHidden = !translucent
+            needsDisplay = true
+        }
+    }
+    private let effect = NSVisualEffectView()
+
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        bounds.fill()
+        if !translucent {
+            NSColor.windowBackgroundColor.setFill()
+            bounds.fill()
+        }
         NSColor.separatorColor.setFill()
         NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
     }
@@ -191,6 +211,11 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func settingsChanged() {
         if alwaysOpen { expanded = true; Scanner.shared.setInterval(1) } else if !isPointerInside, !panel.isKeyWindow, !switching { expanded = false }
+        if root.translucent != settings.translucent {
+            root.translucent = settings.translucent
+            panel.isOpaque = !settings.translucent
+            panel.backgroundColor = settings.translucent ? .clear : .windowBackgroundColor
+        }
         store.recompose()
         layout(animated: false)
         reload()
@@ -624,6 +649,15 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         menu.addItem(ActionItem("Left Half") { [store] in store.tile(w, Arrange.left) })
         menu.addItem(ActionItem("Right Half") { [store] in store.tile(w, Arrange.right) })
         menu.addItem(ActionItem("Fill") { [store] in store.tile(w, Arrange.full) })
+        let more = NSMenuItem(title: "More Places", action: nil, keyEquivalent: "")
+        let places = NSMenu()
+        places.autoenablesItems = false
+        for (i, (name, box)) in Arrange.named.enumerated() where i >= 3 {
+            if i == 5 || i == 9 || i == 14 { places.addItem(.separator()) }
+            places.addItem(ActionItem(name) { [store] in store.tile(w, box) })
+        }
+        more.submenu = places
+        menu.addItem(more)
         let others = store.otherWindows(than: w)
         guard !others.isEmpty else { return }
         let side = NSMenuItem(title: "Side by Side with", action: nil, keyEquivalent: "")
@@ -660,6 +694,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                    "frame=\(panel.frame) open=\(openFrame) screen=\(screen?.frame ?? .zero) visible=\(screen?.visibleFrame ?? .zero)",
                    "access=\(AX.trusted) dockChanged=\(SystemDock.shared.isChanged) holdsSpace=\(SystemDock.shared.holdsSpace)",
                    "query=\"\(store.query)\" selection=\(store.selection.map(String.init) ?? "-") apps=\(store.state.apps.count) front=\(store.state.frontPid ?? 0)/\(store.state.frontWindow ?? 0)"]
+        out.append("snap=\(Snapper.shared.describe) gap=\(settings.gap.rawValue) width=\(Int(settings.metrics.fullWidth)) row=\(Int(settings.metrics.row)) translucent=\(settings.translucent)")
         if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
             let hint = store.hints[row.id].map { String($0) } ?? " "
@@ -715,8 +750,26 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     panel.sendEvent(e)
                 }
             }
+        case "settings": SettingsWindow.show()
+        case "closesettings": NSApp.windows.first { $0.title == "Vertical Dock" }?.close()
         case "tilefront":
-            store.tileFront(parts.count > 1 && parts[1] == "right" ? Arrange.right : (parts.count > 1 && parts[1] == "full" ? Arrange.full : Arrange.left))
+            // tilefront:left|right go through the keys' cycling; any other name is a place.
+            let name = parts.count > 1 ? parts[1] : "left"
+            if name == "left" || name == "right" {
+                store.tileFront(name == "left" ? Arrange.Side.left : .right)
+            } else if let box = Arrange.named.first(where: { $0.0.replacingOccurrences(of: " ", with: "_") == name })?.1 {
+                store.tileFront(box)
+            }
+        case "snap":
+            // snap:down=x,y  snap:drag=x,y  snap:up — a window drag as the snapper sees it, top left origin.
+            let kv = (parts.count > 1 ? parts[1] : "").components(separatedBy: "=")
+            let xy = (kv.count > 1 ? kv[1] : "").split(separator: ",").compactMap { Double($0) }
+            let p = xy.count == 2 ? CGPoint(x: xy[0], y: xy[1]) : .zero
+            switch kv[0] {
+            case "down": Snapper.shared.down(at: p)
+            case "drag": Snapper.shared.dragged(to: p)
+            default: Snapper.shared.up()
+            }
         case "drag":
             // drag:<row>><row>=before|after|into — a real press, drag and let-go through the window.
             let kv = (parts.count > 1 ? parts[1] : "").components(separatedBy: "=")
@@ -749,6 +802,11 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "back": settings.back = kv[1] == "true"
             case "switcher": settings.switcher = SwitcherKey(rawValue: kv[1]) ?? .off
             case "arrangeKeys": settings.arrangeKeys = kv[1] == "true"
+            case "snap": settings.snap = kv[1] == "true"
+            case "gap": settings.gap = Gap(rawValue: kv[1]) ?? .none
+            case "density": settings.density = Density(rawValue: kv[1]) ?? .regular
+            case "width": settings.width = DockWidth(rawValue: kv[1]) ?? .regular
+            case "translucent": settings.translucent = kv[1] == "true"
             case "keepSpace": settings.keepSpace = kv[1] == "true"
             default: break
             }

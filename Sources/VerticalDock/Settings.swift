@@ -33,23 +33,47 @@ enum TextSize: String, CaseIterable {
     var label: String { rawValue.capitalized }
 }
 
-/// Sizes that follow the text size.
+/// How much air each row has.
+enum Density: String, CaseIterable {
+    case compact, regular, roomy
+
+    var label: String { rawValue.capitalized }
+}
+
+/// How wide the open dock is.
+enum DockWidth: String, CaseIterable {
+    case narrow, regular, wide
+
+    var label: String { rawValue.capitalized }
+}
+
+/// The space left around windows the dock arranges.
+enum Gap: String, CaseIterable {
+    case none, small, large
+
+    var label: String { rawValue.capitalized }
+    var points: CGFloat { self == .none ? 0 : (self == .small ? 8 : 16) }
+}
+
+/// Sizes that follow the text size, the row spacing and the width.
 struct Metrics: Equatable {
     var font: CGFloat
     var row: CGFloat
     var icon: CGFloat
+    var fullWidth: CGFloat
     let pad: CGFloat = 14
 
-    init(_ size: TextSize) {
+    init(_ size: TextSize, density: Density = .regular, width: DockWidth = .regular) {
         switch size {
         case .small: (font, row, icon) = (12, 26, 18)
         case .regular: (font, row, icon) = (13, 30, 22)
         case .large: (font, row, icon) = (15, 34, 26)
         }
+        row += density == .compact ? -4 : (density == .roomy ? 5 : 0)
+        fullWidth = (width == .narrow ? 100 : (width == .wide ? 230 : 150)) + font * 8
     }
 
     var stripWidth: CGFloat { icon + pad * 2 }
-    var fullWidth: CGFloat { 150 + font * 8 }
     var windowRow: CGFloat { row - 6 }
     /// Names start just past the strip, so the strip shows icons and nothing else.
     var textX: CGFloat { stripWidth + 2 }
@@ -74,13 +98,18 @@ final class Settings: ObservableObject {
     @Published var back: Bool { didSet { save("back", back) } }
     @Published var switcher: SwitcherKey { didSet { save("switcher", switcher.rawValue) } }
     @Published var arrangeKeys: Bool { didSet { save("arrangeKeys", arrangeKeys) } }
+    @Published var snap: Bool { didSet { save("snap", snap) } }
+    @Published var gap: Gap { didSet { save("gap", gap.rawValue) } }
+    @Published var density: Density { didSet { save("density", density.rawValue) } }
+    @Published var width: DockWidth { didSet { save("width", width.rawValue) } }
+    @Published var translucent: Bool { didSet { save("translucent", translucent) } }
     /// Which arranging keys another app already holds, if any.
     @Published var arrangeProblem: String?
     @Published var accessAllowed = AXIsProcessTrusted()
     /// Why the switcher isn't working, if it isn't.
     @Published var switcherProblem: String?
 
-    var metrics: Metrics { Metrics(textSize) }
+    var metrics: Metrics { Metrics(textSize, density: density, width: width) }
     var debug: Bool { defaults.bool(forKey: "v2.debug") }
 
     private init() {
@@ -107,6 +136,7 @@ final class Settings: ObservableObject {
         d.register(defaults: [
             "v2.mode": "strip", "v2.textSize": "regular", "v2.showWindows": true,
             "v2.clickAgainPutsAway": false, "v2.solo": false, "v2.hideSystemDock": false, "v2.keepSpace": true,
+            "v2.snap": true,
         ])
         mode = DockMode(rawValue: d.string(forKey: "v2.mode") ?? "") ?? .strip
         textSize = TextSize(rawValue: d.string(forKey: "v2.textSize") ?? "") ?? .regular
@@ -118,6 +148,11 @@ final class Settings: ObservableObject {
         back = d.bool(forKey: "v2.back")
         switcher = SwitcherKey(rawValue: d.string(forKey: "v2.switcher") ?? "") ?? .off
         arrangeKeys = d.bool(forKey: "v2.arrangeKeys")
+        snap = d.bool(forKey: "v2.snap")
+        gap = Gap(rawValue: d.string(forKey: "v2.gap") ?? "") ?? .none
+        density = Density(rawValue: d.string(forKey: "v2.density") ?? "") ?? .regular
+        width = DockWidth(rawValue: d.string(forKey: "v2.width") ?? "") ?? .regular
+        translucent = d.bool(forKey: "v2.translucent")
     }
 
     private func save(_ key: String, _ value: Any) {

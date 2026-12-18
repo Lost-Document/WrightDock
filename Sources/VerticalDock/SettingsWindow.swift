@@ -7,7 +7,7 @@ enum SettingsWindow {
 
     static func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 520),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.title = "Vertical Dock"
             w.isReleasedWhenClosed = false
@@ -24,15 +24,39 @@ private struct SettingsView: View {
     @ObservedObject var settings = Settings.shared
 
     var body: some View {
-        Form {
+        TabView {
+            Form {
             Section("Dock") {
                 Picker("When not in use", selection: $settings.mode) {
                     ForEach(DockMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+            }
+            Section("Look") {
                 Picker("Text size", selection: $settings.textSize) {
                     ForEach(TextSize.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+                Picker("Row spacing", selection: $settings.density) {
+                    ForEach(Density.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Width when open", selection: $settings.width) {
+                    ForEach(DockWidth.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Toggle(isOn: $settings.translucent) {
+                    Text("See-through background")
+                    Text("The desktop shows faintly through the dock, like a Finder sidebar.")
+                }
             }
+            Section("Keys") {
+                LabeledContent("Search", value: "⌥Space")
+                LabeledContent("Pick a row by its letter", value: "⌥Space, then ⌥ + letter")
+                LabeledContent("Move, pick, leave", value: "↑ ↓  Return  Esc")
+                LabeledContent("New window of an app", value: "⌘-click")
+                LabeledContent("Arrange windows", value: "Right-click a window or the dock")
+            }
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("Dock", systemImage: "sidebar.left") }
+            Form {
             Section("Windows") {
                 Toggle("List an app's windows under it", isOn: $settings.showWindows)
                 Toggle(isOn: $settings.clickAgainPutsAway) {
@@ -45,11 +69,25 @@ private struct SettingsView: View {
                 }
             }
             Section("Arranging") {
+                Toggle(isOn: $settings.snap) {
+                    Text("Drag a window to a screen edge to snap it")
+                    Text("Left or right edge: that half. A corner: that quarter. Top edge: the whole screen. An outline shows where it will go.")
+                }
                 Toggle(isOn: $settings.arrangeKeys) {
                     Text("Keys for the window in front")
-                    Text(settings.arrangeProblem ?? "⌃⌥← left half, ⌃⌥→ right half, ⌃⌥Return fills the screen.")
+                    Text(settings.arrangeProblem ?? "⌃⌥← and ⌃⌥→ halves (again: a third, then two thirds). ⌃⌥↑ ↓ top and bottom. ⌃⌥U I J K corners. ⌃⌥Return fills, ⌃⌥C centres.")
+                }
+                Picker(selection: $settings.gap) {
+                    ForEach(Gap.allCases, id: \.self) { Text($0.label).tag($0) }
+                } label: {
+                    Text("Gap around arranged windows")
+                    Text("Saved layouts keep the places they were saved with.")
                 }
             }
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("Windows", systemImage: "macwindow.on.rectangle") }
+            Form {
             Section("Switching") {
                 Picker(selection: $settings.switcher) {
                     ForEach(SwitcherKey.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -62,6 +100,10 @@ private struct SettingsView: View {
                     Text("⌥` returns to the window you were in before; again flips back. A Back row sits at the top of the dock.")
                 }
             }
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("Switching", systemImage: "arrow.left.arrow.right") }
+            Form {
             Section("macOS") {
                 Toggle(isOn: $settings.hideSystemDock) {
                     Text("Hide the macOS Dock")
@@ -88,16 +130,11 @@ private struct SettingsView: View {
                     Text("Needed to list, show, minimize and close windows.")
                 }
             }
-            Section("Keys") {
-                LabeledContent("Search", value: "⌥Space")
-                LabeledContent("Pick a row by its letter", value: "⌥Space, then ⌥ + letter")
-                LabeledContent("Move, pick, leave", value: "↑ ↓  Return  Esc")
-                LabeledContent("New window of an app", value: "⌘-click")
-                LabeledContent("Arrange windows", value: "Right-click a window or the dock")
             }
+            .formStyle(.grouped)
+            .tabItem { Label("macOS", systemImage: "apple.logo") }
         }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 8)
+        .frame(width: 480, height: 520)
     }
 }

@@ -113,6 +113,13 @@ frozen app can't freeze the dock.
   Clicking one opens it as Finder would. It moves, goes in folders, gets a
   letter and is found by search like any row.
 
+### 6½. Look
+
+- L1. Text size, row spacing (Compact, Regular, Roomy) and the open dock's
+  width (Narrow, Regular, Wide) are separate settings.
+- L2. **See-through background**, off to begin with: the desktop shows
+  faintly through the dock, like a Finder sidebar.
+
 ### 7. Keys
 
 - 7a. ⌥Space opens the dock with the keyboard in the search field. Again
@@ -174,9 +181,24 @@ Only ever because you asked. The dock never watches where windows are.
 - W1. A window's right-click menu (or a one-window app's): **Left Half**,
   **Right Half**, **Fill**, and **Side by Side with** another window, which
   takes the left half while this one takes the right.
+- W1a. **More Places** in the same menu: top and bottom halves, the four
+  corners, thirds, two thirds, and Centre.
 - W1b. **Keys for the window in front**, a setting, off to begin with:
-  ⌃⌥← left half, ⌃⌥→ right half, ⌃⌥Return fills. If another app already
+  ⌃⌥← and ⌃⌥→ for the halves (pressed again with the window already there:
+  a third, then two thirds, then the half again), ⌃⌥↑ ↓ top and bottom,
+  ⌃⌥U I J K the corners, ⌃⌥Return fills, ⌃⌥C centres. If another app already
   holds one of them, Settings says which.
+- W1c. **Snapping**, a setting, on to begin with: drag a window until the
+  pointer is at the left or right edge of the screen and it takes that half;
+  near a corner, that quarter; at the top, the whole screen. An outline
+  shows the place first; move away and it goes. Nothing is watched on a
+  timer: the window under the pointer is noted when you press, and looked at
+  once more when the pointer reaches an edge. Only a window that has moved
+  without changing size snaps, so resizing, or dragging something inside a
+  window, never does.
+- W1d. **Gap**, a setting (None, Small, Large): space left around windows
+  the dock arranges, one gap between two side by side. Saved layouts keep
+  the places they were saved with.
 - W2. **Save Windows as Layout…** (right-click anywhere in the dock) saves
   the windows that are out right now, as fractions of the usable screen. The
   layout is a row in your list: drag it, rename it, remove it, give it a letter.
