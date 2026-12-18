@@ -600,6 +600,11 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     header.isEnabled = false
                     menu.addItem(header)
                     add("Show Alone") { [store] in if let row { store.showAlone(row) } }
+                    add("Keep Set in Dock…") { [weak self] in
+                        guard let self else { return }
+                        let suggested = ([ref.name] + with.map { AppRef(path: $0).name }).joined(separator: " + ")
+                        if let name = self.ask("Set name", suggested) { self.store.keepSet(of: ref.path, named: name) }
+                    }
                 }
             }
             menu.addItem(.separator())
@@ -625,6 +630,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .layout(let id, let name, _):
             anchor = id
             add("Open") { [store] in if let row { store.pick(row) } }
+            if settings.solo { add("Put Windows Back in Place") { [store] in store.arrange(layout: id) } }
             add("Update to the Windows Out Now") { [store] in store.updateLayout(id) }
             add("Rename…") { [weak self] in
                 if let new = self?.ask("Layout name", name) { self?.store.rename(id, to: new) }
@@ -745,6 +751,9 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }), case .window(let w, _) = row.kind {
                 if parts[0] == "minimize" { store.minimize(w) } else { store.close(w) }
             }
+        case "keepset": // keepset:<app path>=<name>
+            let kv = (parts.count > 1 ? parts[1] : "").components(separatedBy: "=")
+            if kv.count == 2 { store.keepSet(of: kv[0], named: kv[1]) }
         case "apart": if parts.count > 1 { store.leaveSet(parts[1]) } // apart:<app path> — no longer in a set
         case "alone": if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }) { store.showAlone(row) }
         case "back": store.goBack()
@@ -835,6 +844,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "switcher": settings.switcher = SwitcherKey(rawValue: kv[1]) ?? .off
             case "arrangeKeys": settings.arrangeKeys = kv[1] == "true"
             case "snap": settings.snap = kv[1] == "true"
+            case "startSets": settings.startSets = kv[1] == "true"
             case "edge": settings.edge = DockEdge(rawValue: kv[1]) ?? .left
             case "gap": settings.gap = Gap(rawValue: kv[1]) ?? .none
             case "density": settings.density = Density(rawValue: kv[1]) ?? .regular

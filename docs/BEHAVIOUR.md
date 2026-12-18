@@ -98,6 +98,20 @@ frozen app can't freeze the dock.
   set, or with **Show Alone** in its right-click menu. A set of one is no
   set. Quitting an app doesn't take it out, and sets are kept between runs;
   an app in a set that isn't running is not started.
+- 4j. Dragging an app's row onto the middle of another app's row makes the
+  two a set and brings them out. (Dropped between rows, it moves, as ever.)
+- 4k. **Keep Set in Dock…**, in the menu of an app that's in a set, saves
+  the set as a row with a name: a layout (W2), made of the set's windows as
+  they are now. Under Solo a layout is a set with a name:
+  - its row is marked in front while its apps are what's out;
+  - picking it while its apps are running and still a set brings them back
+    as you left them, and nothing is moved;
+  - otherwise it opens as saved: apps are started, windows placed;
+  - **Put Windows Back in Place** in its menu always does the latter.
+- 4l. **Start a set's apps that aren't running**, a setting, off to begin
+  with: a pick also opens the set's other apps, behind the one picked.
+- 4m. Back (7½) goes to what was out before, not to another app of the set
+  that's out now. Back again returns to the set, on the app you left it on.
 - 4i. **Solo** is also in the dock's right-click menu, to switch it on and
   off without opening Settings.
 

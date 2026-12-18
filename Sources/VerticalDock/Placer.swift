@@ -48,11 +48,11 @@ enum Placer {
 
     /// The windows that are out on the main display right now, as a layout.
     /// The window in front comes first. Calls back on the main thread.
-    static func capture(_ state: SystemState, then done: @escaping (SavedLayout) -> Void) {
+    static func capture(_ state: SystemState, only: Set<String>? = nil, then done: @escaping (SavedLayout) -> Void) {
         let area = usableArea()
         AX.actions.async {
             var slots: [(Bool, SavedLayout.Slot)] = []
-            for app in state.apps where !app.hidden {
+            for app in state.apps where !app.hidden && (only?.contains(app.path) ?? true) {
                 for w in app.windows.sorted(by: { $0.id < $1.id }) where !w.minimized {
                     guard let f = AX.frame(of: w), f.intersects(area), f.width >= 60, f.height >= 40 else { continue }
                     let slot = SavedLayout.Slot(app: AppRef(path: app.path, name: app.name), box: Arrange.fraction(of: f, in: area),
@@ -91,6 +91,12 @@ enum Placer {
             // Apps that aren't running are started; running ones with no
             // window here are asked for one, as a click on their icon does.
             var patience: [String: Date] = [:]
+            // Hidden apps (Solo hides them) are shown first: their windows can't be found otherwise.
+            var shown = false
+            for path in paths {
+                if let r = running(path), let app = NSRunningApplication(processIdentifier: r.pid), app.isHidden { app.unhide(); shown = true }
+            }
+            if shown { Thread.sleep(forTimeInterval: 0.4) }
             for path in paths {
                 let wasRunning = running(path) != nil
                 let config = NSWorkspace.OpenConfiguration()

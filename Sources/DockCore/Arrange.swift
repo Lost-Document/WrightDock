@@ -163,7 +163,11 @@ public struct Trail: Sendable {
     public init() {}
 
     /// Where Back goes.
-    public var target: Stop? { stops.first { $0 != current } }
+    public var target: Stop? { target(skipping: { _ in false }) }
+
+    /// Where Back goes when some stops don't count as somewhere else: the
+    /// apps out together with the current one.
+    public func target(skipping skip: (Stop) -> Bool) -> Stop? { stops.first { $0 != current && !skip($0) } }
 
     /// Call whenever what's in front is read. `time` in seconds.
     public mutating func note(_ front: Stop?, at time: Double) {
@@ -176,8 +180,8 @@ public struct Trail: Sendable {
 
     /// Goes back: returns where to, and remembers where you were, so Back
     /// again returns you (two windows can be flipped between).
-    public mutating func back(at time: Double) -> Stop? {
-        guard let to = target else { return nil }
+    public mutating func back(at time: Double, skipping skip: (Stop) -> Bool = { _ in false }) -> Stop? {
+        guard let to = target(skipping: skip) else { return nil }
         if let c = current { push(c) }
         stops.removeAll { $0 == to }
         current = to

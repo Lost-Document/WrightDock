@@ -45,6 +45,8 @@ WAS="$(front)"
 
 cleanup() {
     ctl pointer: >/dev/null 2>&1
+    # Rows a stopped run left behind.
+    dump; for r in $(grep -o 'layout:[A-F0-9-]*  "VDS[a-z]*2\{0,1\}"' "$DUMP" | cut -d' ' -f1); do ctl "remove:$r"; sleep 0.2; done
     osascript -e 'quit app "TextEdit" saving no' >/dev/null 2>&1
     pgrep -xq Calculator && [[ -n "$CA" ]] && { osascript -e 'quit app "Calculator"' >/dev/null 2>&1; ctl "apart:/System/Applications/Calculator.app"; }
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
@@ -223,6 +225,41 @@ ctl "menu:$TE"; sleep 0.2
 ok "its menu says so and offers Show Alone" 'has "menu=.*Comes_Out_with_Calculator|Show_Alone"'
 osascript -e 'tell application "System Events" to set visible of process "Calculator" to false' >/dev/null 2>&1
 soon "hiding one yourself takes it out of the set" 'has "together=$"'
+osascript -e 'tell application "System Events" to set visible of process "Calculator" to true' >/dev/null 2>&1; sleep 1
+ctl pointer:10,400; sleep 0.8
+ctl "drag:$CA>$TE=into"; sleep 2
+ctl pointer:; sleep 0.3
+soon "dragging an app onto another makes them a set" 'has "together=TextEdit+Calculator"'
+soon "and brings them out" '[[ "$(front)" == "TextEdit" && "$(vis Calculator)" == "true" ]]'
+ctl "keepset:/System/Applications/TextEdit.app=VDSet"; sleep 1.5
+ok "a set can be kept in the dock by name" 'has "\"VDSet\""'
+ok "and its row is marked while the set is out" 'has "\[front\] *layout:[A-F0-9-]*  \"VDSet\""'
+SETROW="$(grep -o 'layout:[A-F0-9-]*  "VDSet"' "$DUMP" | head -1 | cut -d' ' -f1)"
+if [[ "$(defaults read dev.osama.verticaldock v2.back 2>/dev/null)" == "1" ]]; then
+    ctl "pick:$WASROW"; sleep 2.5
+    ctl "pick:$TE"; sleep 2.5
+    ctl back; sleep 2
+    soon "Back leaves the set for what was out before" '[[ "$(front)" == "$WAS" ]]'
+else
+    ctl "pick:$WASROW"; sleep 2
+fi
+soon "with the set away" '[[ "$(vis TextEdit)" == "false" && "$(vis Calculator)" == "false" ]]'
+X1="$(tex)"
+ctl "pick:$SETROW"; sleep 2.5
+soon "picking the set's row brings it back" '[[ "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]]'
+ok "with its windows where they were left" 'near "$(tex)" "$X1"'
+ctl "menu:$SETROW"; sleep 0.2
+ok "its menu can put the windows back in place" 'has "menu=Open|Put_Windows_Back_in_Place"'
+ctl "pick:$WASROW"; sleep 2
+ctl "add:$SETROW"; sleep 4
+soon "a layout opens even when Solo had hidden its apps" '[[ "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]]'
+ctl "remove:$SETROW"; sleep 0.4
+osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+for _ in 1 2 3 4 5 6; do pgrep -xq Calculator || break; sleep 0.5; done
+ctl "pick:$WASROW"; sleep 2
+ctl set:startSets=true; ctl "pick:$TE"; sleep 2
+soon "with the setting on, a pick starts the set's apps that aren't running" 'pgrep -xq Calculator'
+ctl set:startSets=false
 osascript -e 'quit app "Calculator"' >/dev/null 2>&1
 ctl "apart:/System/Applications/Calculator.app"; ctl set:solo=false; sleep 0.5
 

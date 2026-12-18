@@ -29,6 +29,8 @@ final class DockListView: NSView {
         var target: DropTarget
         var lineY: CGFloat?
         var into: Int?
+        /// Dropped on an app's row, not between rows: the two become a set.
+        var join = false
     }
     private var drag: (source: Int, drop: Drop?)?
     /// The row being pressed or dragged, by what it is: rows can change under a held button.
@@ -277,7 +279,7 @@ final class DockListView: NSView {
             for b in boxes {
                 let cell = NSRect(x: map.minX + max(0, min(1, b.minX)) * map.width, y: map.minY + max(0, min(1, b.minY)) * map.height,
                                   width: min(1, b.width) * map.width, height: min(1, b.height) * map.height).insetBy(dx: 0.8, dy: 0.8)
-                fill(cell.intersection(map), radius: 1.5, NSColor.secondaryLabelColor.withAlphaComponent(0.7))
+                fill(cell.intersection(map), radius: 1.5, row.mark == .front ? label : NSColor.secondaryLabelColor.withAlphaComponent(0.7))
             }
             var maxX = f.maxX - trailing
             if hints[row.id] == nil {
@@ -286,7 +288,8 @@ final class DockListView: NSView {
                 text(s, font: font, color: .tertiaryLabelColor, x: f.maxX - 14 - width(s, font: font), maxX: f.maxX - 12, midY: f.midY)
                 maxX = f.maxX - 14 - width(s, font: font) - 6
             }
-            text(name, font: .systemFont(ofSize: m.font), color: .labelColor, x: m.textX, maxX: maxX, midY: f.midY)
+            text(name, font: .systemFont(ofSize: m.font, weight: row.mark == .front ? .medium : .regular), color: .labelColor,
+                 x: m.textX, maxX: maxX, midY: f.midY)
 
         case .divider:
             fill(NSRect(x: m.pad, y: f.midY - 0.5, width: f.width - m.pad * 2, height: 1), radius: 0, label.withAlphaComponent(0.12))
@@ -373,10 +376,10 @@ final class DockListView: NSView {
         }
         let isApp: Bool
         if case .app = rows[pressed.index].kind { isApp = true } else { isApp = false }
-        var to: Drop? = drop(at: p, forApp: isApp)
+        var to: Drop? = drop(at: p, forApp: isApp, source: pressed.index)
         // An app that isn't in your list is only added by dropping it on the
         // list, not by a click that slid a little.
-        if case .app(_, _, nil) = rows[pressed.index].kind, let d = to, case .end = d.target, p.y > (d.lineY ?? 0) + 8 { to = nil }
+        if case .app(_, _, nil) = rows[pressed.index].kind, let d = to, !d.join, case .end = d.target, p.y > (d.lineY ?? 0) + 8 { to = nil }
         drag?.drop = to
         autoscroll(with: event)
         needsDisplay = true
@@ -392,7 +395,13 @@ final class DockListView: NSView {
             guard let drop = d.drop, d.source < rows.count, bounds.insetBy(dx: -30, dy: 0).contains(p) else { return }
             switch rows[d.source].kind {
             case .app(let ref, _, let entry):
-                if let entry { Store.shared.move(entry, to: drop.target) } else { Store.shared.pin(ref, at: drop.target) }
+                if drop.join {
+                    if let i = drop.into, i < rows.count { Store.shared.makeSet(ref, with: rows[i]) }
+                } else if let entry {
+                    Store.shared.move(entry, to: drop.target)
+                } else {
+                    Store.shared.pin(ref, at: drop.target)
+                }
             case .folder(let id, _, _, _), .divider(let id), .layout(let id, _, _):
                 Store.shared.move(id, to: drop.target)
             case .window(let w, _):
@@ -438,7 +447,13 @@ final class DockListView: NSView {
     /// Where something dragged to `p` would land in your list: above or below
     /// the row under it (upper or lower half), or into a folder when an app is
     /// held on its heading.
-    private func drop(at p: NSPoint, forApp: Bool) -> Drop {
+    private func drop(at p: NSPoint, forApp: Bool, source: Int? = nil) -> Drop {
+        // With Solo on, an app held on the middle of another app's row joins it as a set.
+        if let source, Settings.shared.solo, source < rows.count, case .app(let held, _, _) = rows[source].kind, held.isApp,
+           let i = index(at: p), i != source, case .app(let ref, _, _) = rows[i].kind, ref.isApp,
+           abs(p.y - frames[i].midY) < frames[i].height * 0.25 {
+            return Drop(target: .end, into: i, join: true)
+        }
         struct Block { var id: UUID; var index: Int; var top: CGFloat; var bottom: CGFloat; var isFolder: Bool }
         var blocks: [Block] = []
         for (i, row) in rows.enumerated() {

@@ -72,8 +72,13 @@ private struct SettingsView: View {
                 }
                 Toggle(isOn: $settings.solo) {
                     Text("Solo")
-                    Text("Picking something hides every other app. ⌥-click adds an app to what's out instead, and apps brought out together come back together.")
+                    Text("Picking something hides every other app. ⌥-click an app, or drag it onto another, and the two are a set: they come back together.")
                 }
+                Toggle(isOn: $settings.startSets) {
+                    Text("Start a set's apps that aren't running")
+                    Text("Picking one app of a set also opens the others.")
+                }
+                .disabled(!settings.solo)
             }
             Section("Arranging") {
                 Toggle(isOn: $settings.snap) {

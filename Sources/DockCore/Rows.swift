@@ -133,9 +133,12 @@ public struct ComposeOptions: Equatable, Sendable {
     public var launching: Set<String>
     /// What to say after an app's name about the apps it comes out with ("+ Mail"), by path.
     public var together: [String: String]
+    /// Solo is on: a layout whose windows are what's out is marked in front.
+    public var solo: Bool
 
     public init(showWindows: Bool = true, desktopCleared: Bool = false, needsAccess: Bool = false, back: String? = nil,
-                launching: Set<String> = [], together: [String: String] = [:]) {
+                launching: Set<String> = [], together: [String: String] = [:], solo: Bool = false) {
+        self.solo = solo
         self.launching = launching
         self.together = together
         self.showWindows = showWindows
@@ -176,7 +179,13 @@ public enum Compose {
                 pinned.insert(ref.path)
                 rows += appRows(ref, entry: e.id, folder: nil)
             } else if let layout = e.layout {
-                rows.append(Row(id: "layout:\(e.id)", kind: .layout(id: e.id, name: e.folderName ?? "Layout", boxes: layout.slots.map(\.box))))
+                // Under Solo a layout is a set with a name: it's "in front" while its apps are what's out.
+                let apps = Set(layout.slots.map(\.app.path)).map { running[$0] }
+                let out = options.solo && !apps.isEmpty && apps.allSatisfy { app in
+                    app.map { !$0.hidden && $0.windows.contains { !$0.minimized } } ?? false
+                } && apps.contains { $0?.pid == state.frontPid }
+                rows.append(Row(id: "layout:\(e.id)", kind: .layout(id: e.id, name: e.folderName ?? "Layout", boxes: layout.slots.map(\.box)),
+                                mark: out ? .front : .none))
             } else {
                 let apps = e.children.compactMap { c in c.app.map { (c.id, $0) } }
                 apps.forEach { pinned.insert($0.1.path) }

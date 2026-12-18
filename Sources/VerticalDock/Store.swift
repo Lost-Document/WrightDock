@@ -145,7 +145,8 @@ final class Store {
         let options = ComposeOptions(showWindows: Settings.shared.showWindows, desktopCleared: !desktopCleared.isEmpty,
                                      needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil,
                                      launching: Set(launching.keys),
-                                     together: Settings.shared.solo ? together.labels { AppRef(path: $0).name } : [:])
+                                     together: Settings.shared.solo ? together.labels { AppRef(path: $0).name } : [:],
+                                     solo: Settings.shared.solo)
         var newRows = Compose.rows(entries: entries, state: state, options: options)
         if pointerOnDock, !rows.isEmpty, Date().timeIntervalSince(lastInput) > 2.5,
            let held = Compose.holding(old: rows, new: newRows) {
@@ -219,6 +220,7 @@ final class Store {
         case .action(.trash, _):
             NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/.Trash"))
         case .layout(let id, _, _):
+            if Settings.shared.solo, !mods.option, bringBack(layout: id) { break }
             openLayout(id, solo: Settings.shared.solo && !mods.option)
         case .divider, .header:
             break
@@ -331,16 +333,27 @@ final class Store {
 
     // MARK: Back
 
+    /// Under Solo, Back goes to what was out before, not to another app of the set that's out now.
+    /// Worked out before the trail is asked, since it's asked while it changes.
+    private func outWithCurrent() -> (Trail.Stop) -> Bool {
+        guard Settings.shared.solo, let now = trail.current,
+              let a = state.apps.first(where: { $0.pid == now.pid })?.path else { return { _ in false } }
+        let with = Set(together.companions(of: a))
+        let pids = Set(state.apps.filter { with.contains($0.path) }.map(\.pid))
+        return { pids.contains($0.pid) }
+    }
+
     /// "Obsidian — Notes": where Back would go. Empty when there's nowhere yet.
     private var backTitle: String {
-        guard let stop = trail.target, let app = state.apps.first(where: { $0.pid == stop.pid }) else { return "" }
+        guard let stop = trail.target(skipping: outWithCurrent()), let app = state.apps.first(where: { $0.pid == stop.pid }) else { return "" }
         if app.windows.count > 1, let w = app.windows.first(where: { $0.id == stop.window }) { return "\(app.name) — \(w.title)" }
         return app.name
     }
 
     /// ⌥` or the Back row: to the window you were in before. Again flips back.
     func goBack() {
-        guard Settings.shared.back, let stop = trail.back(at: ProcessInfo.processInfo.systemUptime),
+        let skip = outWithCurrent()
+        guard Settings.shared.back, let stop = trail.back(at: ProcessInfo.processInfo.systemUptime, skipping: skip),
               let app = NSRunningApplication(processIdentifier: stop.pid) else { return }
         noteInput()
         wantSolo(app, Modifiers())
@@ -503,6 +516,46 @@ final class Store {
         }
     }
 
+    /// Under Solo a layout is a set with a name. While its apps are running
+    /// and still a set, picking it brings them back as you left them; nothing
+    /// is moved. False when it has to be opened as saved instead.
+    private func bringBack(layout id: UUID) -> Bool {
+        guard let layout = DockList.find(id, in: entries)?.layout, let first = layout.slots.first?.app.path else { return false }
+        let paths = Set(layout.slots.map(\.app.path))
+        // Running is all that can be asked: a hidden app's windows aren't listed.
+        let apps = paths.compactMap { p in state.apps.first { $0.path == p } }
+        guard apps.count == paths.count, paths.subtracting([first]).isSubset(of: together.companions(of: first)),
+              let lead = apps.first(where: { $0.path == first }), let app = NSRunningApplication(processIdentifier: lead.pid) else { return false }
+        wantSolo(app, Modifiers())
+        AX.actions.async {
+            AX.show(app: app)
+            DispatchQueue.main.async { Scanner.shared.request() }
+        }
+        return true
+    }
+
+    /// The layout's windows back where they were saved, whatever has moved since.
+    func arrange(layout id: UUID) { noteInput(); openLayout(id, solo: Settings.shared.solo) }
+
+    /// Keeps a set in the dock as a row with a name: its windows as they are now.
+    func keepSet(of path: String, named name: String) {
+        let paths = Set(together.companions(of: path) + [path])
+        Placer.capture(state, only: paths) { [self] layout in
+            guard !layout.slots.isEmpty else { onNotice?("None of the set's windows are out to keep"); return }
+            setEntries(DockList.inserting(.layout(name, layout), at: .end, in: entries))
+        }
+    }
+
+    /// An app dropped on another app's row: the two come out together from now on.
+    func makeSet(_ ref: AppRef, with row: Row) {
+        guard Settings.shared.solo, case .app(let target, _, _) = row.kind, target.path != ref.path else { return }
+        noteInput()
+        together.join(ref.path, with: target.path)
+        stage = target.path
+        onNotice?("\(ref.name) and \(target.name) come out together")
+        pick(row, Modifiers(showOnly: true))
+    }
+
     private func openLayout(_ id: UUID, solo: Bool) {
         guard let layout = DockList.find(id, in: entries)?.layout else { return }
         soloWaiting = nil
@@ -613,6 +666,17 @@ final class Store {
             } else if !other.isHidden {
                 hiddenByDock.insert(other.processIdentifier)
                 other.hide()
+            }
+        }
+        if Settings.shared.startSets {
+            // The set's apps that aren't running are started behind the pick.
+            let running = Set(NSWorkspace.shared.runningApplications.compactMap { path(of: $0) })
+            for p in with where !running.contains(p) && FileManager.default.fileExists(atPath: p) {
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = false
+                NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: p), configuration: config) { _, _ in
+                    DispatchQueue.main.async { Scanner.shared.request() }
+                }
             }
         }
         Scanner.shared.request()

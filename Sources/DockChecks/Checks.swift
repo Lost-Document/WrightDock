@@ -271,6 +271,40 @@ struct Sets {
     }
 }
 
+struct SetsAndBack {
+    func backSkipsTheAppsOutTogetherWithThisOne() {
+        var t = Trail()
+        let zen = Trail.Stop(pid: 1, window: 10), mail = Trail.Stop(pid: 2, window: 20), notes = Trail.Stop(pid: 3, window: 30)
+        t.note(notes, at: 0); t.note(zen, at: 2); t.note(mail, at: 4)
+        // Zen and Mail are out together: from Mail, Back is Notes, not Zen.
+        expect(t.target == zen)
+        expect(t.target(skipping: { $0.pid == 1 }) == notes)
+        expect(t.back(at: 6, skipping: { $0.pid == 1 }) == notes)
+        // And back again returns to the set, at the app you left it on.
+        expect(t.back(at: 8) == mail)
+    }
+
+    func aLayoutIsInFrontWhileItsAppsAreWhatsOut() {
+        let zenRef = AppRef(path: "/A/Zen.app"), mailRef = AppRef(path: "/A/Mail.app")
+        let layout = SavedLayout(slots: [.init(app: zenRef, box: Arrange.left), .init(app: mailRef, box: Arrange.right)])
+        let entries = [Entry.layout("Writing", layout)]
+        func mark(_ state: SystemState, solo: Bool = true) -> Mark? {
+            Compose.rows(entries: entries, state: state, options: ComposeOptions(solo: solo)).first { if case .layout = $0.kind { return true } else { return false } }?.mark
+        }
+        let w = { (id: UInt32, pid: Int32) in WindowInfo(id: id, pid: pid, title: "w", minimized: false) }
+        let both = SystemState(apps: [RunningApp(pid: 1, path: "/A/Zen.app", name: "Zen", windows: [w(10, 1)]),
+                                      RunningApp(pid: 2, path: "/A/Mail.app", name: "Mail", windows: [w(20, 2)])], frontPid: 1, frontWindow: 10)
+        expect(mark(both) == .front)
+        expect(mark(both, solo: false) == Mark.none)
+        var oneHidden = both
+        oneHidden.apps[1].hidden = true
+        expect(mark(oneHidden) == Mark.none)
+        var elsewhere = both
+        elsewhere.frontPid = 9
+        expect(mark(elsewhere) == Mark.none)
+    }
+}
+
 struct Searching {
     func matchesRankPrefixWordInitialsThenInside() {
         expect(Search.score("ma", in: "Mail") == 0)
@@ -471,6 +505,10 @@ func runAll() {
     Sets().anAppIsInOneSetAndASetNeedsTwo()
     current = "Sets.theRowSaysWhoItComesWith"
     Sets().theRowSaysWhoItComesWith()
+    current = "SetsAndBack.backSkipsTheAppsOutTogetherWithThisOne"
+    SetsAndBack().backSkipsTheAppsOutTogetherWithThisOne()
+    current = "SetsAndBack.aLayoutIsInFrontWhileItsAppsAreWhatsOut"
+    SetsAndBack().aLayoutIsInFrontWhileItsAppsAreWhatsOut()
     current = "Searching.matchesRankPrefixWordInitialsThenInside"
     Searching().matchesRankPrefixWordInitialsThenInside()
     current = "Searching.appsComeFirstRunningOnesAheadThenWindowsByTitle"
