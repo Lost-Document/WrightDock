@@ -6,10 +6,13 @@ final class DockPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// The dock's background: a solid sidebar with a hairline on its right.
+/// The dock's background: a solid sidebar with a hairline on its inner side.
 /// Solid, so the macOS Dock holding the strip's space underneath never shows.
 private final class RootView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The dock is on the screen's right edge, so the hairline is on its left.
+    var onRight = false { didSet { if onRight != oldValue { needsDisplay = true } } }
 
     /// See-through: the desktop shows faintly through, like a Finder sidebar.
     var translucent = false {
@@ -35,7 +38,7 @@ private final class RootView: NSView {
             bounds.fill()
         }
         NSColor.separatorColor.setFill()
-        NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
+        NSRect(x: onRight ? 0 : bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
     }
 }
 
@@ -211,6 +214,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func settingsChanged() {
         if alwaysOpen { expanded = true; Scanner.shared.setInterval(1) } else if !isPointerInside, !panel.isKeyWindow, !switching { expanded = false }
+        root.onRight = onRight
         if root.translucent != settings.translucent {
             root.translucent = settings.translucent
             panel.isOpaque = !settings.translucent
@@ -228,14 +232,18 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var openFrame: NSRect {
         guard let s = screen else { return .zero }
         let v = s.visibleFrame
-        return NSRect(x: s.frame.minX, y: v.minY, width: settings.metrics.fullWidth, height: v.height)
+        let width = settings.metrics.fullWidth
+        return NSRect(x: onRight ? s.frame.maxX - width : s.frame.minX, y: v.minY, width: width, height: v.height)
     }
+
+    private var onRight: Bool { settings.edge == .right }
 
     /// The strip's frame, or nil when a closed dock isn't on screen at all.
     private var closedFrame: NSRect? {
         guard settings.mode == .strip, !inFullScreen else { return nil }
         var f = openFrame
         f.size.width = settings.metrics.stripWidth
+        if onRight { f.origin.x = openFrame.maxX - f.width }
         return f
     }
 
@@ -245,7 +253,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let strip = closedFrame { return strip.insetBy(dx: -4, dy: 0) }
         // Hidden: the screen's very edge.
         let f = openFrame
-        return NSRect(x: f.minX - 4, y: f.minY, width: 5, height: f.height)
+        return NSRect(x: onRight ? f.maxX - 1 : f.minX - 4, y: f.minY, width: 5, height: f.height)
     }
 
     /// Set from Terminal (`--ctl pointer:x,y`) to check opening and closing without moving the real pointer.
@@ -538,7 +546,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let width = min(notice.frame.width, 520)
         notice.frame = NSRect(x: 12, y: 8, width: width, height: notice.frame.height)
         let dockWidth = expanded ? openFrame.width : (closedFrame?.width ?? 0)
-        noticePanel.setFrame(NSRect(x: openFrame.minX + dockWidth + 10, y: openFrame.minY + 12, width: width + 24, height: notice.frame.height + 16),
+        let noticeX = onRight ? openFrame.maxX - dockWidth - 10 - (width + 24) : openFrame.minX + dockWidth + 10
+        noticePanel.setFrame(NSRect(x: noticeX, y: openFrame.minY + 12, width: width + 24, height: notice.frame.height + 16),
                              display: true)
         noticePanel.orderFrontRegardless()
         noticeWork?.cancel()
@@ -578,6 +587,11 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 add("New Window") { [store] in if let row { store.pick(row, Store.Modifiers(command: true)) } }
                 add("Hide") { [store] in store.hide(pid: pid) }
                 add("Quit") { [store] in store.quit(pid: pid) }
+                // Hold ⌥ with the menu open and Quit becomes Force Quit.
+                let force = ActionItem("Force Quit") { [store] in store.forceQuit(pid: pid) }
+                force.keyEquivalentModifierMask = .option
+                force.isAlternate = true
+                menu.addItem(force)
             }
             menu.addItem(.separator())
             if let entry {
@@ -658,6 +672,9 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         more.submenu = places
         menu.addItem(more)
+        if NSScreen.screens.count > 1 {
+            menu.addItem(ActionItem("Move to Other Display") { [store] in store.moveToNextDisplay(w) })
+        }
         let others = store.otherWindows(than: w)
         guard !others.isEmpty else { return }
         let side = NSMenuItem(title: "Side by Side with", action: nil, keyEquivalent: "")
@@ -694,7 +711,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                    "frame=\(panel.frame) open=\(openFrame) screen=\(screen?.frame ?? .zero) visible=\(screen?.visibleFrame ?? .zero)",
                    "access=\(AX.trusted) dockChanged=\(SystemDock.shared.isChanged) holdsSpace=\(SystemDock.shared.holdsSpace)",
                    "query=\"\(store.query)\" selection=\(store.selection.map(String.init) ?? "-") apps=\(store.state.apps.count) front=\(store.state.frontPid ?? 0)/\(store.state.frontWindow ?? 0)"]
-        out.append("snap=\(Snapper.shared.describe) gap=\(settings.gap.rawValue) width=\(Int(settings.metrics.fullWidth)) row=\(Int(settings.metrics.row)) translucent=\(settings.translucent)")
+        out.append("snap=\(Snapper.shared.describe) gap=\(settings.gap.rawValue) width=\(Int(settings.metrics.fullWidth)) row=\(Int(settings.metrics.row)) translucent=\(settings.translucent) edge=\(settings.edge.rawValue)")
         if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
             let hint = store.hints[row.id].map { String($0) } ?? " "
@@ -803,6 +820,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "switcher": settings.switcher = SwitcherKey(rawValue: kv[1]) ?? .off
             case "arrangeKeys": settings.arrangeKeys = kv[1] == "true"
             case "snap": settings.snap = kv[1] == "true"
+            case "edge": settings.edge = DockEdge(rawValue: kv[1]) ?? .left
             case "gap": settings.gap = Gap(rawValue: kv[1]) ?? .none
             case "density": settings.density = Density(rawValue: kv[1]) ?? .regular
             case "width": settings.width = DockWidth(rawValue: kv[1]) ?? .regular

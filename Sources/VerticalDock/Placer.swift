@@ -17,10 +17,20 @@ enum Placer {
         return CGRect(x: v.minX, y: screen.frame.maxY - v.maxY, width: v.width, height: v.height)
     }
 
+    /// Every display's usable area, the main display's first. Main thread.
+    static func usableAreas() -> [CGRect] {
+        guard let top = NSScreen.screens.first?.frame.maxY else { return [] }
+        return NSScreen.screens.map { s in
+            let v = s.visibleFrame
+            return CGRect(x: v.minX, y: top - v.maxY, width: v.width, height: v.height)
+        }
+    }
+
     /// Puts each window in its part of the screen and brings them forward,
     /// the first one in front.
-    static func tile(_ windows: [(WindowInfo, CGRect)], then done: @escaping () -> Void = {}) {
-        let area = usableArea()
+    /// On the display the first window is on, unless `area` says where.
+    static func tile(_ windows: [(WindowInfo, CGRect)], in area: CGRect? = nil, then done: @escaping () -> Void = {}) {
+        let areas = usableAreas()
         let gap = Settings.shared.gap.points
         AX.actions.async {
             for (w, _) in windows {
@@ -29,6 +39,7 @@ enum Placer {
                 AX.waitUntilOut(e)
             }
             NSRunningApplication(processIdentifier: windows.first?.0.pid ?? 0)?.unhide()
+            let area = area ?? Arrange.home(of: windows.first.flatMap { AX.frame(of: $0.0) }, among: areas)
             AX.place(windows.compactMap { w, box in AX.element(for: w).map { (w.pid, $0, Arrange.frame(of: box, in: area, gap: gap)) } })
             for (w, _) in windows.reversed() { AX.show(w) }
             DispatchQueue.main.async(execute: done)

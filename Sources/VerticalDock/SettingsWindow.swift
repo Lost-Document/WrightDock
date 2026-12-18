@@ -30,6 +30,10 @@ private struct SettingsView: View {
                 Picker("When not in use", selection: $settings.mode) {
                     ForEach(DockMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+                Picker("Screen edge", selection: $settings.edge) {
+                    ForEach(DockEdge.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
             }
             Section("Look") {
                 Picker("Text size", selection: $settings.textSize) {
@@ -51,6 +55,9 @@ private struct SettingsView: View {
                 LabeledContent("Pick a row by its letter", value: "⌥Space, then ⌥ + letter")
                 LabeledContent("Move, pick, leave", value: "↑ ↓  Return  Esc")
                 LabeledContent("New window of an app", value: "⌘-click")
+                LabeledContent("Close a window", value: "Middle-click")
+                LabeledContent("Force quit", value: "Right-click, then hold ⌥")
+                LabeledContent("Two windows side by side", value: "Drag one onto the other")
                 LabeledContent("Arrange windows", value: "Right-click a window or the dock")
             }
             }

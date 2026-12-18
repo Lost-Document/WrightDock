@@ -227,6 +227,18 @@ struct Editing {
     }
 }
 
+struct Displays {
+    func aWindowBelongsToTheDisplayItOverlapsMost() {
+        let main = CGRect(x: 0, y: 25, width: 1440, height: 875)
+        let side = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
+        expect(Arrange.home(of: CGRect(x: 100, y: 100, width: 800, height: 600), among: [main, side]) == main)
+        expect(Arrange.home(of: CGRect(x: 1300, y: 100, width: 800, height: 600), among: [main, side]) == side)
+        expect(Arrange.home(of: CGRect(x: 5000, y: 100, width: 800, height: 600), among: [main, side]) == side)
+        expect(Arrange.home(of: nil, among: [main, side]) == main)
+        expect(Arrange.home(of: nil, among: []) == .zero)
+    }
+}
+
 struct Searching {
     func matchesRankPrefixWordInitialsThenInside() {
         expect(Search.score("ma", in: "Mail") == 0)
@@ -419,6 +431,8 @@ func runAll() {
     Editing().removingAndFinding()
     current = "Editing.theFileSurvivesARoundTripAndMissingFields"
     try! Editing().theFileSurvivesARoundTripAndMissingFields()
+    current = "Displays.aWindowBelongsToTheDisplayItOverlapsMost"
+    Displays().aWindowBelongsToTheDisplayItOverlapsMost()
     current = "Searching.matchesRankPrefixWordInitialsThenInside"
     Searching().matchesRankPrefixWordInitialsThenInside()
     current = "Searching.appsComeFirstRunningOnesAheadThenWindowsByTitle"

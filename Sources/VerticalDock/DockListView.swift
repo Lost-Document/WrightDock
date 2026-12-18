@@ -360,6 +360,17 @@ final class DockListView: NSView {
                   isDraggable(rows[pressed.index]) else { return }
             drag = (pressed.index, nil)
         }
+        if case .window(let w, _) = rows[pressed.index].kind {
+            // A window is dragged onto another window, to sit beside it.
+            if let i = index(at: p), let other = Self.window(of: rows[i]), other.id != w.id {
+                drag?.drop = Drop(target: .end, into: i)
+            } else {
+                drag?.drop = nil
+            }
+            autoscroll(with: event)
+            needsDisplay = true
+            return
+        }
         let isApp: Bool
         if case .app = rows[pressed.index].kind { isApp = true } else { isApp = false }
         var to: Drop? = drop(at: p, forApp: isApp)
@@ -384,6 +395,11 @@ final class DockListView: NSView {
                 if let entry { Store.shared.move(entry, to: drop.target) } else { Store.shared.pin(ref, at: drop.target) }
             case .folder(let id, _, _, _), .divider(let id), .layout(let id, _, _):
                 Store.shared.move(id, to: drop.target)
+            case .window(let w, _):
+                // The one it's dropped on keeps the left; the dragged one takes the right.
+                if let i = drop.into, i < rows.count, let other = Self.window(of: rows[i]), other.id != w.id {
+                    Store.shared.sideBySide(left: other, right: w)
+                }
             default: break
             }
             return
@@ -391,6 +407,19 @@ final class DockListView: NSView {
         guard let pressed, pressed.index < rows.count, index(at: p) == pressed.index,
               part(at: p, row: pressed.index) == pressed.part else { return }
         controller?.clicked(rows[pressed.index], part: pressed.part, event: event)
+    }
+
+    /// The window a row stands for: a window's own row, or an app with just one.
+    private static func window(of row: Row) -> WindowInfo? {
+        if case .window(let w, _) = row.kind { return w }
+        return row.soleWindow
+    }
+
+    /// Middle-click closes the window, like a browser tab.
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2, let i = index(at: convert(event.locationInWindow, from: nil)),
+              let w = Self.window(of: rows[i]) else { return }
+        Store.shared.close(w)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -401,7 +430,7 @@ final class DockListView: NSView {
     private func isDraggable(_ row: Row) -> Bool {
         guard Store.shared.query.isEmpty, !Store.shared.isSwitching else { return false }
         switch row.kind {
-        case .app, .folder, .divider, .layout: return true
+        case .app, .folder, .divider, .layout, .window: return true
         default: return false
         }
     }

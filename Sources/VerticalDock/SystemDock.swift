@@ -32,6 +32,7 @@ final class SystemDock {
     var restoreCommand: String { "sh " + restoreScript.path.replacingOccurrences(of: " ", with: "\\ ") }
 
     private(set) var appliedStyle: Style?
+    private var appliedEdge: DockEdge?
     private var tilesizeOverride: Double?
     private var watchdog: Process?
     private var widthTimer: Timer?
@@ -59,7 +60,7 @@ final class SystemDock {
     /// Brings the Dock in line with the settings. Does nothing if it already is.
     func sync() {
         if Settings.shared.hideSystemDock {
-            if wantedStyle != appliedStyle || !isChanged { apply(wantedStyle) }
+            if wantedStyle != appliedStyle || appliedEdge != Settings.shared.edge || !isChanged { apply(wantedStyle) }
         } else if isChanged {
             restore()
         }
@@ -69,7 +70,7 @@ final class SystemDock {
         switch style {
         case .placeholder(let width):
             return [
-                ("orientation", "left" as CFString),
+                ("orientation", Settings.shared.edge.rawValue as CFString),
                 ("autohide", false as CFBoolean),
                 ("no-bouncing", true as CFBoolean),
                 ("launchanim", false as CFBoolean),
@@ -79,7 +80,7 @@ final class SystemDock {
         case .hidden:
             return [
                 // Same edge as Vertical Dock, so windows minimize toward it.
-                ("orientation", "left" as CFString),
+                ("orientation", Settings.shared.edge.rawValue as CFString),
                 ("autohide", true as CFBoolean),
                 ("autohide-delay", 1_000_000.0 as CFNumber), // about 11 days
                 ("autohide-time-modifier", 0.0 as CFNumber),
@@ -106,6 +107,7 @@ final class SystemDock {
         restartDock()
         startWatchdog()
         appliedStyle = style
+        appliedEdge = Settings.shared.edge
         NotificationCenter.default.post(name: Self.changed, object: nil)
         widthTimer?.invalidate()
         widthTimer = nil
@@ -123,7 +125,7 @@ final class SystemDock {
             widthTimer = nil
             return
         }
-        let kept = screen.visibleFrame.minX - screen.frame.minX
+        let kept = Settings.shared.edge == .right ? screen.frame.maxX - screen.visibleFrame.maxX : screen.visibleFrame.minX - screen.frame.minX
         guard abs(kept - width) > 1 else {
             misses = 0
             widthTimer?.invalidate() // It holds; nothing more to check.

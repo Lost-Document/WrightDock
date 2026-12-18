@@ -117,6 +117,8 @@ frozen app can't freeze the dock.
 
 - L1. Text size, row spacing (Compact, Regular, Roomy) and the open dock's
   width (Narrow, Regular, Wide) are separate settings.
+- L0. **Screen edge**, Left or Right. The macOS Dock, when it's held aside,
+  moves to the same edge, so the strip's space is kept there.
 - L2. **See-through background**, off to begin with: the desktop shows
   faintly through the dock, like a Finder sidebar.
 
@@ -171,7 +173,9 @@ frozen app can't freeze the dock.
   dropped on an app's row open in that app, as on the macOS Dock.
 - 8d. Right-click: Show/Open, New Window, Hide, Quit, Keep in Dock / Remove
   from Dock, Move Out of Folder, Show in Finder, New Folder, Add Divider,
-  Rename.
+  Rename. Holding ⌥ with the menu open turns Quit into Force Quit.
+- 8d½. A middle-click on a window's row (or on an app with one window)
+  closes that window.
 - 8e. Folders are one level deep. Removing a folder keeps its apps.
 
 ### 8½. Arranging windows
@@ -199,6 +203,13 @@ Only ever because you asked. The dock never watches where windows are.
 - W1d. **Gap**, a setting (None, Small, Large): space left around windows
   the dock arranges, one gap between two side by side. Saved layouts keep
   the places they were saved with.
+- W1e. Dragging a window's row onto another window's row (or onto an app
+  with one window) puts the two side by side: the one dropped on keeps the
+  left, the dragged one takes the right.
+- W1f. A window is arranged on the display it's on. With a second display
+  attached, the menu also has **Move to Other Display**, which keeps the
+  window's place and share of the screen. Snapping by dragging and saved
+  layouts are for the main display.
 - W2. **Save Windows as Layout…** (right-click anywhere in the dock) saves
   the windows that are out right now, as fractions of the usable screen. The
   layout is a row in your list: drag it, rename it, remove it, give it a letter.
@@ -268,4 +279,4 @@ Only ever because you asked. The dock never watches where windows are.
 | Later, Make space | A minimized window is already a row under its app, which is most of what Later was. Add only if missed. |
 | Pinned apps per desktop | One list. |
 | Fit-height floating card | The dock is a full-height sidebar, so the strip can cover the macOS Dock holding its space. |
-| More than one display | The dock is on the main display's left edge. |
+| A dock on each display | The dock is on the main display only. |

@@ -442,9 +442,11 @@ final class Store {
             tileFront(Arrange.next(side, from: nil))
             return
         }
-        let area = Placer.usableArea()
+        let areas = Placer.usableAreas()
         AX.actions.async {
-            let now = AX.frame(of: w).map { Arrange.fraction(of: $0, in: area) }
+            let frame = AX.frame(of: w)
+            let area = Arrange.home(of: frame, among: areas)
+            let now = frame.map { Arrange.fraction(of: $0, in: area) }
             DispatchQueue.main.async { self.tile(w, Arrange.next(side, from: now)) }
         }
     }
@@ -452,6 +454,21 @@ final class Store {
     func sideBySide(left: WindowInfo, right: WindowInfo) {
         noteInput()
         Placer.tile([(right, Arrange.right), (left, Arrange.left)]) { Scanner.shared.request() }
+    }
+
+    /// To the next display, keeping its place and share of the screen.
+    func moveToNextDisplay(_ w: WindowInfo) {
+        noteInput()
+        let areas = Placer.usableAreas()
+        guard areas.count > 1 else { return }
+        AX.actions.async {
+            guard let e = AX.element(for: w), let frame = AX.frame(of: w) else { return }
+            let from = Arrange.home(of: frame, among: areas)
+            let to = areas[((areas.firstIndex(of: from) ?? 0) + 1) % areas.count]
+            AX.place([(w.pid, e, Arrange.frame(of: Arrange.fraction(of: frame, in: from), in: to))])
+            AX.show(w)
+            DispatchQueue.main.async { Scanner.shared.request() }
+        }
     }
 
     /// Every other window on this desktop, for "Side by Side with".
@@ -573,6 +590,7 @@ final class Store {
 
     func hide(pid: pid_t) { noteInput(); NSRunningApplication(processIdentifier: pid)?.hide() }
     func quit(pid: pid_t) { noteInput(); NSRunningApplication(processIdentifier: pid)?.terminate() }
+    func forceQuit(pid: pid_t) { noteInput(); NSRunningApplication(processIdentifier: pid)?.forceTerminate() }
 
     // MARK: Editing the list
 

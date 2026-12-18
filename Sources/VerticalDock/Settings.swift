@@ -15,6 +15,12 @@ enum DockMode: String, CaseIterable {
     }
 }
 
+enum DockEdge: String, CaseIterable {
+    case left, right
+
+    var label: String { self == .left ? "Left" : "Right" }
+}
+
 enum SwitcherKey: String, CaseIterable {
     case off, option, command
 
@@ -88,6 +94,7 @@ final class Settings: ObservableObject {
     private let defaults = UserDefaults.standard
 
     @Published var mode: DockMode { didSet { save("mode", mode.rawValue) } }
+    @Published var edge: DockEdge { didSet { save("edge", edge.rawValue) } }
     @Published var textSize: TextSize { didSet { save("textSize", textSize.rawValue) } }
     @Published var showWindows: Bool { didSet { save("showWindows", showWindows) } }
     @Published var clickAgainPutsAway: Bool { didSet { save("clickAgainPutsAway", clickAgainPutsAway) } }
@@ -119,6 +126,7 @@ final class Settings: ObservableObject {
             "v2.snap": true,
         ])
         mode = DockMode(rawValue: d.string(forKey: "v2.mode") ?? "") ?? .strip
+        edge = DockEdge(rawValue: d.string(forKey: "v2.edge") ?? "") ?? .left
         textSize = TextSize(rawValue: d.string(forKey: "v2.textSize") ?? "") ?? .regular
         showWindows = d.bool(forKey: "v2.showWindows")
         clickAgainPutsAway = d.bool(forKey: "v2.clickAgainPutsAway")

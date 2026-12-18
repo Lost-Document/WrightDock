@@ -40,6 +40,7 @@ GAP="$(defaults read dev.osama.verticaldock v2.gap 2>/dev/null || echo none)"
 SNAP="$(defaults read dev.osama.verticaldock v2.snap 2>/dev/null || echo 1)"
 WIDTH="$(defaults read dev.osama.verticaldock v2.width 2>/dev/null || echo regular)"
 DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo regular)"
+EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo left)"
 WAS="$(front)"
 
 cleanup() {
@@ -48,7 +49,7 @@ cleanup() {
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
     [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
     [[ "$SNAP" == "1" ]] && ctl set:snap=true || ctl set:snap=false
-    ctl "set:gap=$GAP"; ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"
+    ctl "set:gap=$GAP"; ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"; ctl "set:edge=$EDGE"
     [[ -n "$WAS" ]] && osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1
     sleep 0.3
     defaults delete dev.osama.verticaldock v2.debug >/dev/null 2>&1
@@ -143,6 +144,14 @@ W0="$(field width)"; R0="$(field row)"
 ctl set:width=wide; ctl set:density=compact; sleep 0.4
 ok "Wide and Compact change the dock's sizes" '(( $(field width) > W0 || $(field row) < R0 ))'
 ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"; sleep 0.3
+# The other screen edge. The macOS Dock restarts twice here, to hold the strip's space there and back.
+OTHER=right; [[ "$EDGE" == "right" ]] && OTHER=left
+dockx() { dump; grep -o '^frame=([0-9.]*' "$DUMP" | head -1 | sed -E 's/frame=\(//' | cut -d. -f1; }
+X0="$(dockx)"
+ctl "set:edge=$OTHER"; sleep 3
+ok "the other screen edge moves the dock there" '[[ "$(field edge)" == "$OTHER" && "$(dockx)" != "$X0" ]]'
+ctl "set:edge=$EDGE"; sleep 3
+ok "and back" '[[ "$(dockx)" == "$X0" ]]'
 
 echo "Layouts"
 ctl savelayout:VDSmoke; sleep 1
@@ -167,10 +176,32 @@ ctl "menu:$SECOND"; sleep 0.2
 ok "a layout's menu offers Open, Update, Rename and Remove" 'has "menu=Open.*Update.*Rename.*Remove"'
 ctl "menu:$TE"; sleep 0.2
 ok "an app's menu offers the halves and saving a layout" 'has "menu=.*Left_Half.*Right_Half.*Save_Windows_as_Layout"'
+ok "and Quit, with Force Quit behind it" 'has "menu=.*|Quit|Force_Quit|"'
 ctl close; sleep 0.4
 ctl "remove:$SECOND"; sleep 0.4
 ctl "remove:$LAYOUT"; sleep 0.5
 ok "removing the layouts removes their rows" '! has "\"VDSmoke"'
+
+echo "Side by side by dragging"
+echo second > "$WORK/vd-smoke2.txt"
+open -a TextEdit "$WORK/vd-smoke2.txt"
+wins() { dump; grep 'win:[0-9]*  "vd-smoke' "$DUMP" | grep -o 'win:[0-9]*' | tr '\n' ' '; }
+for _ in 1 2 3 4 5 6; do sleep 0.5; [[ "$(wins | wc -w)" -ge 2 ]] && break; done
+# With "Prefer tabs: Always" the second document opens as a tab: give it its own window.
+if [[ "$(wins | wc -w)" -lt 2 ]]; then
+    osascript -e 'tell application "System Events" to tell process "TextEdit" to click menu item "Move Tab to New Window" of menu "Window" of menu bar 1' >/dev/null 2>&1
+    for _ in 1 2 3 4 5 6 7 8; do sleep 0.5; [[ "$(wins | wc -w)" -ge 2 ]] && break; done
+fi
+read -r WIN1 WIN2 <<< "$(wins)"
+ok "a second window gives each its own row" '[[ -n "$WIN1" && -n "$WIN2" ]]'
+ctl open; sleep 0.5
+ctl "drag:$WIN1>$WIN2=into"; sleep 2
+xs() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get position of every window' 2>/dev/null | tr -d ' ' | awk -F, '{print $1" "$3}'; }
+read -r XA XB <<< "$(xs)"
+ok "dragging one window onto another puts them side by side" '{ near "$XA" "$AREA_X" && near "$XB" "$((AREA_X + HALF))"; } || { near "$XB" "$AREA_X" && near "$XA" "$((AREA_X + HALF))"; }'
+ctl close; sleep 0.3
+osascript -e 'tell application "TextEdit" to close (every window whose name contains "vd-smoke2") saving no' >/dev/null 2>&1
+for _ in 1 2 3 4 5 6; do sleep 0.5; [[ "$(wins | wc -w)" -lt 2 ]] && break; done
 
 echo "Switcher"
 ctl switch; sleep 0.4

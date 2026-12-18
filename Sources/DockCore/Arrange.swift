@@ -77,6 +77,17 @@ public enum Arrange {
         return CGRect(x: f.minX + l, y: f.minY + t, width: max(50, f.width - l - r), height: max(50, f.height - t - b)).integral
     }
 
+    /// Which display a window is on: the area it overlaps most, or the
+    /// nearest one if it overlaps none. The first area when nothing is known.
+    public static func home(of frame: CGRect?, among areas: [CGRect]) -> CGRect {
+        guard let first = areas.first else { return .zero }
+        guard let frame else { return first }
+        func overlap(_ a: CGRect) -> CGFloat { let i = a.intersection(frame); return i.isNull ? 0 : i.width * i.height }
+        if let best = areas.max(by: { overlap($0) < overlap($1) }), overlap(best) > 0 { return best }
+        func distance(_ a: CGRect) -> CGFloat { hypot(a.midX - frame.midX, a.midY - frame.midY) }
+        return areas.min(by: { distance($0) < distance($1) }) ?? first
+    }
+
     /// Where a window let go at the pointer would snap: at the left or right
     /// edge of the screen, that half; near a corner, that quarter; at the
     /// top, the whole screen. Nil anywhere else. Top left origin.
