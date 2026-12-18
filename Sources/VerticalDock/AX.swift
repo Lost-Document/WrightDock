@@ -102,17 +102,24 @@ enum AX {
                 // Tabs are windows of their own to the window server. Hidden
                 // while their window shows, they all turn up once it's
                 // minimized: only one stands for the stack.
+                // Two separate windows can also share a frame (both filling the
+                // screen), so it only counts as a tab if it has a tab bar.
                 if minimized, let f = frame(w) {
-                    if out.contains(where: { $0.0.minimized && frames[$0.0.id] == f }) { continue }
+                    if out.contains(where: { $0.0.minimized && frames[$0.0.id] == f }), hasTabs(w) { continue }
                     frames[id] = f
                 }
             }
-            let id = known ?? (CGWindowID(UInt32.max) - CGWindowID(i))
+            // A stand-in id when macOS won't give one: different for every app.
+            let id = known ?? (CGWindowID(UInt32.max) - CGWindowID(UInt32(truncatingIfNeeded: pid) & 0xFFFF) * 64 - CGWindowID(i % 64))
             let title = Titles.clean(string(w, kAXTitleAttribute as String) ?? "", appName: appName, user: user)
             out.append((WindowInfo(id: id, pid: pid, title: title, minimized: minimized), w))
         }
         let told = Titles.tellingApart(out.map(\.0))
         return zip(told, out).map { ($0, $1.1) }
+    }
+
+    private static func hasTabs(_ w: AXUIElement) -> Bool {
+        children(w).contains { string($0, kAXRoleAttribute as String) == "AXTabGroup" }
     }
 
     /// The window the app has in front.
@@ -139,7 +146,10 @@ enum AX {
         lock.lock()
         let cached = known[window.id]
         lock.unlock()
-        if let cached { return cached }
+        if let cached {
+            var owner: pid_t = 0
+            if AXUIElementGetPid(cached, &owner) == .success, owner == window.pid { return cached }
+        }
         return windowList(window.pid).first { windowID($0) == window.id }
     }
 

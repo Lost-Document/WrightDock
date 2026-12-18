@@ -31,6 +31,8 @@ final class DockListView: NSView {
         var into: Int?
     }
     private var drag: (source: Int, drop: Drop?)?
+    /// The row being pressed or dragged, by what it is: rows can change under a held button.
+    private var heldID: String?
     private var fileDrop: Drop?
     var isDragging: Bool { drag != nil }
 
@@ -67,7 +69,11 @@ final class DockListView: NSView {
             return NSRect(x: 0, y: y, width: metrics.fullWidth, height: h)
         }
         contentHeight = y + 6
-        if let d = drag, d.source >= rows.count { drag = nil }
+        if let id = heldID {
+            let now = rows.firstIndex { $0.id == id }
+            if drag != nil { if let now { drag?.source = now } else { drag = nil } }
+            if let now, let p = pressed { pressed = (now, p.part, p.point) } else { pressed = nil }
+        }
         refreshHover()
         needsDisplay = true
     }
@@ -284,6 +290,7 @@ final class DockListView: NSView {
             case .bringBack: name = "macwindow.on.rectangle"
             case .allowAccess: name = "exclamationmark.triangle.fill"
             case .back: name = "arrow.uturn.backward"
+            case .trash: name = "trash"
             }
             let faint = row.mark == .away
             let tint: NSColor = action == .allowAccess ? .systemOrange : (faint ? .tertiaryLabelColor : .secondaryLabelColor)
@@ -325,8 +332,9 @@ final class DockListView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        guard let i = index(at: p) else { pressed = nil; return }
+        guard let i = index(at: p) else { pressed = nil; heldID = nil; return }
         pressed = (i, part(at: p, row: i), p)
+        heldID = rows[i].id
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -345,7 +353,7 @@ final class DockListView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { pressed = nil }
+        defer { pressed = nil; heldID = nil }
         let p = convert(event.locationInWindow, from: nil)
         if let d = drag {
             drag = nil
@@ -414,22 +422,54 @@ final class DockListView: NSView {
 
     // MARK: Apps dragged in from Finder
 
-    private func appPaths(_ info: NSDraggingInfo) -> [String] {
+    private func paths(_ info: NSDraggingInfo) -> [String] {
         let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return urls.map(\.path).filter { $0.hasSuffix(".app") }
+        return urls.map(\.path)
+    }
+
+    /// What dropping these files here would do: onto the Trash row, to the
+    /// Trash; documents onto an app's row, open in that app; apps anywhere in
+    /// your list, kept in the dock at that place.
+    private enum FileDrop {
+        case trash(row: Int)
+        case open(AppRef, row: Int)
+        case pin(Drop)
+    }
+
+    private func whatDrop(_ info: NSDraggingInfo) -> FileDrop? {
+        let files = paths(info)
+        guard !files.isEmpty else { return nil }
+        let p = convert(info.draggingLocation, from: nil)
+        let allApps = files.allSatisfy { $0.hasSuffix(".app") }
+        if let i = index(at: p) {
+            if case .action(.trash, _) = rows[i].kind { return .trash(row: i) }
+            if !allApps, case .app(let ref, _, _) = rows[i].kind { return .open(ref, row: i) }
+        }
+        return allApps ? .pin(drop(at: p, forApp: true)) : nil
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !appPaths(sender).isEmpty else { return [] }
+        guard !paths(sender).isEmpty else { return [] }
         controller?.fileDragEntered()
         return draggingUpdated(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !appPaths(sender).isEmpty else { return [] }
-        fileDrop = drop(at: convert(sender.draggingLocation, from: nil), forApp: true)
         needsDisplay = true
-        return .copy
+        switch whatDrop(sender) {
+        case .trash(let row):
+            fileDrop = Drop(target: .end, into: row)
+            return .move
+        case .open(_, let row):
+            fileDrop = Drop(target: .end, into: row)
+            return .generic
+        case .pin(let drop):
+            fileDrop = drop
+            return .copy
+        case nil:
+            fileDrop = nil
+            return []
+        }
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -438,12 +478,16 @@ final class DockListView: NSView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let paths = appPaths(sender)
-        let target = fileDrop?.target ?? .end
+        let files = paths(sender)
+        let what = whatDrop(sender)
         fileDrop = nil
         needsDisplay = true
-        guard !paths.isEmpty else { return false }
-        Store.shared.add(paths: paths, at: target)
+        switch what {
+        case .trash: Store.shared.trash(files)
+        case .open(let ref, _): Store.shared.open(files, with: ref)
+        case .pin(let drop): Store.shared.add(paths: files, at: drop.target)
+        case nil: return false
+        }
         return true
     }
 }

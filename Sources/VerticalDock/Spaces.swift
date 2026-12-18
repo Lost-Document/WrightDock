@@ -105,21 +105,32 @@ enum Spaces {
         }
         let cid = connection()
         let here = active(cid)
-        var seen = lastSeenSpace
+        var seen: [CGWindowID: UInt64] = [:]
         let found = realWindows(screenWindows(onScreenOnly: false)).filter { w in
             let ids = [NSNumber(value: w.id)] as CFArray
             let spaces = (spacesFor(cid, 7, ids)?.takeRetainedValue() as? [NSNumber]) ?? [] // 7: every kind of Space
             if let first = spaces.first { seen[w.id] = spaces.contains { $0.uint64Value == here } ? here : first.uint64Value }
             return spaces.contains { $0.uint64Value == here }
         }
-        lastSeenSpace = seen
+        seenLock.lock()
+        stored.merge(seen) { _, new in new }
+        seenLock.unlock()
         return found
     }
 
     /// The Space each window was last seen on. A minimized window belongs to
     /// no Space as far as the window server says, so this is how it stays
     /// listed on the desktop it was minimized from. In memory only.
-    private(set) static var lastSeenSpace: [CGWindowID: UInt64] = [:]
+    /// Read and written from more than one queue (the scanner's, and a layout
+    /// being opened), so it's behind a lock.
+    static var lastSeenSpace: [CGWindowID: UInt64] {
+        seenLock.lock()
+        defer { seenLock.unlock() }
+        return stored
+    }
+
+    private static let seenLock = NSLock()
+    private static var stored: [CGWindowID: UInt64] = [:]
 
     /// The Space in front, as the window server numbers it.
     static func activeSpaceID() -> UInt64? {

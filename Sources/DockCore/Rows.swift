@@ -61,6 +61,7 @@ public enum RowAction: Equatable, Sendable {
     case bringBack
     case allowAccess
     case back
+    case trash
 }
 
 public enum RowKind: Equatable, Sendable {
@@ -126,8 +127,12 @@ public struct ComposeOptions: Equatable, Sendable {
     /// to go back to yet; nil for no Back row. The row is always there while
     /// Back is on, so it never pushes the others down.
     public var back: String?
+    /// Apps you just started that aren't running yet: their rows answer at once.
+    public var launching: Set<String>
 
-    public init(showWindows: Bool = true, desktopCleared: Bool = false, needsAccess: Bool = false, back: String? = nil) {
+    public init(showWindows: Bool = true, desktopCleared: Bool = false, needsAccess: Bool = false, back: String? = nil,
+                launching: Set<String> = []) {
+        self.launching = launching
         self.showWindows = showWindows
         self.desktopCleared = desktopCleared
         self.needsAccess = needsAccess
@@ -153,7 +158,9 @@ public enum Compose {
         }
 
         func appRows(_ ref: AppRef, entry: UUID?, folder: UUID?) -> [Row] {
-            Self.appRows(ref, run: running[ref.path], entry: entry, folder: folder, state: state, showWindows: options.showWindows)
+            var out = Self.appRows(ref, run: running[ref.path], entry: entry, folder: folder, state: state, showWindows: options.showWindows)
+            if running[ref.path] == nil, options.launching.contains(ref.path) { out[0].mark = .running }
+            return out
         }
 
         var pinned = Set<String>()
@@ -191,6 +198,7 @@ public enum Compose {
         rows.append(options.desktopCleared
             ? Row(id: "action:desktop", kind: .action(.bringBack, "Bring windows back"))
             : Row(id: "action:desktop", kind: .action(.showDesktop, "Show desktop")))
+        rows.append(Row(id: "action:trash", kind: .action(.trash, "Trash")))
         return rows
     }
 }

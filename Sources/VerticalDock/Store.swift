@@ -117,19 +117,32 @@ final class Store {
                 recent.insert(front, at: 0)
             }
         }
+        // A started app has arrived, or has had long enough to.
+        let here = Set(new.apps.map(\.path))
+        launching = launching.filter { !here.contains($0.key) && Date().timeIntervalSince($0.value) < 20 }
         let alive = Set(new.apps.map(\.pid))
-        trail.prune(pids: alive)
+        trail.prune(pids: alive, windows: Scanner.shared.existingWindows.map { Set($0.map { UInt32($0) }) })
         recent.removeAll { !alive.contains($0) }
         // A window that came out by other means ends "Bring windows back".
-        if !desktopCleared.isEmpty, new.apps.contains(where: { !$0.hidden && $0.windows.contains { !$0.minimized } }) {
-            desktopCleared = []
+        // "Bring windows back" ends when an app it hid is shown again some
+        // other way. Hiding takes a moment per app, so an app only counts once
+        // it has been seen hidden.
+        if !desktopCleared.isEmpty {
+            let hidden = Set(new.apps.filter(\.hidden).map(\.pid))
+            let alive = Set(new.apps.map(\.pid))
+            if desktopCleared.contains(where: { desktopSeenHidden.contains($0) && alive.contains($0) && !hidden.contains($0) }) {
+                desktopCleared = []
+            } else {
+                desktopSeenHidden.formUnion(hidden.intersection(desktopCleared))
+            }
         }
         recompose()
     }
 
     func recompose() {
         let options = ComposeOptions(showWindows: Settings.shared.showWindows, desktopCleared: !desktopCleared.isEmpty,
-                                     needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil)
+                                     needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil,
+                                     launching: Set(launching.keys))
         var newRows = Compose.rows(entries: entries, state: state, options: options)
         if pointerOnDock, !rows.isEmpty, Date().timeIntervalSince(lastInput) > 2.5,
            let held = Compose.holding(old: rows, new: newRows) {
@@ -169,11 +182,16 @@ final class Store {
     struct Modifiers {
         var command = false
         var option = false
+        /// The pick only ever brings forward: "Click again puts it away"
+        /// doesn't apply (the switcher, search results).
+        var showOnly = false
     }
 
     /// A click, a letter, or Return on a row.
     func pick(_ row: Row, _ mods: Modifiers = Modifiers()) {
         noteInput()
+        var mods = mods
+        if !query.isEmpty { mods.showOnly = true }
         switch row.kind {
         case .app, .window: desktopCleared = [] // picking something ends "Bring windows back"
         default: break
@@ -192,6 +210,8 @@ final class Store {
             AX.openSettings()
         case .action(.back, _):
             goBack()
+        case .action(.trash, _):
+            NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/.Trash"))
         case .layout(let id, _, _):
             openLayout(id, solo: Settings.shared.solo && !mods.option)
         case .divider, .header:
@@ -209,7 +229,7 @@ final class Store {
             return
         }
         // Already in front: with "Click again puts it away", it goes.
-        if mark == .front, Settings.shared.clickAgainPutsAway, !mods.option {
+        if mark == .front, Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly {
             app.hide()
             Scanner.shared.request()
             return
@@ -228,7 +248,7 @@ final class Store {
 
     private func pickWindow(_ w: WindowInfo, app ref: AppRef, isFront: Bool, _ mods: Modifiers) {
         guard let app = NSRunningApplication(processIdentifier: w.pid) else { return }
-        if isFront, Settings.shared.clickAgainPutsAway, !mods.option {
+        if isFront, Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly {
             AX.actions.async {
                 AX.setMinimized(w, true)
                 DispatchQueue.main.async { Scanner.shared.request() }
@@ -242,12 +262,21 @@ final class Store {
         }
     }
 
+    /// Apps started from the dock that haven't shown up as running yet.
+    private var launching: [String: Date] = [:]
+
     private func launch(_ ref: AppRef, solo: Bool) {
+        launching[ref.path] = Date()
+        recompose()
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: ref.path), configuration: config) { [weak self] app, error in
             DispatchQueue.main.async {
-                if let error { self?.onNotice?("Couldn't open \(ref.name): \(error.localizedDescription)") }
+                if let error {
+                    self?.launching[ref.path] = nil
+                    self?.recompose()
+                    self?.onNotice?("Couldn't open \(ref.name): \(error.localizedDescription)")
+                }
                 if let app, solo { self?.soloWaiting = (app.processIdentifier, Date()) ; self?.soloIfFront(app) }
                 Scanner.shared.request()
             }
@@ -327,7 +356,7 @@ final class Store {
         switcher = nil
         selection = nil
         onChange?()
-        if confirm, let picked { pick(picked) }
+        if confirm, let picked { pick(picked, Modifiers(showOnly: true)) }
     }
 
     private func switcherPid() -> pid_t? {
@@ -451,6 +480,7 @@ final class Store {
     /// Apps hidden by Show desktop, and the one that was in front.
     private var desktopCleared: [pid_t] = [] { didSet { if desktopCleared.isEmpty != oldValue.isEmpty { recompose() } } }
     private var desktopFront: pid_t?
+    private var desktopSeenHidden: Set<pid_t> = []
 
     private func toggleDesktop() {
         soloWaiting = nil
@@ -461,6 +491,7 @@ final class Store {
             }
             desktopFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
             apps.forEach { $0.hide() }
+            desktopSeenHidden = []
             desktopCleared = apps.map(\.processIdentifier)
         } else {
             let pids = desktopCleared
@@ -533,6 +564,30 @@ final class Store {
     }
 
     private func topLevel(_ id: UUID) -> UUID { DockList.parent(of: id, in: entries) ?? id }
+
+    /// Files dropped on an app's row open in that app, as on the macOS Dock.
+    func open(_ paths: [String], with ref: AppRef) {
+        noteInput()
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open(paths.map { URL(fileURLWithPath: $0) }, withApplicationAt: URL(fileURLWithPath: ref.path),
+                                configuration: config) { [weak self] _, error in
+            DispatchQueue.main.async {
+                if let error { self?.onNotice?("\(ref.name) couldn't open that: \(error.localizedDescription)") }
+                Scanner.shared.request()
+            }
+        }
+    }
+
+    /// Files dropped on the Trash row go to the Trash (Put Back still works).
+    func trash(_ paths: [String]) {
+        noteInput()
+        NSWorkspace.shared.recycle(paths.map { URL(fileURLWithPath: $0) }) { [weak self] _, error in
+            DispatchQueue.main.async {
+                if let error { self?.onNotice?("Couldn't move that to the Trash: \(error.localizedDescription)") }
+            }
+        }
+    }
 
     /// Apps dropped from Finder.
     func add(paths: [String], at target: DropTarget) {

@@ -78,6 +78,9 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let search = SearchBar()
     private let scroll = NSScrollView()
     private let list = DockListView()
+    /// A short message, in its own small window beside the dock's foot, so it
+    /// shows whether the dock is open or only the strip, and never covers a row.
+    private let noticePanel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private let notice = NSTextField(labelWithString: "")
 
     private let store = Store.shared
@@ -133,11 +136,22 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         list.controller = self
         root.addSubview(scroll)
 
-        notice.font = .systemFont(ofSize: 11)
-        notice.textColor = .secondaryLabelColor
+        notice.font = .systemFont(ofSize: 12)
+        notice.textColor = .labelColor
         notice.lineBreakMode = .byTruncatingTail
-        notice.isHidden = true
-        root.addSubview(notice)
+        noticePanel.level = panel.level
+        noticePanel.collectionBehavior = panel.collectionBehavior
+        noticePanel.isOpaque = false
+        noticePanel.backgroundColor = .clear
+        noticePanel.hasShadow = true
+        noticePanel.ignoresMouseEvents = true
+        let bubble = NSVisualEffectView()
+        bubble.material = .hudWindow
+        bubble.state = .active
+        bubble.wantsLayer = true
+        bubble.layer?.cornerRadius = 9
+        bubble.addSubview(notice)
+        noticePanel.contentView = bubble
     }
 
     func start() {
@@ -176,7 +190,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func settingsChanged() {
-        if alwaysOpen { expanded = true } else if !isPointerInside, !panel.isKeyWindow, !switching { expanded = false }
+        if alwaysOpen { expanded = true; Scanner.shared.setInterval(1) } else if !isPointerInside, !panel.isKeyWindow, !switching { expanded = false }
         store.recompose()
         layout(animated: false)
         reload()
@@ -219,7 +233,6 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         search.metrics = m
         search.frame = NSRect(x: 0, y: open.height - m.searchHeight, width: m.fullWidth, height: m.searchHeight)
         scroll.frame = NSRect(x: 0, y: 0, width: m.fullWidth, height: open.height - m.searchHeight)
-        notice.frame = NSRect(x: m.pad, y: 8, width: m.fullWidth - m.pad * 2, height: 16)
         sizeList()
         list.expanded = expanded
         panel.hasShadow = expanded && !alwaysOpen
@@ -422,6 +435,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func beginSearch() {
+        AppIndex.shared.refresh()
         if !expanded { expand(byKeyboard: true) } else { openedByKeyboard = true; pointerVisited = isPointerInside }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(search.field)
@@ -478,6 +492,9 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func clicked(_ row: Row, part: DockListView.Part, event: NSEvent) {
         store.noteInput()
+        // A click while the switcher is up is the pick: letting go of the key
+        // afterwards mustn't pick something else.
+        if store.isSwitching { AppSwitcher.shared.cancel() }
         if case .window(let w, _) = row.kind, part != .row {
             if part == .close { store.close(w) } else { store.minimize(w) }
             return
@@ -489,9 +506,15 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func say(_ text: String) {
         notice.stringValue = text
-        notice.isHidden = false
+        notice.sizeToFit()
+        let width = min(notice.frame.width, 520)
+        notice.frame = NSRect(x: 12, y: 8, width: width, height: notice.frame.height)
+        let dockWidth = expanded ? openFrame.width : (closedFrame?.width ?? 0)
+        noticePanel.setFrame(NSRect(x: openFrame.minX + dockWidth + 10, y: openFrame.minY + 12, width: width + 24, height: notice.frame.height + 16),
+                             display: true)
+        noticePanel.orderFrontRegardless()
         noticeWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.notice.isHidden = true }
+        let work = DispatchWorkItem { [weak self] in self?.noticePanel.orderOut(nil) }
         noticeWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
     }
@@ -625,6 +648,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 if parts[0] == "minimize" { store.minimize(w) } else { store.close(w) }
             }
         case "back": store.goBack()
+        case "say": say(parts.count > 1 ? parts[1] : "Hello")
         case "savelayout": store.saveLayout(named: parts.count > 1 ? parts[1] : "Layout")
         case "tile":
             let kv = (parts.count > 1 ? parts[1] : "").split(separator: "=").map(String.init)

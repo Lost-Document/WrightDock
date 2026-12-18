@@ -95,6 +95,9 @@ final class AppSwitcher {
         RunLoop.main.add(poll!, forMode: .common)
     }
 
+    /// Ends the switcher without picking.
+    func cancel() { finish(confirm: false) }
+
     private func finish(confirm: Bool) {
         poll?.invalidate()
         poll = nil
@@ -147,7 +150,12 @@ enum SystemSwitcher {
     static func replace() {
         guard let setEnabled, let isEnabled else { return }
         let onNow = Set(shortcuts.filter { isEnabled($0) })
-        guard !onNow.isEmpty else { return }
+        // Already off and ours from an earlier run: this process still has to
+        // be the one whose watchdog gives it back.
+        if onNow.isEmpty {
+            if FileManager.default.fileExists(atPath: marker.path) { startWatchdog() }
+            return
+        }
         let mine = owned().union(onNow)
         guard let data = try? JSONEncoder().encode(mine.sorted()), (try? data.write(to: marker, options: .atomic)) != nil else { return }
         for id in onNow { _ = setEnabled(id, false) }
@@ -171,7 +179,7 @@ enum SystemSwitcher {
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = [
             "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; [ -f \"$2\" ] && [ \"$(cat \"$2.owner\" 2>/dev/null)\" = \"$1\" ] && \"$3\" --restore-switcher",
+            "trap '' INT HUP; while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; [ -f \"$2\" ] && [ \"$(cat \"$2.owner\" 2>/dev/null)\" = \"$1\" ] && \"$3\" --restore-switcher",
             "verticaldock-switcher-watchdog", pid, marker.path, exe,
         ]
         if (try? p.run()) != nil { watchdog = p }

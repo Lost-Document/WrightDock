@@ -14,6 +14,9 @@ final class Scanner {
 
     /// Called on the main thread with each new state.
     var onState: ((SystemState) -> Void)?
+    /// Every window that exists anywhere (any desktop, minimized or not), as
+    /// of the last read; nil when windows can't be read. Main thread.
+    private(set) var existingWindows: Set<CGWindowID>?
     /// Called on the main thread when an app comes forward.
     var onActivate: ((NSRunningApplication) -> Void)?
 
@@ -23,6 +26,11 @@ final class Scanner {
     private var again = false
     private var timer: Timer?
     private var lastBadges = Date.distantPast
+    private var lastRead = Date.distantPast
+    /// The least time between two reads. Some apps report a change many times
+    /// a second (a terminal retitling its window as a command runs); the dock
+    /// doesn't need to keep up with that.
+    private let gap: TimeInterval = 0.35
     private var badges: [String: String] = [:]
 
     private init() {}
@@ -59,7 +67,9 @@ final class Scanner {
         if reading { again = true; return }
         guard !scheduled else { return }
         scheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in self?.read() }
+        // At once if it has been quiet, so a click's result shows without delay.
+        let wait = max(0.04, gap - Date().timeIntervalSince(lastRead))
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.read() }
     }
 
     private struct AppSeed {
@@ -72,6 +82,7 @@ final class Scanner {
     private func read() {
         scheduled = false
         reading = true
+        lastRead = Date()
         let me = ProcessInfo.processInfo.processIdentifier
         let seeds: [AppSeed] = NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.activationPolicy == .regular, app.processIdentifier != me, !app.isTerminated,
@@ -88,9 +99,12 @@ final class Scanner {
             var apps = seeds.map { RunningApp(pid: $0.pid, path: $0.path, name: $0.name, hidden: $0.hidden) }
             var frontWindow: CGWindowID?
             var newBadges: [String: String]?
+            var existing: Set<CGWindowID>?
             if trusted {
                 let onSpace = Set(Spaces.windowsOnThisSpace().map(\.id))
-                let withWindows = Set(Spaces.screenWindows(onScreenOnly: false).map(\.pid))
+                let everyWindow = Spaces.screenWindows(onScreenOnly: false)
+                let withWindows = Set(everyWindow.map(\.pid))
+                existing = Set(everyWindow.map(\.id))
                 let here = Spaces.activeSpaceID()
                 let seen = Spaces.lastSeenSpace
                 var found = [[(WindowInfo, AXUIElement)]](repeating: [], count: seeds.count)
@@ -111,10 +125,27 @@ final class Scanner {
                 if wantBadges { newBadges = AX.badges() }
                 Watcher.shared.watch(seeds.map(\.pid))
             }
+            // Two copies of one app running share a row: their windows are
+            // listed together (each window knows its own process), and the row
+            // is in front if either is.
+            var merged: [RunningApp] = []
+            var at: [String: Int] = [:]
+            for app in apps {
+                guard let i = at[app.path] else {
+                    at[app.path] = merged.count
+                    merged.append(app)
+                    continue
+                }
+                merged[i].windows += app.windows
+                merged[i].hidden = merged[i].hidden && app.hidden
+                if app.pid == front { merged[i].pid = app.pid }
+            }
+            let result = merged
             DispatchQueue.main.async { [self] in
                 if let newBadges { badges = newBadges }
                 reading = false
-                onState?(SystemState(apps: apps, frontPid: front, frontWindow: frontWindow, badges: badges))
+                existingWindows = existing
+                onState?(SystemState(apps: result, frontPid: front, frontWindow: frontWindow, badges: badges))
                 if again { again = false; request() }
             }
         }
@@ -122,7 +153,9 @@ final class Scanner {
 }
 
 /// Listens to each app for window changes, so the dock hears about a new,
-/// closed, minimized or renamed window at once instead of at the next timer.
+/// closed or minimized window at once instead of at the next timer. Titles
+/// aren't listened for (some apps change theirs constantly); the timer picks
+/// them up, every second while the dock is open.
 /// If an app can't be listened to, the timer still covers it.
 final class Watcher {
     static let shared = Watcher()
@@ -133,8 +166,7 @@ final class Watcher {
 
     private static let notifications = [
         kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification,
-        kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification, kAXTitleChangedNotification,
-        kAXUIElementDestroyedNotification,
+        kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification, kAXUIElementDestroyedNotification,
     ]
 
     /// Starts listening to apps that are new, and lets go of ones that quit.

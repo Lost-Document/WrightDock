@@ -27,7 +27,7 @@ frozen app can't freeze the dock.
 
 - 1a. Top to bottom: your apps, folders and dividers in the order you put
   them; then **Open**, the running apps that aren't in your list; then
-  **Show desktop**.
+  **Show desktop**; then **Trash**.
 - 1b. Your rows never reorder by themselves.
 - 1c. An app with two or more windows on this desktop lists them under it,
   oldest first. With one window, the app's row stands for that window.
@@ -38,6 +38,7 @@ frozen app can't freeze the dock.
 - 1f. Opening the dock never moves a row: the icon strip is the open dock cut
   narrower.
 
+- 1h. Two copies of one app running share one row, with all their windows.
 - 1g. **Rows stay put while the pointer is on the dock.** A window opening
   or closing, an app starting or quitting: none of it adds, removes or moves
   a row under your pointer. Marks still change. What waited lands when the
@@ -67,6 +68,10 @@ frozen app can't freeze the dock.
 - 3d. ⌘-click an app: a new window (the app's own ⌘N, or "New Window").
 - 3e. A window row shows minimize and close buttons under the pointer. Close
   presses the window's own close button, so the app can still ask to save.
+- 3g. An app you just started shows as running at once, before macOS says
+  it is, so the click is answered.
+- 3h. Messages ("Mail has no New Window command") show for a few seconds in
+  a small bubble beside the dock's foot, whether it's open or only the strip.
 - 3f. One click is always enough, whether or not the dock has the keyboard.
 
 ### 4. Solo
@@ -85,8 +90,10 @@ frozen app can't freeze the dock.
 
 - 5a. Hides every app. The row becomes **Bring windows back**, which shows
   them again with the same app in front.
-- 5b. Picking something else, or a window coming out by other means, ends
-  that offer.
+- 5b. Picking something else, or one of those apps being shown again some
+  other way, ends that offer.
+- 5c. **Trash**: a click opens it in Finder. Files dropped on it go to the
+  Trash (Put Back still works).
 
 ### 6. Opening and closing
 
@@ -131,7 +138,11 @@ frozen app can't freeze the dock.
 - B4. ⌘Tab replaces macOS's own only once the dock's is in place, and macOS's
   is given back when Vertical Dock quits or crashes (a watchdog). If another
   app holds the key, Settings says so.
-- B5. Solo applies to Back and switcher picks as to any other.
+- B5. Solo applies to Back and switcher picks as to any other. "Click again
+  puts it away" doesn't: a switcher pick or a search result only ever brings
+  forward, so landing on the app you're already in changes nothing.
+- B6. A click on a row while the switcher is up is the pick; letting go of
+  the key afterwards picks nothing else.
 
 ### 7¾. Full screen
 
@@ -144,7 +155,8 @@ frozen app can't freeze the dock.
 - 8a. Drag a row to move it. Upper half of a row drops above it, lower half
   below. An app held on a folder's heading goes into the folder.
 - 8b. Dragging an app from **Open** into your list keeps it in the dock.
-- 8c. Apps dragged in from Finder land where the line shows.
+- 8c. Apps dragged in from Finder land where the line shows. Documents
+  dropped on an app's row open in that app, as on the macOS Dock.
 - 8d. Right-click: Show/Open, New Window, Hide, Quit, Keep in Dock / Remove
   from Dock, Move Out of Folder, Show in Finder, New Folder, Add Divider,
   Rename.
@@ -198,6 +210,9 @@ Only ever because you asked. The dock never watches where windows are.
   windows on every desktop are listed.
 - A minimized window belongs to no desktop. It's listed where the dock last
   saw it; one minimized before the dock started shows on every desktop.
+- Window titles are read on a timer (every second while the dock is open,
+  every three otherwise), not the instant they change: some apps retitle
+  their windows many times a second.
 - Tabs are separate windows to the window server but one window to you. The
   dock lists the window, not its tabs.
 - Only the macOS Dock can reserve screen space, hence 9b. In Mission Control

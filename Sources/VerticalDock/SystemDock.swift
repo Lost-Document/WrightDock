@@ -93,7 +93,8 @@ final class SystemDock {
 
     private func apply(_ style: Style) {
         // Your values are saved only once: if the script exists, it already holds them.
-        if !isChanged { writeRestoreScript() }
+        // And if they can't be saved, nothing is changed: there'd be no way back.
+        if !isChanged, !writeRestoreScript() { return }
         if style != appliedStyle {
             tilesizeOverride = nil
             misses = 0
@@ -157,7 +158,7 @@ final class SystemDock {
         run("/bin/sh", [restoreScript.path])
     }
 
-    private func writeRestoreScript() {
+    private func writeRestoreScript() -> Bool {
         var lines = [
             "#!/bin/sh",
             "# Puts your macOS Dock settings back to how they were before Vertical Dock changed them.",
@@ -172,8 +173,10 @@ final class SystemDock {
         lines += ["killall Dock", "rm -f \"$0\" \"$0.owner\"", ""]
         do {
             try lines.joined(separator: "\n").write(to: restoreScript, atomically: true, encoding: .utf8)
+            return true
         } catch {
-            NSLog("VerticalDock: couldn't save the Dock restore script: \(error.localizedDescription)")
+            NSLog("VerticalDock: couldn't save the Dock restore script, so the macOS Dock is left alone: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -213,7 +216,7 @@ final class SystemDock {
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = [
             "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; [ -f \"$2\" ] && [ \"$(cat \"$2.owner\" 2>/dev/null)\" = \"$1\" ] && /bin/sh \"$2\"",
+            "trap '' INT HUP; while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; [ -f \"$2\" ] && [ \"$(cat \"$2.owner\" 2>/dev/null)\" = \"$1\" ] && /bin/sh \"$2\"",
             "verticaldock-watchdog", pid, restoreScript.path,
         ]
         do {

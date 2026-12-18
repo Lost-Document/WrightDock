@@ -21,15 +21,17 @@ if CommandLine.arguments.contains("--restore-switcher") {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var accessTimer: Timer?
-    private var termSource: DispatchSourceSignal?
+    private var signalSources: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // `kill` and logout still put the macOS Dock back.
-        signal(SIGTERM, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        source.setEventHandler { NSApp.terminate(nil) }
-        source.resume()
-        termSource = source
+        // `kill`, Ctrl-C, a closed Terminal and logout all still put the macOS Dock back.
+        for number in [SIGTERM, SIGINT, SIGHUP] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { NSApp.terminate(nil) }
+            source.resume()
+            signalSources.append(source)
+        }
 
         Store.shared.load()
         Scanner.shared.onState = { Store.shared.update($0) }
@@ -69,9 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Scanner.shared.request()
         }
 
-        if Settings.shared.debug {
+        do {
+            // Looked up for each command, so turning the default off stops it at once.
             DistributedNotificationCenter.default().addObserver(forName: ctl, object: nil, queue: .main) { note in
-                guard let command = note.object as? String else { return }
+                guard Settings.shared.debug, let command = note.object as? String else { return }
                 if command == "dump" {
                     let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("VerticalDock-dump.txt")
                     try? DockController.shared.describe().write(to: file, atomically: true, encoding: .utf8)

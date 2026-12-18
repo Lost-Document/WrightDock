@@ -76,7 +76,7 @@ struct Rows {
     func openSectionListsOnlyWhatIsNotInYourList() {
         let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen"), RunningApp(pid: 2, path: term.path, name: "Terminal")])
         let rows = Compose.rows(entries: [.app(zen)], state: state)
-        expect(ids(rows) == ["app:\(zen.path)", "header:open", "app:\(term.path)", "header:end", "action:desktop"])
+        expect(ids(rows) == ["app:\(zen.path)", "header:open", "app:\(term.path)", "header:end", "action:desktop", "action:trash"])
         let quiet = Compose.rows(entries: [.app(zen)], state: SystemState())
         expect(!ids(quiet).contains("header:open"))
     }
@@ -97,7 +97,8 @@ struct Rows {
     func showDesktopBecomesBringBack_andAccessIsAskedForAtTheTop() {
         let rows = Compose.rows(entries: [], state: SystemState(), options: ComposeOptions(desktopCleared: true, needsAccess: true))
         expect(rows.first?.kind == .action(.allowAccess, "Allow Accessibility…"))
-        expect(rows.last?.kind == .action(.bringBack, "Bring windows back"))
+        expect(rows.dropLast().last?.kind == .action(.bringBack, "Bring windows back"))
+        expect(rows.last?.kind == .action(.trash, "Trash"))
     }
 
     func badgesFollowTheApp() {
@@ -262,6 +263,14 @@ struct Sizing {
     }
 }
 
+struct Launching {
+    func aStartedAppAnswersBeforeItIsRunning() {
+        let rows = Compose.rows(entries: [.app(zen), .app(mail)], state: SystemState(), options: ComposeOptions(launching: [zen.path]))
+        expect(rows[0].mark == .running)
+        expect(rows[1].mark == .none)
+    }
+}
+
 struct HoldingStill {
     func rowsKeepTheirPlacesWhileHeld() {
         let before = Compose.rows(entries: [.app(zen), .app(mail)], state: SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(1, 1, "A"), win(2, 1, "B")])]))
@@ -403,6 +412,8 @@ func runAll() {
     WindowTitles().sameTitlesAreNumberedOldestFirst()
     current = "Sizing.theMacOSDockIsSizedToHoldTheStrip"
     Sizing().theMacOSDockIsSizedToHoldTheStrip()
+    current = "Launching.aStartedAppAnswersBeforeItIsRunning"
+    Launching().aStartedAppAnswersBeforeItIsRunning()
     current = "HoldingStill.rowsKeepTheirPlacesWhileHeld"
     HoldingStill().rowsKeepTheirPlacesWhileHeld()
     current = "Switching.mostRecentlyUsedFirstWithWindowsUnder"
