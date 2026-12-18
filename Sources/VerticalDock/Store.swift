@@ -306,7 +306,9 @@ final class Store {
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
-        NSWorkspace.shared.open(URL(fileURLWithPath: ref.path), configuration: config) { [weak self] _, error in
+        NSWorkspace.shared.open(URL(fileURLWithPath: ref.path), configuration: config) { [weak self] app, error in
+            // macOS may open it without bringing its app forward, since the dock is never the app in front.
+            if let app, !app.isActive { AX.actions.async { AX.show(app: app) } }
             DispatchQueue.main.async {
                 if let error { self?.onNotice?("Couldn't open \(ref.name): \(error.localizedDescription)") }
                 Scanner.shared.request()

@@ -27,7 +27,7 @@ has() { dump; grep -q -- "$1" "$DUMP"; }
 front() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null; }
 tewidth() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 1 of (get size of window 1)' 2>/dev/null; }
 tex() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 1 of (get position of window 1)' 2>/dev/null; }
-ok() { if eval "$2"; then PASS=$((PASS + 1)); echo "  ok    $1"; else FAIL=$((FAIL + 1)); echo "  FAIL  $1"; fi; }
+ok() { if eval "$2"; then PASS=$((PASS + 1)); echo "  ok    $1"; else FAIL=$((FAIL + 1)); echo "  FAIL  $1"; echo "        (in front: $(front); the dock says: $(grep -o 'front=[0-9/]*' "$DUMP" 2>/dev/null | head -1) $(grep -o 'expanded=[a-z]* key=[a-z]*' "$DUMP" 2>/dev/null | head -1))"; fi; }
 # For things the Mac does in its own time: looks for up to five seconds.
 soon() { local n; for n in 1 2 3 4 5 6 7 8 9 10; do if eval "$2"; then break; fi; sleep 0.5; done; ok "$1" "$2"; }
 near() { [[ -n "$1" && -n "$2" ]] && (( $1 - $2 <= 3 && $2 - $1 <= 3 )); }

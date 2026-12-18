@@ -204,17 +204,20 @@ enum AX {
     /// app that was in front when the pick was made: if some other app has
     /// come forward since, you've moved on, and asking again would pull you back.
     static func confirmFront(_ app: NSRunningApplication, before: pid_t?, again: (() -> Void)? = nil) {
-        for _ in 0..<4 {
-            Thread.sleep(forTimeInterval: 0.08)
-            if app.isTerminated || app.isActive { return }
+        // An app that's busy (still starting, or opening a document) can let
+        // a request go by, so it's asked up to three more times.
+        for _ in 0..<3 {
+            for _ in 0..<4 {
+                Thread.sleep(forTimeInterval: 0.08)
+                if app.isTerminated || app.isActive { return }
+            }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == before else { return }
+            again?()
+            activate(app)
         }
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == before else { return }
-        again?()
-        activate(app)
     }
 
-    /// Brings an app forward as it is. If every window of it is in the Dock,
-    /// the first one comes out.
+    /// Brings an app forward if it isn't in front, by its windows as they are.
     static func show(app: NSRunningApplication) {
         let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if app.isHidden { app.unhide() }
