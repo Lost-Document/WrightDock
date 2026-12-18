@@ -1,21 +1,112 @@
 import AppKit
+import Carbon.HIToolbox
+import DockCore
 
-// `--self-test` runs the checks in SelfTest.swift and exits, without starting the app.
-if CommandLine.arguments.contains("--self-test") {
-    exit(MainActor.assumeIsolated { SelfTest.run() })
+// `VerticalDock --ctl <command>` talks to the running dock, for checking it
+// from Terminal: dump, open, close, search, pick:<row id>, query:<text>.
+// The running copy listens only when `defaults write dev.osama.verticaldock v2.debug -bool true`.
+let ctl = Notification.Name("dev.osama.verticaldock.ctl")
+if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--ctl" {
+    DistributedNotificationCenter.default().postNotificationName(ctl, object: CommandLine.arguments[2], userInfo: nil, deliverImmediately: true)
+    Thread.sleep(forTimeInterval: 0.3)
+    exit(0)
 }
 
-// `--restore-switcher` turns the macOS ⌘Tab switcher back on and exits. The
-// switcher watchdog runs this if Vertical Dock stops without cleaning up.
+// Started by the switcher's watchdog after a crash, to give ⌘Tab back to macOS.
 if CommandLine.arguments.contains("--restore-switcher") {
     SystemSwitcher.restore()
     exit(0)
 }
 
-MainActor.assumeIsolated {
-    let app = NSApplication.shared
-    let delegate = AppDelegate()
-    app.delegate = delegate
-    app.setActivationPolicy(.accessory)
-    app.run()
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem?
+    private var accessTimer: Timer?
+    private var termSource: DispatchSourceSignal?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // `kill` and logout still put the macOS Dock back.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { NSApp.terminate(nil) }
+        source.resume()
+        termSource = source
+
+        Store.shared.load()
+        Scanner.shared.onState = { Store.shared.update($0) }
+        Scanner.shared.onActivate = { Store.shared.appActivated($0) }
+        DockController.shared.start()
+        Scanner.shared.start()
+        AppIndex.shared.refresh()
+        SystemDock.shared.sync()
+        AppSwitcher.shared.sync()
+        NotificationCenter.default.addObserver(forName: Settings.changed, object: nil, queue: .main) { [unowned self] _ in
+            SystemDock.shared.sync()
+            AppSwitcher.shared.sync()
+            self.syncBackKey()
+            Store.shared.recompose()
+        }
+        syncBackKey()
+
+        HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { DockController.shared.toggleSearch() }
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Vertical Dock")
+        let menu = NSMenu()
+        menu.addItem(ActionItem("Search  ⌥Space") { DockController.shared.toggleSearch() })
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("Settings…") { SettingsWindow.show() })
+        menu.addItem(ActionItem("Quit Vertical Dock") { NSApp.terminate(nil) })
+        item.menu = menu
+        statusItem = item
+
+        // Accessibility can be allowed (or taken away) at any time.
+        if !AX.trusted { AX.prompt() }
+        accessTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+            let allowed = AX.trusted
+            guard allowed != Settings.shared.accessAllowed else { return }
+            Settings.shared.accessAllowed = allowed
+            Store.shared.recompose()
+            Scanner.shared.request()
+        }
+
+        if Settings.shared.debug {
+            DistributedNotificationCenter.default().addObserver(forName: ctl, object: nil, queue: .main) { note in
+                guard let command = note.object as? String else { return }
+                if command == "dump" {
+                    let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("VerticalDock-dump.txt")
+                    try? DockController.shared.describe().write(to: file, atomically: true, encoding: .utf8)
+                } else {
+                    DockController.shared.debug(command)
+                }
+            }
+        }
+    }
+
+    /// ⌥` is taken only while Back is on; off, it types as usual.
+    private var backKey: UInt32?
+
+    private func syncBackKey() {
+        if Settings.shared.back, backKey == nil {
+            backKey = HotKeys.shared.register(keyCode: UInt32(kVK_ANSI_Grave), modifiers: UInt32(optionKey)) { Store.shared.goBack() }
+        } else if !Settings.shared.back, let id = backKey {
+            HotKeys.shared.unregister(id)
+            backKey = nil
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SystemDock.shared.restore()
+        SystemSwitcher.restore()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        SettingsWindow.show()
+        return false
+    }
 }
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

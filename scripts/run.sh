@@ -1,10 +1,10 @@
 #!/bin/bash
-# Quits a running copy, rebuilds, and opens the new build.
+# Quits a running copy (it puts the macOS Dock back first), rebuilds, and opens the new build.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+source "$(dirname "$0")/common.sh"
+./scripts/build.sh
 if pgrep -x VerticalDock >/dev/null 2>&1; then
     pkill -x VerticalDock || true
-    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x VerticalDock >/dev/null 2>&1 || break; sleep 0.2; done
+    for _ in $(seq 1 40); do pgrep -x VerticalDock >/dev/null 2>&1 || break; sleep 0.2; done
 fi
-./scripts/build.sh
 open "dist/VerticalDock.app"

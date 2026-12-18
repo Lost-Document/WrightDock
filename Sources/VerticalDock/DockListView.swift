@@ -1,0 +1,449 @@
+import AppKit
+import DockCore
+
+/// The dock's rows, drawn by hand in one view.
+///
+/// One view, plain AppKit drawing and plain mouse events: a click is handled
+/// the moment the button comes up, whether or not the dock has the keyboard,
+/// and nothing depends on a UI framework deciding to redraw.
+///
+/// Rows are always laid out at the dock's full width. The icon strip is this
+/// same view with the window cut narrower, so opening the dock never moves a row.
+final class DockListView: NSView {
+    weak var controller: DockController?
+
+    private(set) var rows: [Row] = []
+    private var hints: [String: Character] = [:]
+    private var selection: Int?
+    private var metrics = Settings.shared.metrics
+    private var frames: [NSRect] = []
+
+    /// Only an open dock shows the buttons at a row's end.
+    var expanded = false { didSet { if expanded != oldValue { needsDisplay = true } } }
+
+    enum Part { case row, minimize, close }
+    private var hovered: (index: Int, part: Part)?
+    private var pressed: (index: Int, part: Part, point: NSPoint)?
+
+    private struct Drop {
+        var target: DropTarget
+        var lineY: CGFloat?
+        var into: Int?
+    }
+    private var drag: (source: Int, drop: Drop?)?
+    private var fileDrop: Drop?
+    var isDragging: Bool { drag != nil }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Rows in, layout
+
+    /// The height the rows need.
+    private(set) var contentHeight: CGFloat = 0
+
+    func set(rows: [Row], hints: [String: Character], selection: Int?, metrics: Metrics) {
+        self.rows = rows
+        self.hints = hints
+        self.selection = selection
+        self.metrics = metrics
+        var y: CGFloat = 6
+        frames = rows.map { row in
+            let h: CGFloat
+            switch row.kind {
+            case .window: h = metrics.windowRow
+            case .divider: h = 13
+            case .header(let text): h = text.isEmpty ? 13 : 24
+            default: h = metrics.row
+            }
+            defer { y += h }
+            return NSRect(x: 0, y: y, width: metrics.fullWidth, height: h)
+        }
+        contentHeight = y + 6
+        if let d = drag, d.source >= rows.count { drag = nil }
+        refreshHover()
+        needsDisplay = true
+    }
+
+    private func index(at p: NSPoint) -> Int? { frames.firstIndex { $0.contains(p) } }
+
+    /// The middle of a row's icon, for checks driven from Terminal.
+    func center(ofRow id: String) -> NSPoint? {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        return NSPoint(x: metrics.pad + metrics.icon / 2, y: frames[i].midY)
+    }
+
+    private func closeRect(_ f: NSRect) -> NSRect { NSRect(x: f.maxX - 12 - 18, y: f.midY - 9, width: 18, height: 18) }
+    private func minimizeRect(_ f: NSRect) -> NSRect { closeRect(f).offsetBy(dx: -22, dy: 0) }
+
+    private func hasButtons(_ i: Int) -> Bool {
+        guard expanded, hints.isEmpty, drag == nil else { return false }
+        if case .window = rows[i].kind { return true }
+        return false
+    }
+
+    private func part(at p: NSPoint, row i: Int) -> Part {
+        guard hasButtons(i) else { return .row }
+        if closeRect(frames[i]).insetBy(dx: -2, dy: -2).contains(p) { return .close }
+        if minimizeRect(frames[i]).insetBy(dx: -2, dy: -2).contains(p) { return .minimize }
+        return .row
+    }
+
+    // MARK: Drawing
+
+    private let icons = NSCache<NSString, NSImage>()
+
+    private func icon(_ path: String) -> NSImage {
+        if let hit = icons.object(forKey: path as NSString) { return hit }
+        let image = NSWorkspace.shared.icon(forFile: path)
+        icons.setObject(image, forKey: path as NSString)
+        return image
+    }
+
+    private func fill(_ rect: NSRect, radius: CGFloat, _ color: NSColor) {
+        color.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+    }
+
+    private func text(_ string: String, font: NSFont, color: NSColor, x: CGFloat, maxX: CGFloat, midY: CGFloat) {
+        guard maxX > x else { return }
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style]
+        let h = ceil(font.ascender - font.descender)
+        (string as NSString).draw(with: NSRect(x: x, y: midY - h / 2, width: maxX - x, height: h),
+                                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+    }
+
+    private func width(_ string: String, font: NSFont) -> CGFloat {
+        ceil((string as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight, color: NSColor, center: NSPoint) {
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: weight).applying(.init(paletteColors: [color]))
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
+        let s = image.size
+        image.draw(in: NSRect(x: center.x - s.width / 2, y: center.y - s.height / 2, width: s.width, height: s.height),
+                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let label = NSColor.labelColor
+        // A folder's heading and rows share one faint background.
+        var i = 0
+        while i < rows.count {
+            guard let folder = rows[i].folder else { i += 1; continue }
+            var j = i
+            while j + 1 < rows.count, rows[j + 1].folder == folder { j += 1 }
+            fill(frames[i].union(frames[j]).insetBy(dx: 4, dy: 0), radius: 9, label.withAlphaComponent(0.045))
+            i = j + 1
+        }
+        for (i, row) in rows.enumerated() where frames[i].intersects(dirtyRect) {
+            draw(row, at: i)
+        }
+        if let y = (drag?.drop ?? fileDrop)?.lineY {
+            fill(NSRect(x: 8, y: y - 1, width: bounds.width - 16, height: 2), radius: 1, .controlAccentColor)
+        }
+    }
+
+    private func draw(_ row: Row, at i: Int) {
+        let f = frames[i]
+        let m = metrics
+        let label = NSColor.labelColor
+        let iconMid = NSPoint(x: m.pad + m.icon / 2, y: f.midY)
+        let isHovered = hovered?.index == i && drag == nil
+        let isInto = (drag?.drop ?? fileDrop)?.into == i
+
+        if row.isPickable {
+            let pill = f.insetBy(dx: 5, dy: 1)
+            if isInto || selection == i {
+                fill(pill, radius: 7, NSColor.controlAccentColor.withAlphaComponent(0.25))
+            } else if row.mark == .front {
+                fill(pill, radius: 7, label.withAlphaComponent(isHovered ? 0.13 : 0.09))
+            } else if isHovered {
+                fill(pill, radius: 7, label.withAlphaComponent(0.06))
+            }
+        }
+        if drag?.source == i { NSGraphicsContext.current?.cgContext.setAlpha(0.35) }
+        defer { NSGraphicsContext.current?.cgContext.setAlpha(1) }
+
+        // What sits at the row's end, and how much room it takes from the name.
+        var trailing: CGFloat = 12
+        if let hint = hints[row.id] {
+            let cap = NSRect(x: f.maxX - 12 - 18, y: f.midY - 9, width: 18, height: 18)
+            fill(cap, radius: 4, label.withAlphaComponent(0.1))
+            let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
+            let s = String(hint).uppercased()
+            text(s, font: font, color: label, x: cap.midX - width(s, font: font) / 2, maxX: cap.maxX, midY: f.midY)
+            trailing = 12 + 18 + 6
+        } else if hasButtons(i), isHovered {
+            for (rect, name, part) in [(closeRect(f), "xmark", Part.close), (minimizeRect(f), "minus", Part.minimize)] {
+                fill(rect, radius: 9, label.withAlphaComponent(hovered?.part == part ? 0.2 : 0.08))
+                symbol(name, size: 8, weight: .bold, color: .secondaryLabelColor, center: NSPoint(x: rect.midX, y: rect.midY))
+            }
+            trailing = 12 + 18 + 22 + 6
+        }
+
+        switch row.kind {
+        case .app(let ref, _, _):
+            if row.mark != .none {
+                let h: CGFloat = row.mark == .front ? 16 : 7
+                let color: NSColor = row.mark == .front ? label : (row.mark == .away ? .tertiaryLabelColor : .secondaryLabelColor)
+                fill(NSRect(x: 2, y: f.midY - h / 2, width: 3, height: h), radius: 1.5, color)
+            }
+            icon(ref.path).draw(in: NSRect(x: m.pad, y: f.midY - m.icon / 2, width: m.icon, height: m.icon), from: .zero,
+                                operation: .sourceOver, fraction: row.mark == .away ? 0.4 : 1, respectFlipped: true, hints: nil)
+            var maxX = f.maxX - trailing
+            if hints[row.id] == nil, let badge = row.badge {
+                let font = NSFont.systemFont(ofSize: m.font - 2, weight: .semibold)
+                let w = max(18, width(badge, font: font) + 10)
+                let pill = NSRect(x: f.maxX - 12 - w, y: f.midY - 9, width: w, height: 18)
+                fill(pill, radius: 9, NSColor.systemRed)
+                text(badge, font: font, color: .white, x: pill.midX - width(badge, font: font) / 2, maxX: pill.maxX, midY: f.midY)
+                maxX = pill.minX - 6
+                // On the strip, where the name is cut off, a dot on the icon says the same.
+                fill(NSRect(x: m.pad + m.icon - 5, y: f.midY - m.icon / 2 - 2, width: 8, height: 8), radius: 4, .systemRed)
+            }
+            let color: NSColor = row.mark == .away ? .tertiaryLabelColor : (row.mark == .none ? .secondaryLabelColor : label)
+            let font = NSFont.systemFont(ofSize: m.font, weight: row.mark == .front ? .medium : .regular)
+            var x = m.textX
+            text(ref.name, font: font, color: color, x: x, maxX: maxX, midY: f.midY)
+            if let detail = row.detail {
+                x += width(ref.name, font: font) + 8
+                text(detail, font: .systemFont(ofSize: m.font - 2), color: .tertiaryLabelColor, x: x, maxX: maxX, midY: f.midY)
+            }
+
+        case .window(let w, _):
+            // One dot per window, so the strip shows them too: filled is in
+            // front, a ring is put away.
+            switch row.mark {
+            case .front:
+                fill(NSRect(x: iconMid.x - 3.5, y: iconMid.y - 3.5, width: 7, height: 7), radius: 3.5, label)
+            case .away:
+                NSColor.tertiaryLabelColor.setStroke()
+                let ring = NSBezierPath(ovalIn: NSRect(x: iconMid.x - 3, y: iconMid.y - 3, width: 6, height: 6))
+                ring.lineWidth = 1.2
+                ring.stroke()
+            default:
+                fill(NSRect(x: iconMid.x - 2.5, y: iconMid.y - 2.5, width: 5, height: 5), radius: 2.5, .tertiaryLabelColor)
+            }
+            let color: NSColor = row.mark == .away ? .tertiaryLabelColor : (row.mark == .front ? label : .secondaryLabelColor)
+            let font = NSFont.systemFont(ofSize: m.font - 1, weight: row.mark == .front ? .medium : .regular)
+            var maxX = f.maxX - trailing
+            if let detail = row.detail {
+                let dfont = NSFont.systemFont(ofSize: m.font - 2)
+                let dw = min(width(detail, font: dfont), 90)
+                text(detail, font: dfont, color: .tertiaryLabelColor, x: maxX - dw, maxX: maxX, midY: f.midY)
+                maxX -= dw + 8
+            }
+            text(w.title, font: font, color: color, x: m.textX, maxX: maxX, midY: f.midY)
+
+        case .folder(_, let name, let open, let count):
+            symbol(open ? "chevron.down" : "chevron.right", size: 10, weight: .semibold, color: .secondaryLabelColor, center: iconMid)
+            var maxX = f.maxX - trailing
+            if hints[row.id] == nil {
+                let font = NSFont.systemFont(ofSize: m.font - 2)
+                let s = String(count)
+                text(s, font: font, color: .tertiaryLabelColor, x: f.maxX - 14 - width(s, font: font), maxX: f.maxX - 12, midY: f.midY)
+                maxX = f.maxX - 14 - width(s, font: font) - 6
+            }
+            text(name, font: .systemFont(ofSize: m.font, weight: .medium), color: .secondaryLabelColor, x: m.textX, maxX: maxX, midY: f.midY)
+
+        case .layout(_, let name, let count):
+            symbol("rectangle.split.2x1", size: m.icon * 0.62, weight: .regular, color: .secondaryLabelColor, center: iconMid)
+            var maxX = f.maxX - trailing
+            if hints[row.id] == nil {
+                let font = NSFont.systemFont(ofSize: m.font - 2)
+                let s = String(count)
+                text(s, font: font, color: .tertiaryLabelColor, x: f.maxX - 14 - width(s, font: font), maxX: f.maxX - 12, midY: f.midY)
+                maxX = f.maxX - 14 - width(s, font: font) - 6
+            }
+            text(name, font: .systemFont(ofSize: m.font), color: .labelColor, x: m.textX, maxX: maxX, midY: f.midY)
+
+        case .divider:
+            fill(NSRect(x: m.pad, y: f.midY - 0.5, width: f.width - m.pad * 2, height: 1), radius: 0, label.withAlphaComponent(0.12))
+
+        case .header(let title):
+            fill(NSRect(x: m.pad, y: f.midY - 0.5, width: m.icon, height: 1), radius: 0, label.withAlphaComponent(0.14))
+            if !title.isEmpty {
+                text(title.uppercased(), font: .systemFont(ofSize: 10, weight: .semibold), color: .tertiaryLabelColor,
+                     x: m.textX, maxX: f.maxX - 12, midY: f.midY)
+            }
+
+        case .action(let action, let title):
+            let name: String
+            switch action {
+            case .showDesktop: name = "menubar.dock.rectangle"
+            case .bringBack: name = "macwindow.on.rectangle"
+            case .allowAccess: name = "exclamationmark.triangle.fill"
+            case .back: name = "arrow.uturn.backward"
+            }
+            let faint = row.mark == .away
+            let tint: NSColor = action == .allowAccess ? .systemOrange : (faint ? .tertiaryLabelColor : .secondaryLabelColor)
+            symbol(name, size: m.icon * 0.62, weight: .regular, color: tint, center: iconMid)
+            text(title, font: .systemFont(ofSize: m.font), color: action == .allowAccess ? label : (faint ? .tertiaryLabelColor : .secondaryLabelColor),
+                 x: m.textX, maxX: f.maxX - trailing, midY: f.midY)
+        }
+    }
+
+    // MARK: Hover
+
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+        super.updateTrackingAreas()
+    }
+
+    override func mouseMoved(with event: NSEvent) { setHover(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseEntered(with event: NSEvent) { setHover(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { setHover(at: nil) }
+
+    /// Rows can change under a pointer that isn't moving.
+    func refreshHover() {
+        guard let window, window.isVisible else { hovered = nil; return }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        setHover(at: visibleRect.contains(p) ? p : nil)
+    }
+
+    private func setHover(at p: NSPoint?) {
+        var new: (index: Int, part: Part)?
+        if let p, let i = index(at: p) { new = (i, part(at: p, row: i)) }
+        guard new?.index != hovered?.index || new?.part != hovered?.part else { return }
+        for i in [hovered?.index, new?.index].compactMap({ $0 }) where i < frames.count { setNeedsDisplay(frames[i]) }
+        hovered = new
+    }
+
+    // MARK: Clicks and dragging rows
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let i = index(at: p) else { pressed = nil; return }
+        pressed = (i, part(at: p, row: i), p)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let pressed else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        if drag == nil {
+            guard hypot(p.x - pressed.point.x, p.y - pressed.point.y) > 5, pressed.index < rows.count,
+                  isDraggable(rows[pressed.index]) else { return }
+            drag = (pressed.index, nil)
+        }
+        let isApp: Bool
+        if case .app = rows[pressed.index].kind { isApp = true } else { isApp = false }
+        drag?.drop = drop(at: p, forApp: isApp)
+        autoscroll(with: event)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressed = nil }
+        let p = convert(event.locationInWindow, from: nil)
+        if let d = drag {
+            drag = nil
+            needsDisplay = true
+            // Let go outside the dock: the drag is given up.
+            guard let drop = d.drop, d.source < rows.count, bounds.insetBy(dx: -30, dy: 0).contains(p) else { return }
+            switch rows[d.source].kind {
+            case .app(let ref, _, let entry):
+                if let entry { Store.shared.move(entry, to: drop.target) } else { Store.shared.pin(ref, at: drop.target) }
+            case .folder(let id, _, _, _), .divider(let id), .layout(let id, _, _):
+                Store.shared.move(id, to: drop.target)
+            default: break
+            }
+            return
+        }
+        guard let pressed, pressed.index < rows.count, index(at: p) == pressed.index,
+              part(at: p, row: pressed.index) == pressed.part else { return }
+        controller?.clicked(rows[pressed.index], part: pressed.part, event: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let p = convert(event.locationInWindow, from: nil)
+        return controller?.menu(for: index(at: p).map { rows[$0] })
+    }
+
+    private func isDraggable(_ row: Row) -> Bool {
+        guard Store.shared.query.isEmpty else { return false }
+        switch row.kind {
+        case .app, .folder, .divider, .layout: return true
+        default: return false
+        }
+    }
+
+    /// Where something dragged to `p` would land in your list: above or below
+    /// the row under it (upper or lower half), or into a folder when an app is
+    /// held on its heading.
+    private func drop(at p: NSPoint, forApp: Bool) -> Drop {
+        struct Block { var id: UUID; var index: Int; var top: CGFloat; var bottom: CGFloat; var isFolder: Bool }
+        var blocks: [Block] = []
+        for (i, row) in rows.enumerated() {
+            switch row.kind {
+            case .app(_, _, let entry?):
+                blocks.append(Block(id: entry, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: false))
+            case .folder(let id, _, _, _):
+                blocks.append(Block(id: id, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: true))
+            case .divider(let id), .layout(let id, _, _):
+                blocks.append(Block(id: id, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: false))
+            case .window:
+                // An app's windows are part of its block, if it's in your list.
+                if let last = blocks.indices.last, blocks[last].bottom == frames[i].minY, !blocks[last].isFolder {
+                    blocks[last].bottom = frames[i].maxY
+                }
+            default: break
+            }
+        }
+        guard let last = blocks.last else { return Drop(target: .end, lineY: 6) }
+        for b in blocks where p.y < b.bottom {
+            if b.isFolder, forApp {
+                let h = frames[b.index]
+                return p.y > h.minY + h.height * 0.25 ? Drop(target: .into(b.id), into: b.index) : Drop(target: .before(b.id), lineY: b.top)
+            }
+            return p.y < (b.top + b.bottom) / 2 ? Drop(target: .before(b.id), lineY: b.top) : Drop(target: .after(b.id), lineY: b.bottom)
+        }
+        return Drop(target: .end, lineY: last.bottom)
+    }
+
+    // MARK: Apps dragged in from Finder
+
+    private func appPaths(_ info: NSDraggingInfo) -> [String] {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.map(\.path).filter { $0.hasSuffix(".app") }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !appPaths(sender).isEmpty else { return [] }
+        controller?.fileDragEntered()
+        return draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !appPaths(sender).isEmpty else { return [] }
+        fileDrop = drop(at: convert(sender.draggingLocation, from: nil), forApp: true)
+        needsDisplay = true
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        fileDrop = nil
+        needsDisplay = true
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let paths = appPaths(sender)
+        let target = fileDrop?.target ?? .end
+        fileDrop = nil
+        needsDisplay = true
+        guard !paths.isEmpty else { return false }
+        Store.shared.add(paths: paths, at: target)
+        return true
+    }
+}

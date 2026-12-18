@@ -4,7 +4,6 @@ import Carbon.HIToolbox
 /// System-wide shortcuts through Carbon's hot key API. Needs no Accessibility
 /// or Input Monitoring permission, and a registered shortcut reaches us before
 /// any app sees the key, so it can't type "Ω" or "ƒ" somewhere else.
-@MainActor
 final class HotKeys {
     static let shared = HotKeys()
 
@@ -23,12 +22,9 @@ final class HotKeys {
             guard status == noErr else { return status }
             let id = hotKeyID.id
             // Do the work on the next pass of the main queue, not inside this
-            // callback. macOS calls it in a special event mode in which SwiftUI
-            // holds back drawing until some later event, which is why the
-            // switcher used to appear only on the second Tab.
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { HotKeys.shared.fire(id) }
-            }
+            // callback: macOS calls it in a special event mode in which
+            // drawing can be held back until some later event.
+            DispatchQueue.main.async { HotKeys.shared.fire(id) }
             return noErr
         }, 1, &spec, nil, nil)
     }

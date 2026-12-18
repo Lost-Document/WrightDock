@@ -1,0 +1,690 @@
+import AppKit
+import DockCore
+
+final class DockPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// The dock's background: a solid sidebar with a hairline on its right.
+/// Solid, so the macOS Dock holding the strip's space underneath never shows.
+private final class RootView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        bounds.fill()
+        NSColor.separatorColor.setFill()
+        NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
+    }
+}
+
+/// The search field's row: a magnifying glass in the icon column, the field after it.
+private final class SearchBar: NSView {
+    let field = NSTextField()
+    var onClick: (() -> Void)?
+    var metrics = Settings.shared.metrics { didSet { layoutField(); needsDisplay = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.placeholderString = "Search  ⌥Space"
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        addSubview(field)
+        layoutField()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+
+    private func layoutField() {
+        field.font = .systemFont(ofSize: metrics.font)
+        let h = ceil(metrics.font * 1.4)
+        field.frame = NSRect(x: metrics.textX - 2, y: (bounds.height - h) / 2 - 1, width: metrics.fullWidth - metrics.textX - 10, height: h)
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) { layoutField() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let config = NSImage.SymbolConfiguration(pointSize: metrics.icon * 0.6, weight: .medium)
+            .applying(.init(paletteColors: [.secondaryLabelColor]))
+        if let image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")?.withSymbolConfiguration(config) {
+            let s = image.size
+            image.draw(in: NSRect(x: metrics.pad + metrics.icon / 2 - s.width / 2, y: bounds.midY - s.height / 2, width: s.width, height: s.height))
+        }
+        NSColor.labelColor.withAlphaComponent(0.08).setFill()
+        NSRect(x: metrics.pad, y: 0, width: metrics.fullWidth - metrics.pad * 2, height: 1).fill()
+    }
+}
+
+/// Owns the dock's window: where it sits, when it opens and closes, the
+/// search field and the keyboard.
+///
+/// "Open" is one flag, `expanded`. Whether the pointer is on the dock is never
+/// taken from enter/exit events (they get lost when a window changes size
+/// under the pointer): it's a rectangle test against the pointer's position,
+/// made whenever the pointer moves and when a short timer comes due.
+final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
+    static let shared = DockController()
+
+    private let panel: DockPanel
+    private let root = RootView()
+    private let search = SearchBar()
+    private let scroll = NSScrollView()
+    private let list = DockListView()
+    private let notice = NSTextField(labelWithString: "")
+
+    private let store = Store.shared
+    private let settings = Settings.shared
+
+    private(set) var expanded = false
+    /// Opened with ⌥Space: stays open until Escape, a pick, or the pointer has come and gone.
+    private var openedByKeyboard = false
+    private var pointerVisited = false
+    private var menuOpen = false
+    /// The switcher is up: the dock stays open whatever the pointer does.
+    private var switching = false
+    /// The Space in front is a full-screen app's. There the dock behaves as
+    /// Hidden whatever the setting: nothing on screen until it's asked for.
+    private var inFullScreen = false
+    private var alwaysOpen: Bool { settings.mode == .open && !inFullScreen }
+    private var openWork: DispatchWorkItem?
+    private var closeWork: DispatchWorkItem?
+    private var noticeWork: DispatchWorkItem?
+    private var monitors: [Any] = []
+    /// While open, the pointer is also looked at a few times a second, so a
+    /// missed mouse event can never leave the dock stuck open.
+    private var watch: Timer?
+
+    private override init() {
+        panel = DockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init()
+        // Above the macOS Dock, which may be holding the strip's space underneath.
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
+        // Shown beside full-screen apps too, but only when asked for there (see `inFullScreen`).
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        panel.isOpaque = true
+        panel.backgroundColor = .windowBackgroundColor
+        panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.animationBehavior = .none
+        panel.acceptsMouseMovedEvents = true
+        panel.delegate = self
+        panel.contentView = root
+
+        search.autoresizingMask = [.minYMargin]
+        search.onClick = { [weak self] in self?.beginSearch() }
+        search.field.delegate = self
+        root.addSubview(search)
+
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.autoresizingMask = [.height]
+        scroll.documentView = list
+        list.controller = self
+        root.addSubview(scroll)
+
+        notice.font = .systemFont(ofSize: 11)
+        notice.textColor = .secondaryLabelColor
+        notice.lineBreakMode = .byTruncatingTail
+        notice.isHidden = true
+        root.addSubview(notice)
+    }
+
+    func start() {
+        store.onChange = { [weak self] in self?.reload() }
+        store.onNotice = { [weak self] in self?.say($0) }
+
+        let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseUp]
+        monitors.append(NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] _ in self?.pointerMoved() } as Any)
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: moves) { [weak self] event in
+            self?.pointerMoved()
+            return event
+        } as Any)
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            guard let self else { return event }
+            return self.key(event)
+        } as Any)
+
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in self?.menuOpen = true }
+        center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.menuOpen = false
+            self?.pointerMoved()
+        }
+        for name in [NSApplication.didChangeScreenParametersNotification, Settings.changed, SystemDock.changed] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.settingsChanged() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            let now = Spaces.currentIsFullScreen()
+            guard now != self.inFullScreen else { return }
+            self.inFullScreen = now
+            self.settingsChanged()
+        }
+        inFullScreen = Spaces.currentIsFullScreen()
+        settingsChanged()
+    }
+
+    private func settingsChanged() {
+        if alwaysOpen { expanded = true } else if !isPointerInside, !panel.isKeyWindow, !switching { expanded = false }
+        store.recompose()
+        layout(animated: false)
+        reload()
+    }
+
+    // MARK: Where the dock sits
+
+    private var screen: NSScreen? { NSScreen.screens.first }
+
+    private var openFrame: NSRect {
+        guard let s = screen else { return .zero }
+        let v = s.visibleFrame
+        return NSRect(x: s.frame.minX, y: v.minY, width: settings.metrics.fullWidth, height: v.height)
+    }
+
+    /// The strip's frame, or nil when a closed dock isn't on screen at all.
+    private var closedFrame: NSRect? {
+        guard settings.mode == .strip, !inFullScreen else { return nil }
+        var f = openFrame
+        f.size.width = settings.metrics.stripWidth
+        return f
+    }
+
+    /// Where the pointer counts as "on the dock" right now.
+    private var zone: NSRect {
+        if expanded { return openFrame.insetBy(dx: -4, dy: 0) }
+        if let strip = closedFrame { return strip.insetBy(dx: -4, dy: 0) }
+        // Hidden: the screen's very edge.
+        let f = openFrame
+        return NSRect(x: f.minX - 4, y: f.minY, width: 5, height: f.height)
+    }
+
+    /// Set from Terminal (`--ctl pointer:x,y`) to check opening and closing without moving the real pointer.
+    private var pretendPointer: NSPoint?
+    private var isPointerInside: Bool { zone.contains(pretendPointer ?? NSEvent.mouseLocation) }
+
+    private func layout(animated: Bool) {
+        let m = settings.metrics
+        let open = openFrame
+        search.metrics = m
+        search.frame = NSRect(x: 0, y: open.height - m.searchHeight, width: m.fullWidth, height: m.searchHeight)
+        scroll.frame = NSRect(x: 0, y: 0, width: m.fullWidth, height: open.height - m.searchHeight)
+        notice.frame = NSRect(x: m.pad, y: 8, width: m.fullWidth - m.pad * 2, height: 16)
+        sizeList()
+        list.expanded = expanded
+        panel.hasShadow = expanded && !alwaysOpen
+
+        guard let target = expanded ? open : closedFrame else {
+            // Hidden and closed: fade out, then leave the screen.
+            guard panel.isVisible else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = animated ? 0.1 : 0
+                panel.animator().alphaValue = 0
+            }, completionHandler: { [self] in
+                if !expanded, closedFrame == nil { panel.orderOut(nil) }
+            })
+            return
+        }
+        if !panel.isVisible || panel.alphaValue < 1, closedFrame == nil {
+            // Hidden and opening: appears in place.
+            panel.setFrame(target, display: true)
+            if !panel.isVisible { panel.alphaValue = 0 }
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = animated ? 0.1 : 0
+                panel.animator().alphaValue = 1
+            }
+            return
+        }
+        panel.alphaValue = 1
+        if !panel.isVisible {
+            panel.setFrame(target, display: true)
+            panel.orderFrontRegardless()
+        } else if panel.frame != target {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = animated ? 0.13 : 0
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(target, display: true)
+            }
+        }
+    }
+
+    private func sizeList() {
+        let m = settings.metrics
+        list.frame = NSRect(x: 0, y: 0, width: m.fullWidth, height: max(list.contentHeight, scroll.contentSize.height))
+    }
+
+    private func reload() {
+        list.set(rows: store.shown, hints: store.showHints ? store.hints : [:], selection: store.selection, metrics: settings.metrics)
+        sizeList()
+        if let s = store.selection, s < store.shown.count { scrollToRow(s) }
+    }
+
+    private func scrollToRow(_ i: Int) {
+        // Rows are laid out top down in a flipped view, so their frames can be asked for directly.
+        let m = settings.metrics
+        var y: CGFloat = 6
+        for (j, row) in store.shown.enumerated() where j < i {
+            switch row.kind {
+            case .window: y += m.windowRow
+            case .divider: y += 13
+            case .header(let t): y += t.isEmpty ? 13 : 24
+            default: y += m.row
+            }
+        }
+        list.scrollToVisible(NSRect(x: 0, y: y - 4, width: 10, height: m.row + 8))
+    }
+
+    // MARK: Opening and closing
+
+    private func pointerMoved() {
+        store.setPointerOnDock(isPointerInside && panel.isVisible)
+        if expanded {
+            if isPointerInside {
+                pointerVisited = true
+                closeWork?.cancel()
+                closeWork = nil
+            } else if closeWork == nil {
+                scheduleClose(after: 0.25)
+            }
+        } else if isPointerInside, NSEvent.pressedMouseButtons == 0 {
+            guard openWork == nil else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.openWork = nil
+                // Still there after a moment: it wasn't just passing by.
+                if !self.expanded, self.isPointerInside, NSEvent.pressedMouseButtons == 0 { self.expand(byKeyboard: false) }
+            }
+            openWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + (settings.mode == .hidden ? 0.15 : 0.1), execute: work)
+        } else {
+            openWork?.cancel()
+            openWork = nil
+        }
+    }
+
+    private func scheduleClose(after delay: TimeInterval) {
+        closeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.closeWork = nil
+            self?.closeIfIdle()
+        }
+        closeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Closes the dock unless something says it's still in use. Each reason to
+    /// wait is looked at again a moment later.
+    private func closeIfIdle() {
+        guard expanded, !alwaysOpen, !switching, !isPointerInside else { return }
+        if menuOpen || list.isDragging || NSEvent.pressedMouseButtons != 0 {
+            scheduleClose(after: 0.3)
+            return
+        }
+        if panel.isKeyWindow, !store.query.isEmpty || (openedByKeyboard && !pointerVisited) { return }
+        collapse()
+    }
+
+    private func expand(byKeyboard: Bool) {
+        openedByKeyboard = byKeyboard
+        pointerVisited = false
+        guard !expanded else { return }
+        expanded = true
+        layout(animated: true)
+        watch?.invalidate()
+        watch = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in self?.pointerMoved() }
+        Scanner.shared.setInterval(1)
+        Scanner.shared.request()
+        AppIndex.shared.refresh()
+    }
+
+    private func collapse() {
+        endSearch()
+        giveBackKeyboard()
+        guard expanded, !alwaysOpen else { return }
+        expanded = false
+        watch?.invalidate()
+        watch = nil
+        layout(animated: true)
+        Scanner.shared.setInterval(3)
+    }
+
+    private func endSearch() {
+        openedByKeyboard = false
+        store.showHints = false
+        store.selection = nil
+        if !store.query.isEmpty || !search.field.stringValue.isEmpty {
+            search.field.stringValue = ""
+            store.setQuery("")
+        }
+    }
+
+    /// Hands the keyboard back to the app in front. The dock is a panel that
+    /// never makes its own app active, so taking it off screen for an instant
+    /// is what returns typing to the window that had it.
+    private func giveBackKeyboard() {
+        guard panel.isKeyWindow else { return }
+        panel.makeFirstResponder(nil)
+        panel.orderOut(nil)
+        if expanded || closedFrame != nil { panel.orderFrontRegardless() }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        // Typing moved elsewhere (a click in another app): the search is over.
+        endSearch()
+        if !isPointerInside { scheduleClose(after: 0.05) }
+    }
+
+    // MARK: The switcher
+
+    func showSwitcher() {
+        guard store.isSwitching else { return }
+        // A search in progress gives way, without losing the switcher's own selection.
+        let selected = store.selection
+        endSearch()
+        giveBackKeyboard()
+        store.selection = selected
+        switching = true
+        if !expanded { expand(byKeyboard: false) }
+    }
+
+    func hideSwitcher() {
+        guard switching else { return }
+        switching = false
+        if !isPointerInside { collapse() }
+    }
+
+    /// A file is being dragged over the strip: open up so it can be dropped at a place.
+    func fileDragEntered() {
+        if !expanded { expand(byKeyboard: false) }
+    }
+
+    // MARK: Search and keys
+
+    /// ⌥Space: opens the dock with the keyboard in the search field; again closes it.
+    func toggleSearch() {
+        if panel.isKeyWindow, expanded {
+            if alwaysOpen || isPointerInside { endSearch(); giveBackKeyboard() } else { collapse() }
+            return
+        }
+        beginSearch()
+        store.showHints = NSEvent.modifierFlags.contains(.option)
+    }
+
+    private func beginSearch() {
+        if !expanded { expand(byKeyboard: true) } else { openedByKeyboard = true; pointerVisited = isPointerInside }
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(search.field)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        store.showHints = false
+        store.setQuery(search.field.stringValue)
+    }
+
+    private func key(_ event: NSEvent) -> NSEvent? {
+        guard panel.isKeyWindow, expanded else { return event }
+        if event.type == .keyDown { store.noteInput() }
+        if event.type == .flagsChanged {
+            store.showHints = event.modifierFlags.contains(.option) && store.query.isEmpty
+            return event
+        }
+        switch event.keyCode {
+        case 53: // Escape: clear the search first, then close.
+            if !store.query.isEmpty {
+                search.field.stringValue = ""
+                store.setQuery("")
+            } else if alwaysOpen || isPointerInside {
+                endSearch()
+                giveBackKeyboard()
+            } else {
+                collapse()
+            }
+            return nil
+        case 125: store.moveSelection(1); return nil
+        case 126: store.moveSelection(-1); return nil
+        case 36, 76:
+            if let s = store.selection, s < store.shown.count { keyboardPick(store.shown[s], event) }
+            return nil
+        default: break
+        }
+        // ⌥ and a row's letter picks the row.
+        if event.modifierFlags.contains(.option), store.query.isEmpty,
+           let letter = KeyboardLayout.letter(forKeyCode: event.keyCode),
+           let row = store.rows.first(where: { store.hints[$0.id] == letter }) {
+            keyboardPick(row, event)
+            return nil
+        }
+        return event
+    }
+
+    private func keyboardPick(_ row: Row, _ event: NSEvent) {
+        store.pick(row, Store.Modifiers(command: event.modifierFlags.contains(.command), option: false))
+        if case .folder = row.kind { return } // opening a folder isn't leaving the dock
+        if alwaysOpen || isPointerInside { endSearch(); giveBackKeyboard() } else { collapse() }
+    }
+
+    // MARK: Clicks
+
+    func clicked(_ row: Row, part: DockListView.Part, event: NSEvent) {
+        store.noteInput()
+        if case .window(let w, _) = row.kind, part != .row {
+            if part == .close { store.close(w) } else { store.minimize(w) }
+            return
+        }
+        let flags = event.modifierFlags
+        store.pick(row, Store.Modifiers(command: flags.contains(.command), option: flags.contains(.option)))
+        if !store.query.isEmpty { endSearch() }
+    }
+
+    private func say(_ text: String) {
+        notice.stringValue = text
+        notice.isHidden = false
+        noticeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.notice.isHidden = true }
+        noticeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+
+    // MARK: Right-click menus
+
+    func menu(for row: Row?) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ActionItem(title, action)) }
+        var anchor: UUID?
+
+        switch row?.kind {
+        case .app(let ref, let pid, let entry):
+            anchor = entry
+            add(pid == nil ? "Open" : "Show") { [store] in if let row { store.pick(row, Store.Modifiers(option: true)) } }
+            if let pid {
+                add("New Window") { [store] in if let row { store.pick(row, Store.Modifiers(command: true)) } }
+                add("Hide") { [store] in store.hide(pid: pid) }
+                add("Quit") { [store] in store.quit(pid: pid) }
+            }
+            menu.addItem(.separator())
+            if let entry {
+                if DockList.parent(of: entry, in: store.entries) != nil {
+                    add("Move Out of Folder") { [store] in store.moveOutOfFolder(entry) }
+                }
+                add("Remove from Dock") { [store] in store.remove(entry) }
+            } else {
+                add("Keep in Dock") { [store] in store.pin(ref) }
+            }
+            add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ref.path)]) }
+            if let sole = row?.soleWindow {
+                menu.addItem(.separator())
+                addArranging(sole, to: menu)
+            }
+        case .window(let w, _):
+            add("Show") { [store] in if let row { store.pick(row, Store.Modifiers(option: true)) } }
+            add("Minimize") { [store] in store.minimize(w) }
+            add("Close") { [store] in store.close(w) }
+            menu.addItem(.separator())
+            addArranging(w, to: menu)
+            return menu
+        case .layout(let id, let name, _):
+            anchor = id
+            add("Open") { [store] in if let row { store.pick(row) } }
+            add("Update to the Windows Out Now") { [store] in store.updateLayout(id) }
+            add("Rename…") { [weak self] in
+                if let new = self?.ask("Layout name", name) { self?.store.rename(id, to: new) }
+            }
+            add("Remove Layout") { [store] in store.remove(id) }
+        case .folder(let id, let name, _, _):
+            anchor = id
+            add("Rename…") { [weak self] in
+                if let new = self?.ask("Folder name", name) { self?.store.rename(id, to: new) }
+            }
+            add("Remove Folder, Keep Apps") { [store] in store.remove(id) }
+        case .divider(let id):
+            anchor = id
+            add("Remove Divider") { [store] in store.remove(id) }
+        default: break
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        add("New Folder…") { [weak self] in
+            if let name = self?.ask("Folder name", "Folder") { self?.store.addFolder(named: name, after: anchor) }
+        }
+        add("Add Divider") { [store] in store.addDivider(after: anchor) }
+        add("Save Windows as Layout…") { [weak self] in
+            if let name = self?.ask("Layout name", "Layout") { self?.store.saveLayout(named: name) }
+        }
+        menu.addItem(.separator())
+        add("Settings…") { SettingsWindow.show() }
+        return menu
+    }
+
+    /// Left Half, Right Half, Fill, and Side by Side with another window.
+    private func addArranging(_ w: WindowInfo, to menu: NSMenu) {
+        menu.addItem(ActionItem("Left Half") { [store] in store.tile(w, Arrange.left) })
+        menu.addItem(ActionItem("Right Half") { [store] in store.tile(w, Arrange.right) })
+        menu.addItem(ActionItem("Fill") { [store] in store.tile(w, Arrange.full) })
+        let others = store.otherWindows(than: w)
+        guard !others.isEmpty else { return }
+        let side = NSMenuItem(title: "Side by Side with", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        for (other, title) in others.prefix(20) {
+            sub.addItem(ActionItem(title) { [store] in store.sideBySide(left: other, right: w) })
+        }
+        side.submenu = sub
+        menu.addItem(side)
+    }
+
+    private func ask(_ title: String, _ value: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: value)
+        field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+
+    // MARK: For checking the app from Terminal
+
+    func describe() -> String {
+        var out = ["mode=\(settings.mode.rawValue) expanded=\(expanded) key=\(panel.isKeyWindow) visible=\(panel.isVisible) switching=\(switching) fullscreen=\(inFullScreen)",
+                   "frame=\(panel.frame) open=\(openFrame) screen=\(screen?.frame ?? .zero) visible=\(screen?.visibleFrame ?? .zero)",
+                   "access=\(AX.trusted) dockChanged=\(SystemDock.shared.isChanged) holdsSpace=\(SystemDock.shared.holdsSpace)",
+                   "query=\"\(store.query)\" selection=\(store.selection.map(String.init) ?? "-") apps=\(store.state.apps.count) front=\(store.state.frontPid ?? 0)/\(store.state.frontWindow ?? 0)"]
+        for row in store.shown {
+            let hint = store.hints[row.id].map { String($0) } ?? " "
+            out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")")
+        }
+        return out.joined(separator: "\n")
+    }
+
+    func debug(_ command: String) {
+        let parts = command.split(separator: ":", maxSplits: 1).map(String.init)
+        switch parts[0] {
+        case "open": expand(byKeyboard: true)
+        case "close": collapse()
+        case "search": toggleSearch()
+        case "pick": if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }) { store.pick(row) }
+        case "add": if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }) { store.pick(row, Store.Modifiers(option: true)) }
+        case "minimize", "closewindow":
+            if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }), case .window(let w, _) = row.kind {
+                if parts[0] == "minimize" { store.minimize(w) } else { store.close(w) }
+            }
+        case "back": store.goBack()
+        case "savelayout": store.saveLayout(named: parts.count > 1 ? parts[1] : "Layout")
+        case "tile":
+            let kv = (parts.count > 1 ? parts[1] : "").split(separator: "=").map(String.init)
+            if kv.count == 2, let row = store.rows.first(where: { $0.id == kv[0] }) {
+                let box = kv[1] == "left" ? Arrange.left : (kv[1] == "right" ? Arrange.right : Arrange.full)
+                if case .window(let w, _) = row.kind { store.tile(w, box) } else if let w = row.soleWindow { store.tile(w, box) }
+            }
+        case "remove":
+            if parts.count > 1, let row = store.rows.first(where: { $0.id == parts[1] }), case .layout(let id, _, _) = row.kind { store.remove(id) }
+        case "switch":
+            if store.isSwitching { store.stepApp(1) } else if store.beginSwitch(backward: false) { showSwitcher() }
+        case "switchend":
+            store.endSwitch(confirm: parts.count > 1 && parts[1] == "pick")
+            hideSwitcher()
+        case "pointer":
+            let xy = (parts.count > 1 ? parts[1] : "").split(separator: ",").compactMap { Double($0) }
+            pretendPointer = xy.count == 2 ? NSPoint(x: xy[0], y: xy[1]) : nil
+            pointerMoved()
+        case "click":
+            // A real mouse-down and mouse-up through the window, at the row's place.
+            guard parts.count > 1, let p = list.center(ofRow: parts[1]) else { break }
+            let at = list.convert(p, to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    panel.sendEvent(e)
+                }
+            }
+        case "set":
+            let kv = (parts.count > 1 ? parts[1] : "").split(separator: "=").map(String.init)
+            guard kv.count == 2 else { break }
+            switch kv[0] {
+            case "solo": settings.solo = kv[1] == "true"
+            case "clickAgain": settings.clickAgainPutsAway = kv[1] == "true"
+            case "mode": settings.mode = DockMode(rawValue: kv[1]) ?? settings.mode
+            case "textSize": settings.textSize = TextSize(rawValue: kv[1]) ?? settings.textSize
+            case "back": settings.back = kv[1] == "true"
+            case "switcher": settings.switcher = SwitcherKey(rawValue: kv[1]) ?? .off
+            case "keepSpace": settings.keepSpace = kv[1] == "true"
+            default: break
+            }
+        case "query":
+            search.field.stringValue = parts.count > 1 ? parts[1] : ""
+            store.setQuery(search.field.stringValue)
+        default: break
+        }
+    }
+}
+
+/// A menu item that runs a closure.
+final class ActionItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, _ handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func run() { handler() }
+}

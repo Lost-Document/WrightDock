@@ -1,0 +1,424 @@
+// The dock's rules, checked. Run with scripts/test.sh. A plain program rather
+// than a test framework, so it builds with any Swift toolchain.
+
+nonisolated(unsafe) var failures = 0
+nonisolated(unsafe) var checks = 0
+nonisolated(unsafe) var current = ""
+
+func expect(_ condition: @autoclosure () -> Bool, file: StaticString = #fileID, line: UInt = #line) {
+    checks += 1
+    if !condition() {
+        failures += 1
+        print("FAILED  \(current)  (\(file):\(line))")
+    }
+}
+
+import Foundation
+import DockCore
+
+private let zen = AppRef(path: "/Applications/Zen.app", name: "Zen")
+private let mail = AppRef(path: "/Applications/Mail.app", name: "Mail")
+private let notes = AppRef(path: "/Applications/Notes.app", name: "Notes")
+private let term = AppRef(path: "/Applications/Terminal.app", name: "Terminal")
+
+private func win(_ id: UInt32, _ pid: Int32, _ title: String, minimized: Bool = false) -> WindowInfo {
+    WindowInfo(id: id, pid: pid, title: title, minimized: minimized)
+}
+
+private func ids(_ rows: [Row]) -> [String] { rows.map(\.id) }
+
+struct Rows {
+    func pinnedAppsKeepTheirOrderWhateverIsRunning() {
+        let entries: [Entry] = [.app(zen), .app(mail), .app(notes)]
+        let state = SystemState(apps: [RunningApp(pid: 3, path: notes.path, name: "Notes"), RunningApp(pid: 1, path: zen.path, name: "Zen")], frontPid: 3)
+        let rows = Compose.rows(entries: entries, state: state)
+        expect(ids(rows).prefix(3) == ["app:\(zen.path)", "app:\(mail.path)", "app:\(notes.path)"])
+        expect(rows[0].mark == .running)
+        expect(rows[1].mark == .none)
+        expect(rows[2].mark == .front)
+    }
+
+    func oneWindowStandsForItsApp_twoAreListedOldestFirst() {
+        let one = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(10, 1, "A")])])
+        let rows1 = Compose.rows(entries: [.app(zen)], state: one)
+        expect(rows1[0].soleWindow?.id == 10)
+        expect(!ids(rows1).contains("win:10"))
+
+        let two = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(12, 1, "B"), win(10, 1, "A")])],
+                              frontPid: 1, frontWindow: 12)
+        let rows2 = Compose.rows(entries: [.app(zen)], state: two)
+        expect(Array(ids(rows2).prefix(3)) == ["app:\(zen.path)", "win:10", "win:12"])
+        expect(rows2[0].soleWindow == nil)
+        expect(rows2[1].mark == .none)
+        expect(rows2[2].mark == .front)
+    }
+
+    func windowsCanBeTurnedOff() {
+        let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(1, 1, "A"), win(2, 1, "B")])])
+        let rows = Compose.rows(entries: [.app(zen)], state: state, options: ComposeOptions(showWindows: false))
+        expect(!ids(rows).contains { $0.hasPrefix("win:") })
+    }
+
+    func putAwayIsItsOwnMark() {
+        let hidden = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", hidden: true, windows: [win(1, 1, "A"), win(2, 1, "B")])], frontPid: 1)
+        let rows = Compose.rows(entries: [.app(zen)], state: hidden)
+        expect(rows[0].mark == .away)
+        expect(rows[1].mark == .away && rows[2].mark == .away)
+
+        let minimized = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(1, 1, "A", minimized: true)])], frontPid: 1)
+        expect(Compose.rows(entries: [.app(zen)], state: minimized)[0].mark == .away)
+
+        // Running with no window here is still running, not put away.
+        let none = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen")])
+        expect(Compose.rows(entries: [.app(zen)], state: none)[0].mark == .running)
+    }
+
+    func openSectionListsOnlyWhatIsNotInYourList() {
+        let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen"), RunningApp(pid: 2, path: term.path, name: "Terminal")])
+        let rows = Compose.rows(entries: [.app(zen)], state: state)
+        expect(ids(rows) == ["app:\(zen.path)", "header:open", "app:\(term.path)", "header:end", "action:desktop"])
+        let quiet = Compose.rows(entries: [.app(zen)], state: SystemState())
+        expect(!ids(quiet).contains("header:open"))
+    }
+
+    func aClosedFolderStillListsWhatIsRunningInIt() {
+        var folder = Entry.folder("Chat", [.app(mail), .app(notes)])
+        let state = SystemState(apps: [RunningApp(pid: 2, path: notes.path, name: "Notes")])
+        let open = Compose.rows(entries: [folder], state: state)
+        expect(Array(ids(open).prefix(3)) == ["folder:\(folder.id)", "app:\(mail.path)", "app:\(notes.path)"])
+        expect(open.prefix(3).allSatisfy { $0.folder == folder.id })
+        folder.isOpen = false
+        let closed = Compose.rows(entries: [folder], state: state)
+        expect(Array(ids(closed).prefix(2)) == ["folder:\(folder.id)", "app:\(notes.path)"])
+        // An app in a folder isn't repeated under Open.
+        expect(!ids(closed).contains("header:open"))
+    }
+
+    func showDesktopBecomesBringBack_andAccessIsAskedForAtTheTop() {
+        let rows = Compose.rows(entries: [], state: SystemState(), options: ComposeOptions(desktopCleared: true, needsAccess: true))
+        expect(rows.first?.kind == .action(.allowAccess, "Allow Accessibility…"))
+        expect(rows.last?.kind == .action(.bringBack, "Bring windows back"))
+    }
+
+    func badgesFollowTheApp() {
+        let state = SystemState(apps: [RunningApp(pid: 1, path: mail.path, name: "Mail")], badges: [mail.path: "3"])
+        expect(Compose.rows(entries: [.app(mail)], state: state)[0].badge == "3")
+    }
+}
+
+struct Letters {
+    private func rows(_ refs: [AppRef]) -> [Row] { Compose.rows(entries: refs.map { .app($0) }, state: SystemState()) }
+
+    func eachRowGetsALetterFromItsOwnName() {
+        let h = Hints.assign(rows([zen, mail, notes]))
+        expect(h["app:\(zen.path)"] == "z")
+        expect(h["app:\(mail.path)"] == "m")
+        expect(h["app:\(notes.path)"] == "n")
+    }
+
+    func aTakenLetterMovesToTheNextOne() {
+        let maps = AppRef(path: "/Applications/Maps.app", name: "Maps")
+        let h = Hints.assign(rows([mail, maps]))
+        expect(h["app:\(mail.path)"] == "m")
+        expect(h["app:\(maps.path)"] == "a")
+    }
+
+    func lettersStayPutWhenRowsComeAndGo() {
+        let before = Hints.assign(rows([mail, notes]))
+        let maps = AppRef(path: "/Applications/Maps.app", name: "Maps")
+        let after = Hints.assign(rows([maps, mail, notes]), keeping: before)
+        expect(after["app:\(mail.path)"] == "m")
+        expect(after["app:\(notes.path)"] == "n")
+        expect(after["app:\(maps.path)"] == "a")
+        expect(Set(after.values).count == after.count)
+    }
+
+    func headingsAndDividersHaveNone() {
+        let all = Compose.rows(entries: [.app(zen), .divider()], state: SystemState())
+        expect(Hints.assign(all).keys.sorted() == ["app:\(zen.path)"])
+    }
+}
+
+struct Editing {
+    func moveBeforeAndAfter() {
+        let a = Entry.app(zen), b = Entry.app(mail), c = Entry.app(notes)
+        expect(DockList.moving(c.id, to: .before(a.id), in: [a, b, c]).map(\.id) == [c.id, a.id, b.id])
+        expect(DockList.moving(a.id, to: .after(c.id), in: [a, b, c]).map(\.id) == [b.id, c.id, a.id])
+        expect(DockList.moving(a.id, to: .end, in: [a, b, c]).map(\.id) == [b.id, c.id, a.id])
+        expect(DockList.moving(a.id, to: .before(a.id), in: [a, b, c]) == [a, b, c])
+    }
+
+    func intoAndOutOfAFolder() {
+        let a = Entry.app(zen), b = Entry.app(mail)
+        var f = Entry.folder("Work", [b])
+        f.isOpen = false
+        let into = DockList.moving(a.id, to: .into(f.id), in: [a, f])
+        expect(into.count == 1)
+        expect(into[0].children.map(\.id) == [b.id, a.id])
+        expect(into[0].isOpen) // dropping into a folder opens it
+        let out = DockList.moving(b.id, to: .after(f.id), in: [a, f])
+        expect(out.map(\.id) == [a.id, f.id, b.id])
+        expect(out[1].children.isEmpty)
+        expect(DockList.parent(of: b.id, in: [a, f]) == f.id)
+    }
+
+    func foldersAreOneLevelDeep() {
+        let b = Entry.app(mail)
+        let f = Entry.folder("Work", [b]), g = Entry.folder("Play")
+        // A folder aimed inside another lands beside it.
+        expect(DockList.moving(g.id, to: .into(f.id), in: [f, g]).map(\.id) == [g.id, f.id])
+        expect(DockList.moving(g.id, to: .after(b.id), in: [f, g]).map(\.id) == [f.id, g.id])
+        // And never inside itself.
+        expect(DockList.moving(f.id, to: .before(b.id), in: [f, g]) == [f, g])
+    }
+
+    func removingAndFinding() {
+        let a = Entry.app(zen), b = Entry.app(mail)
+        let f = Entry.folder("Work", [b])
+        expect(DockList.removing(b.id, from: [a, f])[1].children.isEmpty)
+        expect(DockList.contains([a, f], path: mail.path))
+        expect(DockList.apps(in: [a, f]) == [zen, mail])
+        expect(DockList.updating(f.id, in: [a, f]) { $0.folderName = "X" }[1].folderName == "X")
+    }
+
+    func theFileSurvivesARoundTripAndMissingFields() throws {
+        let list: [Entry] = [.app(zen), .folder("Work", [.app(mail)]), .divider()]
+        let back = try JSONDecoder().decode([Entry].self, from: JSONEncoder().encode(list))
+        expect(back == list)
+        let sparse = #"[{"app":{"path":"/Applications/Zen.app","name":"Zen"}}]"#.data(using: .utf8)!
+        let loaded = try JSONDecoder().decode([Entry].self, from: sparse)
+        expect(loaded[0].app == zen && loaded[0].isOpen && !loaded[0].isDivider)
+    }
+
+    func theOldAppsListIsReadWithoutItsLayouts() {
+        let old = """
+        {"main":[
+          {"id":"26318522-C04B-47E2-B06D-2836790010F4","app":{"path":"/Applications/Zen.app","name":"Zen"},"children":[],"isOpen":true,"isDivider":false},
+          {"id":"36318522-C04B-47E2-B06D-2836790010F4","folderName":"AI","isOpen":false,"isDivider":false,"children":[
+             {"id":"46318522-C04B-47E2-B06D-2836790010F4","app":{"path":"/Applications/Mail.app","name":"Mail"},"children":[],"isOpen":true,"isDivider":false}]},
+          {"id":"56318522-C04B-47E2-B06D-2836790010F4","folderName":"Work","layout":{"slots":[]},"children":[],"isOpen":true,"isDivider":false},
+          {"id":"66318522-C04B-47E2-B06D-2836790010F4","children":[],"isOpen":true,"isDivider":true}
+        ],"shared":[]}
+        """.data(using: .utf8)!
+        let list = DockList.importLegacy(old)
+        expect(list?.count == 3)
+        expect(list?[0].app == zen)
+        expect(list?[1].folderName == "AI" && list?[1].isOpen == false && list?[1].children.first?.app == mail)
+        expect(list?[2].isDivider == true)
+        let plain = #"[{"app":{"path":"/Applications/Zen.app","name":"Zen"}}]"#.data(using: .utf8)!
+        expect(DockList.importLegacy(plain)?.first?.app == zen)
+    }
+}
+
+struct Searching {
+    func matchesRankPrefixWordInitialsThenInside() {
+        expect(Search.score("ma", in: "Mail") == 0)
+        expect(Search.score("stu", in: "Android Studio") == 1)
+        expect(Search.score("vsc", in: "Visual Studio Code") == 2)
+        expect(Search.score("ote", in: "Notes") == 3)
+        expect(Search.score("xyz", in: "Notes") == nil)
+        expect(Search.score("", in: "Notes") == nil)
+    }
+
+    func appsComeFirstRunningOnesAheadThenWindowsByTitle() {
+        let maps = AppRef(path: "/Applications/Maps.app", name: "Maps")
+        let state = SystemState(apps: [
+            RunningApp(pid: 1, path: mail.path, name: "Mail"),
+            RunningApp(pid: 2, path: zen.path, name: "Zen", windows: [win(7, 2, "Maps of Europe"), win(8, 2, "News")]),
+        ])
+        let rows = Search.results("ma", apps: [maps, mail, notes], state: state, entries: [])
+        expect(ids(rows) == ["app:\(mail.path)", "app:\(maps.path)", "win:7"])
+        expect(rows[2].detail == "Zen")
+    }
+
+    func anAppIsListedOnce() {
+        let state = SystemState(apps: [RunningApp(pid: 1, path: mail.path, name: "Mail")])
+        let rows = Search.results("mail", apps: [mail], state: state, entries: [.app(mail)])
+        expect(ids(rows) == ["app:\(mail.path)"])
+    }
+}
+
+struct WindowTitles {
+    func theAppsNameAndTerminalNoiseAreDropped() {
+        expect(Titles.clean("README.md — Visual Studio Code", appName: "Visual Studio Code") == "README.md")
+        expect(Titles.clean("osama — zsh — 101×30", appName: "Terminal", user: "osama") == "zsh")
+        expect(Titles.clean("", appName: "Notes") == "Untitled")
+        expect(Titles.clean("Notes", appName: "Notes") == "Untitled")
+        expect(Titles.clean("Inbox - Mail", appName: "Mail") == "Inbox")
+    }
+
+    func sameTitlesAreNumberedOldestFirst() {
+        let out = Titles.tellingApart([win(9, 1, "zsh"), win(4, 1, "zsh"), win(5, 1, "vim")])
+        expect(out.map(\.title) == ["zsh 2", "zsh", "vim"])
+    }
+}
+
+struct Sizing {
+    func theMacOSDockIsSizedToHoldTheStrip() {
+        expect(DockSizing.tilesize(forWidth: 50) == 30)
+        expect(DockSizing.tilesize(forWidth: 30) == 16)
+        expect(DockSizing.tilesize(forWidth: 70) == 44)
+        expect(DockSizing.tilesize(forWidth: 100) == 74)
+    }
+}
+
+struct HoldingStill {
+    func rowsKeepTheirPlacesWhileHeld() {
+        let before = Compose.rows(entries: [.app(zen), .app(mail)], state: SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(1, 1, "A"), win(2, 1, "B")])]))
+        // Zen's second window closes, Terminal starts, Mail comes forward.
+        let after = Compose.rows(entries: [.app(zen), .app(mail)], state: SystemState(apps: [
+            RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(1, 1, "A")]),
+            RunningApp(pid: 2, path: mail.path, name: "Mail"), RunningApp(pid: 3, path: term.path, name: "Terminal")], frontPid: 2))
+        let held = Compose.holding(old: before, new: after)
+        expect(held != nil)
+        expect(held.map(ids) == ids(before)) // nothing added, removed or moved
+        expect(held?.first { $0.id == "app:\(mail.path)" }?.mark == .front) // marks still change
+        expect(Compose.holding(old: after, new: after) == nil) // nothing waiting
+    }
+}
+
+struct Switching {
+    func mostRecentlyUsedFirstWithWindowsUnder() {
+        let state = SystemState(apps: [
+            RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(5, 1, "A"), win(6, 1, "B")]),
+            RunningApp(pid: 2, path: mail.path, name: "Mail"), RunningApp(pid: 3, path: notes.path, name: "Notes")], frontPid: 2)
+        let rows = Compose.switcher(state: state, recent: [2, 3])
+        expect(ids(rows) == ["app:\(mail.path)", "app:\(notes.path)", "app:\(zen.path)", "win:5", "win:6"])
+    }
+}
+
+struct GoingBack {
+    func backReturnsToTheWindowBeforeAndFlips() {
+        var t = Trail()
+        let a = Trail.Stop(pid: 1, window: 10), b = Trail.Stop(pid: 2, window: 20), c = Trail.Stop(pid: 3, window: 30)
+        t.note(a, at: 0); t.note(b, at: 5)
+        expect(t.target == a)
+        expect(t.back(at: 6) == a)
+        expect(t.target == b) // again goes to where you just were
+        expect(t.back(at: 6.2) == b)
+        expect(t.target == a)
+        t.note(c, at: 20)
+        expect(t.target == b)
+    }
+
+    func passingThroughDoesNotCount() {
+        var t = Trail()
+        let a = Trail.Stop(pid: 1, window: 10), b = Trail.Stop(pid: 2, window: 20), c = Trail.Stop(pid: 3, window: 30)
+        t.note(a, at: 0); t.note(b, at: 5); t.note(c, at: 5.3) // b was in front for 0.3s
+        expect(t.target == a)
+    }
+
+    func closedWindowsDropOut() {
+        var t = Trail()
+        let a = Trail.Stop(pid: 1, window: 10), b = Trail.Stop(pid: 2, window: 20), c = Trail.Stop(pid: 3, window: 30)
+        t.note(a, at: 0); t.note(b, at: 5); t.note(c, at: 10)
+        t.prune(pids: [1, 2, 3], windows: [10, 30])
+        expect(t.target == a)
+        t.prune(pids: [3])
+        expect(t.target == nil)
+    }
+}
+
+struct Arranging {
+    func fractionsRoundTrip() {
+        let area = CGRect(x: 54, y: 30, width: 2506, height: 1410)
+        let frame = CGRect(x: 54, y: 30, width: 1253, height: 1410)
+        expect(Arrange.fraction(of: frame, in: area) == Arrange.left)
+        expect(Arrange.frame(of: Arrange.right, in: area) == CGRect(x: 1307, y: 30, width: 1253, height: 1410))
+    }
+
+    func slotsTakeTheirTitleMatchThenWhatIsOut() {
+        let slots = [SavedLayout.Slot(app: zen, box: Arrange.left), SavedLayout.Slot(app: zen, box: Arrange.right, title: "Docs"),
+                     SavedLayout.Slot(app: mail, box: Arrange.full)]
+        let picked = Arrange.assign(slots, windows: [zen.path: [win(1, 1, "Docs"), win(2, 1, "News", minimized: true), win(3, 1, "Home")]])
+        expect(picked[1]?.id == 1) // the title match, though an earlier slot came first
+        expect(picked[0]?.id == 3) // out before minimized
+        expect(picked[2] == nil)   // Mail has no window
+    }
+
+    func aLayoutIsARowInYourListAndSurvivesTheFile() {
+        let entry = Entry.layout("Work", SavedLayout(slots: [SavedLayout.Slot(app: zen, box: Arrange.left, title: "A")]))
+        let rows = Compose.rows(entries: [entry, .app(mail)], state: SystemState())
+        expect(rows[0].kind == .layout(id: entry.id, name: "Work", count: 1))
+        expect(!entry.isFolder)
+        let back = try! JSONDecoder().decode([Entry].self, from: JSONEncoder().encode([entry]))
+        expect(back == [entry])
+        expect(Hints.assign(rows)["layout:\(entry.id)"] == "w")
+    }
+
+    func theBackRowIsAlwaysThereWhileBackIsOn() {
+        let none = Compose.rows(entries: [], state: SystemState(), options: ComposeOptions(back: ""))
+        expect(none[0].title == "Back" && none[0].mark == .away)
+        let some = Compose.rows(entries: [], state: SystemState(), options: ComposeOptions(back: "Zen"))
+        expect(some[0].title == "Back to Zen" && some[0].id == none[0].id)
+    }
+}
+
+func runAll() {
+    current = "Rows.pinnedAppsKeepTheirOrderWhateverIsRunning"
+    Rows().pinnedAppsKeepTheirOrderWhateverIsRunning()
+    current = "Rows.oneWindowStandsForItsApp_twoAreListedOldestFirst"
+    Rows().oneWindowStandsForItsApp_twoAreListedOldestFirst()
+    current = "Rows.windowsCanBeTurnedOff"
+    Rows().windowsCanBeTurnedOff()
+    current = "Rows.putAwayIsItsOwnMark"
+    Rows().putAwayIsItsOwnMark()
+    current = "Rows.openSectionListsOnlyWhatIsNotInYourList"
+    Rows().openSectionListsOnlyWhatIsNotInYourList()
+    current = "Rows.aClosedFolderStillListsWhatIsRunningInIt"
+    Rows().aClosedFolderStillListsWhatIsRunningInIt()
+    current = "Rows.showDesktopBecomesBringBack_andAccessIsAskedForAtTheTop"
+    Rows().showDesktopBecomesBringBack_andAccessIsAskedForAtTheTop()
+    current = "Rows.badgesFollowTheApp"
+    Rows().badgesFollowTheApp()
+    current = "Letters.eachRowGetsALetterFromItsOwnName"
+    Letters().eachRowGetsALetterFromItsOwnName()
+    current = "Letters.aTakenLetterMovesToTheNextOne"
+    Letters().aTakenLetterMovesToTheNextOne()
+    current = "Letters.lettersStayPutWhenRowsComeAndGo"
+    Letters().lettersStayPutWhenRowsComeAndGo()
+    current = "Letters.headingsAndDividersHaveNone"
+    Letters().headingsAndDividersHaveNone()
+    current = "Editing.moveBeforeAndAfter"
+    Editing().moveBeforeAndAfter()
+    current = "Editing.intoAndOutOfAFolder"
+    Editing().intoAndOutOfAFolder()
+    current = "Editing.foldersAreOneLevelDeep"
+    Editing().foldersAreOneLevelDeep()
+    current = "Editing.removingAndFinding"
+    Editing().removingAndFinding()
+    current = "Editing.theFileSurvivesARoundTripAndMissingFields"
+    try! Editing().theFileSurvivesARoundTripAndMissingFields()
+    current = "Editing.theOldAppsListIsReadWithoutItsLayouts"
+    Editing().theOldAppsListIsReadWithoutItsLayouts()
+    current = "Searching.matchesRankPrefixWordInitialsThenInside"
+    Searching().matchesRankPrefixWordInitialsThenInside()
+    current = "Searching.appsComeFirstRunningOnesAheadThenWindowsByTitle"
+    Searching().appsComeFirstRunningOnesAheadThenWindowsByTitle()
+    current = "Searching.anAppIsListedOnce"
+    Searching().anAppIsListedOnce()
+    current = "WindowTitles.theAppsNameAndTerminalNoiseAreDropped"
+    WindowTitles().theAppsNameAndTerminalNoiseAreDropped()
+    current = "WindowTitles.sameTitlesAreNumberedOldestFirst"
+    WindowTitles().sameTitlesAreNumberedOldestFirst()
+    current = "Sizing.theMacOSDockIsSizedToHoldTheStrip"
+    Sizing().theMacOSDockIsSizedToHoldTheStrip()
+    current = "HoldingStill.rowsKeepTheirPlacesWhileHeld"
+    HoldingStill().rowsKeepTheirPlacesWhileHeld()
+    current = "Switching.mostRecentlyUsedFirstWithWindowsUnder"
+    Switching().mostRecentlyUsedFirstWithWindowsUnder()
+    current = "GoingBack.backReturnsToTheWindowBeforeAndFlips"
+    GoingBack().backReturnsToTheWindowBeforeAndFlips()
+    current = "GoingBack.passingThroughDoesNotCount"
+    GoingBack().passingThroughDoesNotCount()
+    current = "GoingBack.closedWindowsDropOut"
+    GoingBack().closedWindowsDropOut()
+    current = "Arranging.fractionsRoundTrip"
+    Arranging().fractionsRoundTrip()
+    current = "Arranging.slotsTakeTheirTitleMatchThenWhatIsOut"
+    Arranging().slotsTakeTheirTitleMatchThenWhatIsOut()
+    current = "Arranging.aLayoutIsARowInYourListAndSurvivesTheFile"
+    Arranging().aLayoutIsARowInYourListAndSurvivesTheFile()
+    current = "Arranging.theBackRowIsAlwaysThereWhileBackIsOn"
+    Arranging().theBackRowIsAlwaysThereWhileBackIsOn()
+}

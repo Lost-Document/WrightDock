@@ -42,6 +42,15 @@ enum Spaces {
         return key(forID: space["uuid"] as? String ?? "")
     }
 
+    /// Whether the Space in front is a full-screen app's (or a tiled pair's)
+    /// rather than a desktop.
+    static func currentIsFullScreen() -> Bool {
+        guard let connection = mainConnection, let active = activeSpace else { return false }
+        let id = active(connection())
+        guard let space = allSpaces().first(where: { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value == id }) else { return false }
+        return (space["type"] as? NSNumber)?.intValue != 0
+    }
+
     /// Every desktop that exists now (not full-screen apps).
     static func desktopKeys() -> [String] {
         allSpaces()
@@ -124,10 +133,5 @@ enum Spaces {
     static func minimizedWindow(_ id: CGWindowID, belongsTo here: UInt64?, seen: [CGWindowID: UInt64]) -> Bool {
         guard let here, let last = seen[id] else { return true }
         return last == here
-    }
-
-    /// Apps with a window on this Space.
-    static func pidsWithWindowsOnScreen() -> Set<pid_t> {
-        Set(windowsOnThisSpace().map(\.pid))
     }
 }

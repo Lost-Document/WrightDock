@@ -1,0 +1,593 @@
+import AppKit
+import DockCore
+
+/// What the dock holds and what it does. Main thread only.
+///
+/// State flows one way: the scanner reads macOS → `state` → `Compose.rows` →
+/// the view draws. Actions ask macOS to change something and then ask the
+/// scanner to read again; nothing here guesses what the result will be.
+final class Store {
+    static let shared = Store()
+
+    static let directory: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("VerticalDock/v2", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    private let file = Store.directory.appendingPathComponent("dock.json")
+
+    private(set) var entries: [Entry] = []
+    private(set) var state = SystemState()
+    private(set) var rows: [Row] = []
+    private(set) var hints: [String: Character] = [:]
+    private(set) var results: [Row] = []
+    private(set) var query = ""
+    /// The row the arrow keys are on.
+    var selection: Int? { didSet { if selection != oldValue { onChange?() } } }
+    var showHints = false { didSet { if showHints != oldValue { onChange?() } } }
+
+    /// Called whenever what should be drawn has changed.
+    var onChange: (() -> Void)?
+    /// Called with a short message for the user ("Mail has no New Window command").
+    var onNotice: ((String) -> Void)?
+
+    /// Rows to draw now: the switcher's, search results while there's a query, or the dock.
+    var shown: [Row] { switcher ?? (query.isEmpty ? rows : results) }
+
+    /// The switcher's rows while it's up. They don't change under you.
+    private(set) var switcher: [Row]?
+    var isSwitching: Bool { switcher != nil }
+    /// Apps by how recently they were in front.
+    private var recent: [pid_t] = []
+    private var trail = Trail()
+
+    /// Rows stay put while the pointer is on the dock, except for a moment
+    /// after you did something there yourself.
+    private var pointerOnDock = false
+    private var lastInput = Date.distantPast
+
+    func setPointerOnDock(_ on: Bool) {
+        guard on != pointerOnDock else { return }
+        pointerOnDock = on
+        if !on { recompose() } // what waited lands now
+    }
+
+    func noteInput() { lastInput = Date() }
+
+    private init() {}
+
+    // MARK: Loading and saving
+
+    func load() {
+        if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([Entry].self, from: data) {
+            entries = saved
+        } else {
+            entries = importOldDock() ?? Self.starter()
+            save()
+        }
+        recompose()
+    }
+
+    /// The old app's list, read once and never changed.
+    private func importOldDock() -> [Entry]? {
+        let old = Store.directory.deletingLastPathComponent()
+        for name in ["dock-spaces.json", "dock.json"] {
+            if let data = try? Data(contentsOf: old.appendingPathComponent(name)),
+               let list = DockList.importLegacy(data), !list.isEmpty { return list }
+        }
+        return nil
+    }
+
+    private static func starter() -> [Entry] {
+        ["/System/Library/CoreServices/Finder.app", "/System/Applications/Safari.app", "/System/Applications/Mail.app",
+         "/System/Applications/Notes.app", "/System/Applications/System Settings.app"]
+            .filter { FileManager.default.fileExists(atPath: $0) }
+            .map { .app(AppRef(path: $0)) }
+    }
+
+    private func save() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            try encoder.encode(entries).write(to: file, options: .atomic)
+        } catch {
+            NSLog("VerticalDock: couldn't save the dock: \(error.localizedDescription)")
+        }
+    }
+
+    private func setEntries(_ new: [Entry]) {
+        guard new != entries else { return }
+        entries = new
+        noteInput()
+        save()
+        recompose()
+    }
+
+    // MARK: State
+
+    func update(_ new: SystemState) {
+        guard new != state else { return }
+        state = new
+        if let front = new.frontPid {
+            trail.note(Trail.Stop(pid: front, window: new.frontWindow), at: ProcessInfo.processInfo.systemUptime)
+            if recent.first != front {
+                recent.removeAll { $0 == front }
+                recent.insert(front, at: 0)
+            }
+        }
+        let alive = Set(new.apps.map(\.pid))
+        trail.prune(pids: alive)
+        recent.removeAll { !alive.contains($0) }
+        // A window that came out by other means ends "Bring windows back".
+        if !desktopCleared.isEmpty, new.apps.contains(where: { !$0.hidden && $0.windows.contains { !$0.minimized } }) {
+            desktopCleared = []
+        }
+        recompose()
+    }
+
+    func recompose() {
+        let options = ComposeOptions(showWindows: Settings.shared.showWindows, desktopCleared: !desktopCleared.isEmpty,
+                                     needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil)
+        var newRows = Compose.rows(entries: entries, state: state, options: options)
+        if pointerOnDock, !rows.isEmpty, Date().timeIntervalSince(lastInput) > 2.5,
+           let held = Compose.holding(old: rows, new: newRows) {
+            newRows = held
+        }
+        let newResults = query.isEmpty ? [] : Search.results(query, apps: AppIndex.shared.apps, state: state, entries: entries)
+        guard newRows != rows || newResults != results else { return }
+        rows = newRows
+        results = newResults
+        // Letters stay with their rows for as long as the rows exist.
+        if !showHints { hints = Hints.assign(rows, keeping: hints) }
+        if let s = selection, s >= shown.count { selection = shown.isEmpty ? nil : shown.count - 1 }
+        onChange?()
+    }
+
+    func setQuery(_ text: String) {
+        guard text != query else { return }
+        query = text
+        results = query.isEmpty ? [] : Search.results(query, apps: AppIndex.shared.apps, state: state, entries: entries)
+        selection = query.isEmpty || results.isEmpty ? nil : 0
+        onChange?()
+    }
+
+    /// Moves the arrow-key selection to the next row that can be picked.
+    func moveSelection(_ step: Int) {
+        let list = shown
+        guard !list.isEmpty else { return }
+        var i = selection ?? (step > 0 ? -1 : list.count)
+        for _ in 0..<list.count {
+            i = (i + step + list.count) % list.count
+            if list[i].isPickable { selection = i; return }
+        }
+    }
+
+    // MARK: Picking
+
+    struct Modifiers {
+        var command = false
+        var option = false
+    }
+
+    /// A click, a letter, or Return on a row.
+    func pick(_ row: Row, _ mods: Modifiers = Modifiers()) {
+        noteInput()
+        switch row.kind {
+        case .app, .window: desktopCleared = [] // picking something ends "Bring windows back"
+        default: break
+        }
+        switch row.kind {
+        case .app(let ref, let pid, _):
+            pickApp(ref, pid: pid, sole: row.soleWindow, mark: row.mark, mods)
+        case .window(let w, let ref):
+            pickWindow(w, app: ref, isFront: row.mark == .front, mods)
+        case .folder(let id, _, _, _):
+            setEntries(DockList.updating(id, in: entries) { $0.isOpen.toggle() })
+        case .action(.showDesktop, _), .action(.bringBack, _):
+            toggleDesktop()
+        case .action(.allowAccess, _):
+            AX.prompt()
+            AX.openSettings()
+        case .action(.back, _):
+            goBack()
+        case .layout(let id, _, _):
+            openLayout(id, solo: Settings.shared.solo && !mods.option)
+        case .divider, .header:
+            break
+        }
+    }
+
+    private func pickApp(_ ref: AppRef, pid: pid_t?, sole: WindowInfo?, mark: Mark, _ mods: Modifiers) {
+        guard let pid, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+            launch(ref, solo: Settings.shared.solo && !mods.option)
+            return
+        }
+        if mods.command {
+            newWindow(ref, app: app)
+            return
+        }
+        // Already in front: with "Click again puts it away", it goes.
+        if mark == .front, Settings.shared.clickAgainPutsAway, !mods.option {
+            app.hide()
+            Scanner.shared.request()
+            return
+        }
+        wantSolo(app, mods)
+        let hasWindows = state.apps.first { $0.pid == pid }.map { !$0.windows.isEmpty } ?? true
+        AX.actions.async {
+            if let sole { AX.show(sole) } else { AX.show(app: app) }
+            DispatchQueue.main.async {
+                // No window anywhere: ask the app for one, as a click on its Dock icon does.
+                if !hasWindows || !AX.trusted { self.reopen(ref) }
+                Scanner.shared.request()
+            }
+        }
+    }
+
+    private func pickWindow(_ w: WindowInfo, app ref: AppRef, isFront: Bool, _ mods: Modifiers) {
+        guard let app = NSRunningApplication(processIdentifier: w.pid) else { return }
+        if isFront, Settings.shared.clickAgainPutsAway, !mods.option {
+            AX.actions.async {
+                AX.setMinimized(w, true)
+                DispatchQueue.main.async { Scanner.shared.request() }
+            }
+            return
+        }
+        wantSolo(app, mods)
+        AX.actions.async {
+            AX.show(w)
+            DispatchQueue.main.async { Scanner.shared.request() }
+        }
+    }
+
+    private func launch(_ ref: AppRef, solo: Bool) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: ref.path), configuration: config) { [weak self] app, error in
+            DispatchQueue.main.async {
+                if let error { self?.onNotice?("Couldn't open \(ref.name): \(error.localizedDescription)") }
+                if let app, solo { self?.soloWaiting = (app.processIdentifier, Date()) ; self?.soloIfFront(app) }
+                Scanner.shared.request()
+            }
+        }
+    }
+
+    private func reopen(_ ref: AppRef) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: ref.path), configuration: config, completionHandler: nil)
+    }
+
+    private func newWindow(_ ref: AppRef, app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        AX.actions.async {
+            AX.activate(app)
+            let made = AX.newWindow(pid: pid)
+            DispatchQueue.main.async {
+                if !made { self.onNotice?("\(ref.name) has no New Window command") }
+                Scanner.shared.request()
+            }
+        }
+    }
+
+    // MARK: Back
+
+    /// "Obsidian — Notes": where Back would go. Empty when there's nowhere yet.
+    private var backTitle: String {
+        guard let stop = trail.target, let app = state.apps.first(where: { $0.pid == stop.pid }) else { return "" }
+        if app.windows.count > 1, let w = app.windows.first(where: { $0.id == stop.window }) { return "\(app.name) — \(w.title)" }
+        return app.name
+    }
+
+    /// ⌥` or the Back row: to the window you were in before. Again flips back.
+    func goBack() {
+        guard Settings.shared.back, let stop = trail.back(at: ProcessInfo.processInfo.systemUptime),
+              let app = NSRunningApplication(processIdentifier: stop.pid) else { return }
+        noteInput()
+        wantSolo(app, Modifiers())
+        AX.actions.async {
+            if let id = stop.window, AX.trusted {
+                AX.show(WindowInfo(id: id, pid: stop.pid, title: "", minimized: false))
+            } else {
+                AX.show(app: app)
+            }
+            DispatchQueue.main.async { Scanner.shared.request() }
+        }
+        recompose()
+    }
+
+    // MARK: The switcher
+
+    /// Starts the switcher on the app you were in before (or the last one,
+    /// going backward). False if there's nothing to switch between.
+    func beginSwitch(backward: Bool) -> Bool {
+        let list = Compose.switcher(state: state, recent: recent, showWindows: Settings.shared.showWindows)
+        let apps = list.indices.filter { if case .app = list[$0].kind { return true } else { return false } }
+        guard !apps.isEmpty else { return false }
+        switcher = list
+        selection = backward ? apps[apps.count - 1] : apps[min(1, apps.count - 1)]
+        onChange?()
+        return true
+    }
+
+    /// Tab: to the next app's row, wherever the selection is among its windows.
+    func stepApp(_ step: Int) {
+        guard let list = switcher else { return }
+        let apps = list.indices.filter { if case .app = list[$0].kind { return true } else { return false } }
+        guard !apps.isEmpty else { return }
+        let at = apps.lastIndex { $0 <= (selection ?? 0) } ?? 0
+        selection = apps[(at + step + apps.count) % apps.count]
+    }
+
+    func endSwitch(confirm: Bool) {
+        guard let list = switcher else { return }
+        let picked = selection.flatMap { $0 < list.count ? list[$0] : nil }
+        switcher = nil
+        selection = nil
+        onChange?()
+        if confirm, let picked { pick(picked) }
+    }
+
+    private func switcherPid() -> pid_t? {
+        guard let list = switcher, let s = selection, s < list.count else { return nil }
+        switch list[s].kind {
+        case .app(_, let pid, _): return pid
+        case .window(let w, _): return w.pid
+        default: return nil
+        }
+    }
+
+    func quitSwitcherSelection() {
+        guard let pid = switcherPid(), var list = switcher else { return }
+        NSRunningApplication(processIdentifier: pid)?.terminate()
+        list.removeAll { row in
+            switch row.kind {
+            case .app(_, let p, _): return p == pid
+            case .window(let w, _): return w.pid == pid
+            default: return false
+            }
+        }
+        if list.isEmpty {
+            switcher = nil
+            selection = nil
+        } else {
+            switcher = list
+            selection = min(selection ?? 0, list.count - 1)
+            stepApp(0)
+        }
+        onChange?()
+    }
+
+    func hideSwitcherSelection() {
+        guard let pid = switcherPid() else { return }
+        NSRunningApplication(processIdentifier: pid)?.hide()
+    }
+
+    // MARK: Arranging windows
+
+    func tile(_ window: WindowInfo, _ box: CGRect) {
+        noteInput()
+        Placer.tile([(window, box)]) { Scanner.shared.request() }
+    }
+
+    func sideBySide(left: WindowInfo, right: WindowInfo) {
+        noteInput()
+        Placer.tile([(right, Arrange.right), (left, Arrange.left)]) { Scanner.shared.request() }
+    }
+
+    /// Every other window on this desktop, for "Side by Side with".
+    func otherWindows(than window: WindowInfo) -> [(WindowInfo, String)] {
+        state.apps.flatMap { app in
+            app.windows.filter { $0.id != window.id }.map { ($0, app.windows.count > 1 ? "\(app.name) — \($0.title)" : app.name) }
+        }
+    }
+
+    /// Saves the windows that are out right now as a layout in your list.
+    func saveLayout(named name: String) {
+        Placer.capture(state) { [self] layout in
+            guard !layout.slots.isEmpty else { onNotice?("No windows are out to save"); return }
+            setEntries(DockList.inserting(.layout(name, layout), at: .end, in: entries))
+        }
+    }
+
+    func updateLayout(_ id: UUID) {
+        Placer.capture(state) { [self] layout in
+            guard !layout.slots.isEmpty else { onNotice?("No windows are out to save"); return }
+            setEntries(DockList.updating(id, in: entries) { $0.layout = layout })
+        }
+    }
+
+    private func openLayout(_ id: UUID, solo: Bool) {
+        guard let layout = DockList.find(id, in: entries)?.layout else { return }
+        soloWaiting = nil
+        Placer.open(layout, solo: solo) { [self] missing in
+            if !missing.isEmpty { onNotice?("No window from \(missing.joined(separator: ", "))") }
+            Scanner.shared.request()
+        }
+    }
+
+    // MARK: Solo
+
+    /// The app a Solo pick is waiting on to come forward.
+    private var soloWaiting: (pid: pid_t, at: Date)?
+
+    /// Solo: once the picked app is in front, every other app is hidden.
+    /// Nothing is hidden before that, so the desktop never shows empty, and
+    /// it's tied to the app really arriving, not to a guess at how long that takes.
+    private func wantSolo(_ app: NSRunningApplication, _ mods: Modifiers) {
+        guard Settings.shared.solo, !mods.option else { soloWaiting = nil; return }
+        soloWaiting = (app.processIdentifier, Date())
+        soloIfFront(app)
+    }
+
+    /// The scanner calls this whenever an app comes forward.
+    func appActivated(_ app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        if recent.first != pid {
+            recent.removeAll { $0 == pid }
+            recent.insert(pid, at: 0)
+        }
+        soloIfFront(app)
+    }
+
+    private func soloIfFront(_ app: NSRunningApplication) {
+        guard let waiting = soloWaiting, waiting.pid == app.processIdentifier else { return }
+        guard Date().timeIntervalSince(waiting.at) < 10 else { soloWaiting = nil; return }
+        guard app.isActive, NSEvent.pressedMouseButtons == 0 else { return }
+        soloWaiting = nil
+        let me = ProcessInfo.processInfo.processIdentifier
+        for other in NSWorkspace.shared.runningApplications
+        where other.activationPolicy == .regular && other.processIdentifier != app.processIdentifier
+            && other.processIdentifier != me && !other.isHidden {
+            other.hide()
+        }
+        Scanner.shared.request()
+    }
+
+    // MARK: Show desktop
+
+    /// Apps hidden by Show desktop, and the one that was in front.
+    private var desktopCleared: [pid_t] = [] { didSet { if desktopCleared.isEmpty != oldValue.isEmpty { recompose() } } }
+    private var desktopFront: pid_t?
+
+    private func toggleDesktop() {
+        soloWaiting = nil
+        if desktopCleared.isEmpty {
+            let me = ProcessInfo.processInfo.processIdentifier
+            let apps = NSWorkspace.shared.runningApplications.filter {
+                $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isHidden
+            }
+            desktopFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            apps.forEach { $0.hide() }
+            desktopCleared = apps.map(\.processIdentifier)
+        } else {
+            let pids = desktopCleared
+            let front = desktopFront
+            desktopCleared = []
+            for pid in pids where pid != front { NSRunningApplication(processIdentifier: pid)?.unhide() }
+            if let front, let app = NSRunningApplication(processIdentifier: front) {
+                AX.actions.async { AX.activate(app) }
+            }
+        }
+        Scanner.shared.request()
+    }
+
+    // MARK: Window and app buttons
+
+    func minimize(_ w: WindowInfo) {
+        AX.actions.async {
+            AX.setMinimized(w, true)
+            DispatchQueue.main.async { Scanner.shared.request() }
+        }
+    }
+
+    func close(_ w: WindowInfo) {
+        AX.actions.async {
+            AX.close(w)
+            DispatchQueue.main.async { Scanner.shared.request() }
+        }
+    }
+
+    func hide(pid: pid_t) { NSRunningApplication(processIdentifier: pid)?.hide() }
+    func quit(pid: pid_t) { NSRunningApplication(processIdentifier: pid)?.terminate() }
+
+    // MARK: Editing the list
+
+    func isPinned(_ path: String) -> Bool { DockList.contains(entries, path: path) }
+
+    func pin(_ ref: AppRef, at target: DropTarget = .end) {
+        guard !isPinned(ref.path) else { return }
+        setEntries(DockList.inserting(.app(ref), at: target, in: entries))
+    }
+
+    func remove(_ id: UUID) {
+        // Removing a folder keeps its apps, where the folder was.
+        if let e = DockList.find(id, in: entries), e.isFolder, let i = entries.firstIndex(where: { $0.id == id }) {
+            var list = entries
+            list.replaceSubrange(i...i, with: e.children)
+            setEntries(list)
+        } else {
+            setEntries(DockList.removing(id, from: entries))
+        }
+    }
+
+    func move(_ id: UUID, to target: DropTarget) { setEntries(DockList.moving(id, to: target, in: entries)) }
+
+    func addFolder(named name: String, after id: UUID? = nil) {
+        setEntries(DockList.inserting(.folder(name), at: id.map { .after(topLevel($0)) } ?? .end, in: entries))
+    }
+
+    func addDivider(after id: UUID? = nil) {
+        setEntries(DockList.inserting(.divider(), at: id.map { .after(topLevel($0)) } ?? .end, in: entries))
+    }
+
+    func rename(_ id: UUID, to name: String) {
+        setEntries(DockList.updating(id, in: entries) { $0.folderName = name })
+    }
+
+    func moveOutOfFolder(_ id: UUID) {
+        guard let folder = DockList.parent(of: id, in: entries) else { return }
+        move(id, to: .after(folder))
+    }
+
+    private func topLevel(_ id: UUID) -> UUID { DockList.parent(of: id, in: entries) ?? id }
+
+    /// Apps dropped from Finder.
+    func add(paths: [String], at target: DropTarget) {
+        var list = entries
+        var target = target
+        for path in paths where path.hasSuffix(".app") && !DockList.contains(list, path: path) {
+            let entry = Entry.app(AppRef(path: path, name: AppIndex.displayName(path)))
+            list = DockList.inserting(entry, at: target, in: list)
+            target = .after(entry.id)
+        }
+        setEntries(list)
+    }
+}
+
+/// The apps installed on this Mac, for search.
+final class AppIndex {
+    static let shared = AppIndex()
+
+    private(set) var apps: [AppRef] = []
+    private var scanned = Date.distantPast
+    private var scanning = false
+
+    static func displayName(_ path: String) -> String {
+        let name = FileManager.default.displayName(atPath: path)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+    }
+
+    /// Looks again if the list is more than a minute old.
+    func refresh() {
+        guard !scanning, Date().timeIntervalSince(scanned) > 60 else { return }
+        scanning = true
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            let roots = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
+                         NSHomeDirectory() + "/Applications", "/System/Library/CoreServices/Applications"]
+            var found: [AppRef] = [AppRef(path: "/System/Library/CoreServices/Finder.app", name: "Finder")]
+            var seen: Set<String> = [found[0].path]
+            func look(_ dir: String, depth: Int) {
+                for item in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !item.hasPrefix(".") {
+                    let path = dir + "/" + item
+                    if item.hasSuffix(".app") {
+                        if seen.insert(path).inserted { found.append(AppRef(path: path, name: Self.displayName(path))) }
+                    } else if depth < 1 {
+                        var isDir: ObjCBool = false
+                        if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue { look(path, depth: depth + 1) }
+                    }
+                }
+            }
+            roots.forEach { look($0, depth: 0) }
+            DispatchQueue.main.async {
+                self.apps = found
+                self.scanned = Date()
+                self.scanning = false
+                Store.shared.recompose()
+            }
+        }
+    }
+}
