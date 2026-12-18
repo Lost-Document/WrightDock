@@ -75,20 +75,10 @@ final class Store {
                     self?.onNotice?("Your list couldn't be read. It was kept as dock-unreadable.json")
                 }
             }
-            entries = Paths.canonical(importOldDock() ?? Self.starter())
+            entries = Paths.canonical(Self.starter())
             save()
         }
         recompose()
-    }
-
-    /// The old app's list, read once and never changed.
-    private func importOldDock() -> [Entry]? {
-        let old = Store.directory.deletingLastPathComponent()
-        for name in ["dock-spaces.json", "dock.json"] {
-            if let data = try? Data(contentsOf: old.appendingPathComponent(name)),
-               let list = DockList.importLegacy(data), !list.isEmpty { return list }
-        }
-        return nil
     }
 
     private static func starter() -> [Entry] {

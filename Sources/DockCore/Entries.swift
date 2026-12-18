@@ -176,36 +176,4 @@ public enum DockList {
         }
         return inserting(entry, at: target, in: removing(id, from: entries))
     }
-
-    /// Reads the old app's file: either a plain list (dock.json) or lists per
-    /// Space (dock-spaces.json), of which `preferring` is taken first. Saved
-    /// layouts aren't apps or folders, so they're left out.
-    public static func importLegacy(_ data: Data, preferring keys: [String] = ["main", "shared"]) -> [Entry]? {
-        guard let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        let list: [Any]?
-        if let array = json as? [Any] {
-            list = array
-        } else if let dict = json as? [String: Any] {
-            let lists = keys.compactMap { dict[$0] as? [Any] }
-            list = lists.first { !$0.isEmpty } ?? lists.first
-        } else {
-            list = nil
-        }
-        guard let list else { return nil }
-        return list.compactMap { legacyEntry($0, depth: 0) }
-    }
-
-    private static func legacyEntry(_ any: Any, depth: Int) -> Entry? {
-        guard let d = any as? [String: Any] else { return nil }
-        if let layout = d["layout"], !(layout is NSNull) { return nil }
-        let id = (d["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
-        if d["isDivider"] as? Bool == true { return Entry(id: id, isDivider: true) }
-        if let app = d["app"] as? [String: Any], let path = app["path"] as? String {
-            return Entry(id: id, app: AppRef(path: path, name: app["name"] as? String ?? AppRef(path: path).name))
-        }
-        guard depth == 0 else { return nil }
-        let children = (d["children"] as? [Any] ?? []).compactMap { legacyEntry($0, depth: 1) }
-        return Entry(id: id, folderName: d["folderName"] as? String ?? "Folder", children: children,
-                     isOpen: d["isOpen"] as? Bool ?? true)
-    }
 }

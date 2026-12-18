@@ -266,6 +266,6 @@ Only ever because you asked. The dock never watches where windows are.
 | Smooth motion | Needed Screen Recording and wrapped every action. Solo hides instead of minimizing, so there's no animation to cover. |
 | Undo | Dropped for good: not worth its weight. Nothing the dock does destroys anything, and a put-away window is always a row. |
 | Later, Make space | A minimized window is already a row under its app, which is most of what Later was. Add only if missed. |
-| Pinned apps per desktop | One list. The old "main" list was imported. |
+| Pinned apps per desktop | One list. |
 | Fit-height floating card | The dock is a full-height sidebar, so the strip can cover the macOS Dock holding its space. |
 | More than one display | The dock is on the main display's left edge. |

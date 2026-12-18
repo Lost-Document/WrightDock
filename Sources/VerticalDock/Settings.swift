@@ -80,8 +80,7 @@ struct Metrics: Equatable {
     var searchHeight: CGFloat { row + 14 }
 }
 
-/// Your choices, kept in the app's defaults under "v2." names (the old app's
-/// own keys are left alone).
+/// Your choices, kept in the app's defaults under "v2." names.
 final class Settings: ObservableObject {
     static let shared = Settings()
     static let changed = Notification.Name("VerticalDockSettingsChanged")
@@ -114,25 +113,6 @@ final class Settings: ObservableObject {
 
     private init() {
         let d = defaults
-        if !d.bool(forKey: "v2.imported") {
-            // First run of this version: start from what the old one was set to.
-            d.set(true, forKey: "v2.imported")
-            let strip = d.string(forKey: "docked") == "icons"
-            d.set(strip ? "strip" : (d.string(forKey: "mode") == "full" ? "open" : "hidden"), forKey: "v2.mode")
-            if let size = d.string(forKey: "textSize"), TextSize(rawValue: size) != nil { d.set(size, forKey: "v2.textSize") }
-            if d.object(forKey: "clickToMinimize") != nil { d.set(d.bool(forKey: "clickToMinimize"), forKey: "v2.clickAgainPutsAway") }
-            if d.object(forKey: "solo") != nil { d.set(d.bool(forKey: "solo"), forKey: "v2.solo") }
-            if d.object(forKey: "hideSystemDock") != nil { d.set(d.bool(forKey: "hideSystemDock"), forKey: "v2.hideSystemDock") }
-        }
-        if !d.bool(forKey: "v2.imported2") {
-            d.set(true, forKey: "v2.imported2")
-            if d.object(forKey: "showBack") != nil { d.set(d.bool(forKey: "showBack"), forKey: "v2.back") }
-            switch d.string(forKey: "switcherShortcut") {
-            case "commandTab": d.set("command", forKey: "v2.switcher")
-            case "optionTab": d.set("option", forKey: "v2.switcher")
-            default: break
-            }
-        }
         d.register(defaults: [
             "v2.mode": "strip", "v2.textSize": "regular", "v2.showWindows": true,
             "v2.clickAgainPutsAway": false, "v2.solo": false, "v2.hideSystemDock": false, "v2.keepSpace": true,

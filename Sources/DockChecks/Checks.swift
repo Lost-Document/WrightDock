@@ -225,25 +225,6 @@ struct Editing {
         let loaded = try JSONDecoder().decode([Entry].self, from: sparse)
         expect(loaded[0].app == zen && loaded[0].isOpen && !loaded[0].isDivider)
     }
-
-    func theOldAppsListIsReadWithoutItsLayouts() {
-        let old = """
-        {"main":[
-          {"id":"26318522-C04B-47E2-B06D-2836790010F4","app":{"path":"/Applications/Zen.app","name":"Zen"},"children":[],"isOpen":true,"isDivider":false},
-          {"id":"36318522-C04B-47E2-B06D-2836790010F4","folderName":"AI","isOpen":false,"isDivider":false,"children":[
-             {"id":"46318522-C04B-47E2-B06D-2836790010F4","app":{"path":"/Applications/Mail.app","name":"Mail"},"children":[],"isOpen":true,"isDivider":false}]},
-          {"id":"56318522-C04B-47E2-B06D-2836790010F4","folderName":"Work","layout":{"slots":[]},"children":[],"isOpen":true,"isDivider":false},
-          {"id":"66318522-C04B-47E2-B06D-2836790010F4","children":[],"isOpen":true,"isDivider":true}
-        ],"shared":[]}
-        """.data(using: .utf8)!
-        let list = DockList.importLegacy(old)
-        expect(list?.count == 3)
-        expect(list?[0].app == zen)
-        expect(list?[1].folderName == "AI" && list?[1].isOpen == false && list?[1].children.first?.app == mail)
-        expect(list?[2].isDivider == true)
-        let plain = #"[{"app":{"path":"/Applications/Zen.app","name":"Zen"}}]"#.data(using: .utf8)!
-        expect(DockList.importLegacy(plain)?.first?.app == zen)
-    }
 }
 
 struct Searching {
@@ -438,8 +419,6 @@ func runAll() {
     Editing().removingAndFinding()
     current = "Editing.theFileSurvivesARoundTripAndMissingFields"
     try! Editing().theFileSurvivesARoundTripAndMissingFields()
-    current = "Editing.theOldAppsListIsReadWithoutItsLayouts"
-    Editing().theOldAppsListIsReadWithoutItsLayouts()
     current = "Searching.matchesRankPrefixWordInitialsThenInside"
     Searching().matchesRankPrefixWordInitialsThenInside()
     current = "Searching.appsComeFirstRunningOnesAheadThenWindowsByTitle"
