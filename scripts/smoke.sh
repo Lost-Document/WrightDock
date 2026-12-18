@@ -81,6 +81,10 @@ HALF=$(( (AREA_W + 1) / 2 ))
 ctl "tile:$TE=left"; sleep 1.4
 ok "Left Half is half the usable width" 'near "$(tewidth)" "$HALF"'
 ok "and starts at its left edge" 'near "$(tex)" "$AREA_X"'
+ctl tilefront:right; sleep 1.4
+ok "arranging the window in front moves it right" 'near "$(tex)" "$((AREA_X + HALF))"'
+ctl tilefront:left; sleep 1.4
+ok "and back to the left" 'near "$(tex)" "$AREA_X"'
 ctl savelayout:VDSmoke; sleep 1
 ok "saving a layout adds a row" 'has "\"VDSmoke\""'
 LAYOUT="$(grep -o 'layout:[A-F0-9-]*' "$DUMP" | tail -1)"

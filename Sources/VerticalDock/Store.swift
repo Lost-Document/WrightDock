@@ -415,6 +415,17 @@ final class Store {
         Placer.tile([(window, box)]) { Scanner.shared.request() }
     }
 
+    /// The window in front, to a half or the whole usable screen.
+    func tileFront(_ box: CGRect) {
+        guard let pid = state.frontPid, let app = state.apps.first(where: { $0.pid == pid }) else { return }
+        guard let w = app.windows.first(where: { $0.id == state.frontWindow && !$0.minimized })
+                ?? app.windows.first(where: { !$0.minimized }) else {
+            onNotice?("\(app.name) has no window out to arrange")
+            return
+        }
+        tile(w, box)
+    }
+
     func sideBySide(left: WindowInfo, right: WindowInfo) {
         noteInput()
         Placer.tile([(right, Arrange.right), (left, Arrange.left)]) { Scanner.shared.request() }

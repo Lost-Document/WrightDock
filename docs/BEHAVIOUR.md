@@ -169,6 +169,9 @@ Only ever because you asked. The dock never watches where windows are.
 - W1. A window's right-click menu (or a one-window app's): **Left Half**,
   **Right Half**, **Fill**, and **Side by Side with** another window, which
   takes the left half while this one takes the right.
+- W1b. **Keys for the window in front**, a setting, off to begin with:
+  ⌃⌥← left half, ⌃⌥→ right half, ⌃⌥Return fills. If another app already
+  holds one of them, Settings says which.
 - W2. **Save Windows as Layout…** (right-click anywhere in the dock) saves
   the windows that are out right now, as fractions of the usable screen. The
   layout is a row in your list: drag it, rename it, remove it, give it a letter.

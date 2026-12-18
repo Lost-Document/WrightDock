@@ -687,6 +687,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     panel.sendEvent(e)
                 }
             }
+        case "tilefront":
+            store.tileFront(parts.count > 1 && parts[1] == "right" ? Arrange.right : (parts.count > 1 && parts[1] == "full" ? Arrange.full : Arrange.left))
         case "drag":
             // drag:<row>><row>=before|after|into — a real press, drag and let-go through the window.
             let kv = (parts.count > 1 ? parts[1] : "").components(separatedBy: "=")
@@ -718,6 +720,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "textSize": settings.textSize = TextSize(rawValue: kv[1]) ?? settings.textSize
             case "back": settings.back = kv[1] == "true"
             case "switcher": settings.switcher = SwitcherKey(rawValue: kv[1]) ?? .off
+            case "arrangeKeys": settings.arrangeKeys = kv[1] == "true"
             case "keepSpace": settings.keepSpace = kv[1] == "true"
             default: break
             }

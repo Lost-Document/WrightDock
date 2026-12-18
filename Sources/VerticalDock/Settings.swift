@@ -73,6 +73,9 @@ final class Settings: ObservableObject {
     @Published var keepSpace: Bool { didSet { save("keepSpace", keepSpace) } }
     @Published var back: Bool { didSet { save("back", back) } }
     @Published var switcher: SwitcherKey { didSet { save("switcher", switcher.rawValue) } }
+    @Published var arrangeKeys: Bool { didSet { save("arrangeKeys", arrangeKeys) } }
+    /// Which arranging keys another app already holds, if any.
+    @Published var arrangeProblem: String?
     @Published var accessAllowed = AXIsProcessTrusted()
     /// Why the switcher isn't working, if it isn't.
     @Published var switcherProblem: String?
@@ -114,6 +117,7 @@ final class Settings: ObservableObject {
         keepSpace = d.bool(forKey: "v2.keepSpace")
         back = d.bool(forKey: "v2.back")
         switcher = SwitcherKey(rawValue: d.string(forKey: "v2.switcher") ?? "") ?? .off
+        arrangeKeys = d.bool(forKey: "v2.arrangeKeys")
     }
 
     private func save(_ key: String, _ value: Any) {

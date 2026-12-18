@@ -44,6 +44,12 @@ private struct SettingsView: View {
                     Text("Picking something hides every other app. ⌥-click to add without hiding.")
                 }
             }
+            Section("Arranging") {
+                Toggle(isOn: $settings.arrangeKeys) {
+                    Text("Keys for the window in front")
+                    Text(settings.arrangeProblem ?? "⌃⌥← left half, ⌃⌥→ right half, ⌃⌥Return fills the screen.")
+                }
+            }
             Section("Switching") {
                 Picker(selection: $settings.switcher) {
                     ForEach(SwitcherKey.allCases, id: \.self) { Text($0.label).tag($0) }

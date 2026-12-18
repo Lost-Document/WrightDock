@@ -45,9 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SystemDock.shared.sync()
             AppSwitcher.shared.sync()
             self.syncBackKey()
+            self.syncArrangeKeys()
             Store.shared.recompose()
         }
         syncBackKey()
+        syncArrangeKeys()
 
         HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { DockController.shared.toggleSearch() }
 
@@ -95,6 +97,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             HotKeys.shared.unregister(id)
             backKey = nil
         }
+    }
+
+    private var arrangeIDs: [UInt32] = []
+    private var arrangeOn = false
+
+    /// ⌃⌥← ⌃⌥→ ⌃⌥Return for the window in front, only while the setting is on.
+    private func syncArrangeKeys() {
+        guard Settings.shared.arrangeKeys != arrangeOn else { return }
+        arrangeOn = Settings.shared.arrangeKeys
+        arrangeIDs.forEach(HotKeys.shared.unregister)
+        arrangeIDs = []
+        var problem: String?
+        if arrangeOn {
+            let keys: [(Int, String, CGRect)] = [(kVK_LeftArrow, "⌃⌥←", Arrange.left), (kVK_RightArrow, "⌃⌥→", Arrange.right),
+                                                 (kVK_Return, "⌃⌥Return", Arrange.full)]
+            var taken: [String] = []
+            for (code, name, box) in keys {
+                if let id = HotKeys.shared.register(keyCode: UInt32(code), modifiers: UInt32(controlKey | optionKey), { Store.shared.tileFront(box) }) {
+                    arrangeIDs.append(id)
+                } else {
+                    taken.append(name)
+                }
+            }
+            if !taken.isEmpty { problem = "Another app already uses \(taken.joined(separator: ", ")). Free it there to use it here." }
+        }
+        if Settings.shared.arrangeProblem != problem { Settings.shared.arrangeProblem = problem }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
