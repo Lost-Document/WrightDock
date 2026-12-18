@@ -239,6 +239,38 @@ struct Displays {
     }
 }
 
+struct Sets {
+    func appsBroughtOutTogetherComeBackTogether() {
+        var t = Together()
+        t.join("/A/Mail.app", with: "/A/Zen.app")
+        expect(t.companions(of: "/A/Zen.app") == ["/A/Mail.app"])
+        expect(t.companions(of: "/A/Mail.app") == ["/A/Zen.app"])
+        t.join("/A/Notes.app", with: "/A/Mail.app")
+        expect(Set(t.companions(of: "/A/Zen.app")) == ["/A/Mail.app", "/A/Notes.app"])
+        expect(t.labels { AppRef(path: $0).name }["/A/Zen.app"] == "+2")
+    }
+
+    func anAppIsInOneSetAndASetNeedsTwo() {
+        var t = Together([["/A/Zen.app", "/A/Mail.app"], ["/A/Notes.app", "/A/Music.app"]])
+        t.join("/A/Mail.app", with: "/A/Notes.app")
+        expect(t.companions(of: "/A/Zen.app").isEmpty) // left alone, its set is gone
+        expect(Set(t.companions(of: "/A/Mail.app")) == ["/A/Notes.app", "/A/Music.app"])
+        t.leave("/A/Mail.app")
+        t.leave("/A/Music.app")
+        expect(t.sets.isEmpty)
+        t.join("/A/Zen.app", with: "/A/Zen.app")
+        expect(t.sets.isEmpty)
+        expect(Together([["/A/Zen.app"], []]).sets.isEmpty)
+    }
+
+    func theRowSaysWhoItComesWith() {
+        let t = Together([["/A/Zen.app", "/A/Mail.app"]])
+        let rows = Compose.rows(entries: [Entry(app: AppRef(path: "/A/Zen.app"))], state: SystemState(),
+                                options: ComposeOptions(together: t.labels { AppRef(path: $0).name }))
+        expect(rows.first { $0.id == "app:/A/Zen.app" }?.detail == "+ Mail")
+    }
+}
+
 struct Searching {
     func matchesRankPrefixWordInitialsThenInside() {
         expect(Search.score("ma", in: "Mail") == 0)
@@ -433,6 +465,12 @@ func runAll() {
     try! Editing().theFileSurvivesARoundTripAndMissingFields()
     current = "Displays.aWindowBelongsToTheDisplayItOverlapsMost"
     Displays().aWindowBelongsToTheDisplayItOverlapsMost()
+    current = "Sets.appsBroughtOutTogetherComeBackTogether"
+    Sets().appsBroughtOutTogetherComeBackTogether()
+    current = "Sets.anAppIsInOneSetAndASetNeedsTwo"
+    Sets().anAppIsInOneSetAndASetNeedsTwo()
+    current = "Sets.theRowSaysWhoItComesWith"
+    Sets().theRowSaysWhoItComesWith()
     current = "Searching.matchesRankPrefixWordInitialsThenInside"
     Searching().matchesRankPrefixWordInitialsThenInside()
     current = "Searching.appsComeFirstRunningOnesAheadThenWindowsByTitle"

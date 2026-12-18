@@ -46,6 +46,7 @@ WAS="$(front)"
 cleanup() {
     ctl pointer: >/dev/null 2>&1
     osascript -e 'quit app "TextEdit" saving no' >/dev/null 2>&1
+    pgrep -xq Calculator && [[ -n "$CA" ]] && { osascript -e 'quit app "Calculator"' >/dev/null 2>&1; ctl "apart:/System/Applications/Calculator.app"; }
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
     [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
     [[ "$SNAP" == "1" ]] && ctl set:snap=true || ctl set:snap=false
@@ -202,6 +203,28 @@ ok "dragging one window onto another puts them side by side" '{ near "$XA" "$ARE
 ctl close; sleep 0.3
 osascript -e 'tell application "TextEdit" to close (every window whose name contains "vd-smoke2") saving no' >/dev/null 2>&1
 for _ in 1 2 3 4 5 6; do sleep 0.5; [[ "$(wins | wc -w)" -lt 2 ]] && break; done
+
+echo "Solo: coming out together"
+CA="app:/System/Applications/Calculator.app"
+vis() { osascript -e "tell application \"System Events\" to get visible of process \"$1\"" 2>/dev/null; }
+WASROW="app:$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1].rstrip("/")))' "$(osascript -e "POSIX path of (path to application \"$WAS\")" 2>/dev/null)")"
+ctl set:solo=true
+osascript -e 'tell application "TextEdit" to activate' >/dev/null 2>&1; sleep 1.2
+open -g -a Calculator
+for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; has "$CA" && break; done; sleep 0.5
+osascript -e 'tell application "TextEdit" to activate' >/dev/null 2>&1; sleep 1
+ctl "add:$CA"; sleep 1.5
+soon "⌥-click adds an app to the one in front, as a set" 'has "together=TextEdit+Calculator"'
+ctl "pick:$WASROW"; sleep 2
+soon "picking another app puts both away" '[[ "$(vis TextEdit)" == "false" && "$(vis Calculator)" == "false" ]]'
+ctl "pick:$TE"; sleep 2
+soon "picking one of the set brings both back" '[[ "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]]'
+ctl "menu:$TE"; sleep 0.2
+ok "its menu says so and offers Show Alone" 'has "menu=.*Comes_Out_with_Calculator|Show_Alone"'
+osascript -e 'tell application "System Events" to set visible of process "Calculator" to false' >/dev/null 2>&1
+soon "hiding one yourself takes it out of the set" 'has "together=$"'
+osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+ctl "apart:/System/Applications/Calculator.app"; ctl set:solo=false; sleep 0.5
 
 echo "Switcher"
 ctl switch; sleep 0.4

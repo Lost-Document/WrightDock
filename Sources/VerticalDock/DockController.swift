@@ -592,6 +592,15 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 force.keyEquivalentModifierMask = .option
                 force.isAlternate = true
                 menu.addItem(force)
+                let with = store.companions(of: ref.path)
+                if !with.isEmpty {
+                    menu.addItem(.separator())
+                    let names = with.map { AppRef(path: $0).name }.joined(separator: ", ")
+                    let header = NSMenuItem(title: "Comes Out with \(names)", action: nil, keyEquivalent: "")
+                    header.isEnabled = false
+                    menu.addItem(header)
+                    add("Show Alone") { [store] in if let row { store.showAlone(row) } }
+                }
             }
             menu.addItem(.separator())
             if let entry {
@@ -654,6 +663,9 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if let name = self.ask("Layout name", "Layout") { self.store.saveLayout(named: name, from: before) }
         }
         menu.addItem(.separator())
+        let solo = ActionItem("Solo") { [settings] in settings.solo.toggle() }
+        solo.state = settings.solo ? .on : .off
+        menu.addItem(solo)
         add("Settings…") { SettingsWindow.show() }
         return menu
     }
@@ -712,6 +724,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                    "access=\(AX.trusted) dockChanged=\(SystemDock.shared.isChanged) holdsSpace=\(SystemDock.shared.holdsSpace)",
                    "query=\"\(store.query)\" selection=\(store.selection.map(String.init) ?? "-") apps=\(store.state.apps.count) front=\(store.state.frontPid ?? 0)/\(store.state.frontWindow ?? 0)"]
         out.append("snap=\(Snapper.shared.describe) gap=\(settings.gap.rawValue) width=\(Int(settings.metrics.fullWidth)) row=\(Int(settings.metrics.row)) translucent=\(settings.translucent) edge=\(settings.edge.rawValue)")
+        out.append("together=\(store.together.sets.map { $0.map { AppRef(path: $0).name.replacingOccurrences(of: " ", with: "_") }.joined(separator: "+") }.joined(separator: ","))")
         if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
             let hint = store.hints[row.id].map { String($0) } ?? " "
@@ -732,6 +745,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }), case .window(let w, _) = row.kind {
                 if parts[0] == "minimize" { store.minimize(w) } else { store.close(w) }
             }
+        case "apart": if parts.count > 1 { store.leaveSet(parts[1]) } // apart:<app path> — no longer in a set
+        case "alone": if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }) { store.showAlone(row) }
         case "back": store.goBack()
         case "say": say(parts.count > 1 ? parts[1] : "Hello")
         case "savelayout": store.saveLayout(named: parts.count > 1 ? parts[1] : "Layout")

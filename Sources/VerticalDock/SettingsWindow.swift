@@ -72,7 +72,7 @@ private struct SettingsView: View {
                 }
                 Toggle(isOn: $settings.solo) {
                     Text("Solo")
-                    Text("Picking something hides every other app. ⌥-click to add without hiding.")
+                    Text("Picking something hides every other app. ⌥-click adds an app to what's out instead, and apps brought out together come back together.")
                 }
             }
             Section("Arranging") {

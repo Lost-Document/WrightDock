@@ -131,10 +131,13 @@ public struct ComposeOptions: Equatable, Sendable {
     public var back: String?
     /// Apps you just started that aren't running yet: their rows answer at once.
     public var launching: Set<String>
+    /// What to say after an app's name about the apps it comes out with ("+ Mail"), by path.
+    public var together: [String: String]
 
     public init(showWindows: Bool = true, desktopCleared: Bool = false, needsAccess: Bool = false, back: String? = nil,
-                launching: Set<String> = []) {
+                launching: Set<String> = [], together: [String: String] = [:]) {
         self.launching = launching
+        self.together = together
         self.showWindows = showWindows
         self.desktopCleared = desktopCleared
         self.needsAccess = needsAccess
@@ -201,6 +204,11 @@ public enum Compose {
             ? Row(id: "action:desktop", kind: .action(.bringBack, "Bring windows back"))
             : Row(id: "action:desktop", kind: .action(.showDesktop, "Show desktop")))
         rows.append(Row(id: "action:trash", kind: .action(.trash, "Trash")))
+        if !options.together.isEmpty {
+            for i in rows.indices {
+                if case .app(let ref, _, _) = rows[i].kind, let with = options.together[ref.path] { rows[i].detail = with }
+            }
+        }
         return rows
     }
 }

@@ -85,6 +85,21 @@ frozen app can't freeze the dock.
   to sit through, and a click on a hidden app brings all of it back.
 - 4d. Only a pick in the dock hides anything. Windows that come out some
   other way stay until the next pick.
+- 4e. **Sets.** Apps you bring out together come back together. ⌥-click
+  adds an app to the one in front, and from then on the two are a set:
+  picking either shows both and hides the rest, each window where it was
+  left (hiding never moves a window). A third app joins the same way.
+  Side by Side and opening a layout make sets too.
+- 4f. Only what you ask for makes a set. An app that turns up by itself (a
+  link opening the browser) joins nothing, and is hidden at the next pick.
+- 4g. An app's row says who it comes with: "+ Mail", or "+2".
+- 4h. An app is in one set. It leaves when you put it away yourself (⌘H,
+  Hide, or a click on it while it's in front), when it's added to another
+  set, or with **Show Alone** in its right-click menu. A set of one is no
+  set. Quitting an app doesn't take it out, and sets are kept between runs;
+  an app in a set that isn't running is not started.
+- 4i. **Solo** is also in the dock's right-click menu, to switch it on and
+  off without opening Settings.
 
 ### 5. Show desktop
 

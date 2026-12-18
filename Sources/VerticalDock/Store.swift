@@ -61,6 +61,7 @@ final class Store {
     // MARK: Loading and saving
 
     func load() {
+        together = Together(UserDefaults.standard.array(forKey: "v2.together") as? [[String]] ?? [])
         let data = try? Data(contentsOf: file)
         if let data, let saved = try? JSONDecoder().decode([Entry].self, from: data) {
             entries = Paths.canonical(saved)
@@ -143,7 +144,8 @@ final class Store {
     func recompose() {
         let options = ComposeOptions(showWindows: Settings.shared.showWindows, desktopCleared: !desktopCleared.isEmpty,
                                      needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil,
-                                     launching: Set(launching.keys))
+                                     launching: Set(launching.keys),
+                                     together: Settings.shared.solo ? together.labels { AppRef(path: $0).name } : [:])
         var newRows = Compose.rows(entries: entries, state: state, options: options)
         if pointerOnDock, !rows.isEmpty, Date().timeIntervalSince(lastInput) > 2.5,
            let held = Compose.holding(old: rows, new: newRows) {
@@ -225,6 +227,7 @@ final class Store {
 
     private func pickApp(_ ref: AppRef, pid: pid_t?, sole: WindowInfo?, mark: Mark, _ mods: Modifiers) {
         guard let pid, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+            if mods.option, ref.isApp { bringTogether(ref.path) }
             launch(ref, solo: Settings.shared.solo && !mods.option)
             return
         }
@@ -234,10 +237,11 @@ final class Store {
         }
         // Already in front: with "Click again puts it away", it goes.
         if mark == .front, Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly {
-            app.hide()
+            app.hide() // put away by you: it leaves its set (see appHidden)
             Scanner.shared.request()
             return
         }
+        if mods.option { bringTogether(ref.path) }
         wantSolo(app, mods)
         let hasWindows = state.apps.first { $0.pid == pid }.map { !$0.windows.isEmpty } ?? true
         AX.actions.async {
@@ -259,6 +263,7 @@ final class Store {
             }
             return
         }
+        if mods.option { bringTogether(ref.path) }
         wantSolo(app, mods)
         AX.actions.async {
             AX.show(w)
@@ -453,6 +458,11 @@ final class Store {
 
     func sideBySide(left: WindowInfo, right: WindowInfo) {
         noteInput()
+        if Settings.shared.solo, let a = state.apps.first(where: { $0.pid == left.pid })?.path,
+           let b = state.apps.first(where: { $0.pid == right.pid })?.path {
+            together.join(b, with: a)
+            stage = a
+        }
         Placer.tile([(right, Arrange.right), (left, Arrange.left)]) { Scanner.shared.request() }
     }
 
@@ -496,6 +506,18 @@ final class Store {
     private func openLayout(_ id: UUID, solo: Bool) {
         guard let layout = DockList.find(id, in: entries)?.layout else { return }
         soloWaiting = nil
+        if solo, let first = layout.slots.first?.app.path {
+            // A layout's apps are out together from here on.
+            for slot in layout.slots.dropFirst() { together.join(slot.app.path, with: first) }
+            stage = first
+        }
+        let me = ProcessInfo.processInfo.processIdentifier
+        if solo {
+            // The layout hides the rest itself; those aren't you putting them away.
+            for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app.processIdentifier != me && !app.isHidden {
+                hiddenByDock.insert(app.processIdentifier)
+            }
+        }
         Placer.open(layout, solo: solo) { [self] missing in
             if !missing.isEmpty { onNotice?("No window from \(missing.joined(separator: ", "))") }
             Scanner.shared.request()
@@ -506,6 +528,52 @@ final class Store {
 
     /// The app a Solo pick is waiting on to come forward.
     private var soloWaiting: (pid: pid_t, at: Date)?
+
+    /// Apps that come out together (see `Together`). Kept between runs.
+    private(set) var together = Together() {
+        didSet {
+            guard together != oldValue else { return }
+            UserDefaults.standard.set(together.sets, forKey: "v2.together")
+            recompose()
+        }
+    }
+    /// The app last brought out by a pick: what ⌥-click adds to.
+    private var stage: String?
+    /// Apps the dock itself is hiding, so their hiding isn't taken for yours.
+    private var hiddenByDock: Set<pid_t> = []
+
+    private func path(of app: NSRunningApplication) -> String? {
+        state.apps.first { $0.pid == app.processIdentifier }?.path ?? app.bundleURL.map { Paths.canonical($0) }
+    }
+
+    /// ⌥-click with Solo on: the app joins what's out, and comes back with it.
+    private func bringTogether(_ path: String) {
+        guard Settings.shared.solo else { return }
+        func out(_ app: RunningApp) -> Bool { !app.hidden && app.windows.contains { !$0.minimized } }
+        // What you're looking at; with nothing in front (the desktop), what was last picked.
+        let anchor = state.apps.first { $0.pid == state.frontPid && $0.path != path && out($0) } ?? state.apps.first { $0.path == stage && out($0) }
+        guard let anchor, anchor.path != path else { return }
+        together.join(path, with: anchor.path)
+        stage = anchor.path
+    }
+
+    /// An app was hidden. By the dock, that's Solo at work; by you (⌘H, or
+    /// a click on the app in front), it's put away and leaves its set.
+    func appHidden(_ app: NSRunningApplication) {
+        if hiddenByDock.remove(app.processIdentifier) != nil { return }
+        if let path = path(of: app) { together.leave(path) }
+    }
+
+    /// Just this app, and no longer with the ones it came out with.
+    func showAlone(_ row: Row) {
+        guard case .app(let ref, _, _) = row.kind else { return }
+        together.leave(ref.path)
+        pick(row, Modifiers(showOnly: true))
+    }
+
+    func leaveSet(_ path: String) { together.leave(path) }
+
+    func companions(of path: String) -> [String] { Settings.shared.solo ? together.companions(of: path) : [] }
 
     /// Solo: once the picked app is in front, every other app is hidden.
     /// Nothing is hidden before that, so the desktop never shows empty, and
@@ -523,6 +591,7 @@ final class Store {
             recent.removeAll { $0 == pid }
             recent.insert(pid, at: 0)
         }
+        hiddenByDock.remove(pid)
         soloIfFront(app)
     }
 
@@ -532,10 +601,19 @@ final class Store {
         guard app.isActive, NSEvent.pressedMouseButtons == 0 else { return }
         soloWaiting = nil
         let me = ProcessInfo.processInfo.processIdentifier
+        let picked = path(of: app)
+        let with = Set(picked.map { together.companions(of: $0) } ?? [])
+        stage = picked
         for other in NSWorkspace.shared.runningApplications
         where other.activationPolicy == .regular && other.processIdentifier != app.processIdentifier
-            && other.processIdentifier != me && !other.isHidden {
-            other.hide()
+            && other.processIdentifier != me {
+            if let p = path(of: other), with.contains(p) {
+                // Its set comes out with it, each window where it was left.
+                if other.isHidden { other.unhide() }
+            } else if !other.isHidden {
+                hiddenByDock.insert(other.processIdentifier)
+                other.hide()
+            }
         }
         Scanner.shared.request()
     }
@@ -555,7 +633,7 @@ final class Store {
                 $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isHidden
             }
             desktopFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            apps.forEach { $0.hide() }
+            apps.forEach { hiddenByDock.insert($0.processIdentifier); $0.hide() }
             desktopSeenHidden = []
             desktopCleared = apps.map(\.processIdentifier)
         } else {
