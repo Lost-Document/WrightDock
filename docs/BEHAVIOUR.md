@@ -8,6 +8,12 @@ Reach apps and windows by reading and pressing keys, not by recognising
 icons. Every row has a name, every row has a letter, and a click never
 surprises you.
 
+It's also a simple stage manager. With Solo, what you pick is what's on
+screen; apps you bring out together come back together; windows put in a
+half make room for each other. So the dock is laid out by what's going on:
+what's running is at the top, brightest where it's on screen, and what you
+could start is below.
+
 ## How it's built, and why
 
 An earlier version was hard to trust for three reasons. Each has one answer here.
@@ -25,14 +31,21 @@ frozen app can't freeze the dock.
 
 ### 1. The list
 
-- 1a. Top to bottom: your apps, folders and dividers in the order you put
-  them; then **Open**, the running apps that aren't in your list; then
-  **Show desktop**; then **Trash**.
-- 1b. Your rows never reorder by themselves.
+- 1a. Top to bottom: **the running apps**, under no heading; then **Apps**,
+  your list of what isn't running (apps, folders, dividers, saved sets, kept
+  files) in the order you put it; then **Show desktop**; then **Trash**.
+- 1b. An app moves up when it starts and back to its place in your list when
+  it quits. One that isn't in your list just goes.
+- 1b½. Running apps keep their order: the one you gave them by dragging;
+  else those from your list in its order, then the rest as they started.
+  Nothing reorders by use. Apps of a set (4e) sit together.
 - 1c. An app with two or more windows on this desktop lists them under it,
   oldest first. With one window, the app's row stands for that window.
-- 1d. A closed folder still lists its apps that are running. Nothing that's
-  open is ever out of sight.
+- 1d. **A folder is a shelf of things to start.** Closed, it's one row with
+  a count of what it can start. Open, those hang under it from a thin line.
+  A folder's apps that are running are up with the running apps, so nothing
+  that's open is ever inside a closed folder.
+- 1d½. A divider with nothing left on one side of it isn't drawn.
 - 1e. Windows are the ones on the desktop (Space) in front, plus minimized
   ones that were minimized from it.
 - 1f. Opening the dock never moves a row: the icon strip is the open dock cut
@@ -47,9 +60,11 @@ frozen app can't freeze the dock.
 
 ### 2. One mark per row
 
-- 2a. App: not running is grey with no bar. Running has a short bar. In front
-  has a tall bar and a light fill. Put away (hidden, or every window
-  minimized) is faded with a short bar.
+- 2a. An app is in one of three states, brightest first. **On screen**: a
+  bar, a full-strength name and a faint fill; the one in front has a tall
+  bar, a stronger fill and a heavier name. **Running, not on screen**
+  (hidden, every window minimized, or no window): a short dim bar and a
+  softer name. **Not running**: no bar; these are only ever under Apps.
 - 2b. Window: in front has a filled dot; put away has a ring; otherwise a
   small dot. On the strip the dots are all you see of windows, and they're
   still clickable.
@@ -89,14 +104,15 @@ frozen app can't freeze the dock.
   adds an app to the one in front, and from then on the two are a set:
   picking either shows both and hides the rest, each window where it was
   left (hiding never moves a window). A third app joins the same way.
+  With **Put a new set side by side**, a setting that's on to begin with,
+  the first two are placed left and right as the second joins, once both
+  are out; after that they come back wherever you leave them.
   Side by Side and opening a layout make sets too.
 - 4f. Only what you ask for makes a set. An app that turns up by itself (a
   link opening the browser) joins nothing, and is hidden at the next pick.
-- 4g. **A set shows in the dock.** Its apps that sit next to each other
-  share one outline, darker while they're what's out. Open apps that aren't
-  in your list are listed set by set. An app that joins a set (4e, 4j) moves
-  under it when both are kept in the same place: your list, or one folder.
-  An app whose set isn't all there beside it says who it comes with after
+- 4g. **A set shows in the dock.** Its running apps sit together and share
+  one outline, darker while they're what's out. An app whose set isn't all
+  there beside it (one of them isn't running) says who it comes with after
   its name: "+ Mail", or "+2".
 - 4h. An app is in one set. It leaves when you put it away yourself (⌘H,
   Hide, or a click on it while it's in front), when it's added to another
@@ -207,7 +223,12 @@ frozen app can't freeze the dock.
 
 - 8a. Drag a row to move it. Upper half of a row drops above it, lower half
   below. An app held on a folder's heading goes into the folder.
-- 8b. Dragging an app from **Open** into your list keeps it in the dock.
+- 8a½. Among the running apps, dragging one puts it in order (1b½). Rows
+  from your list can't be dropped up there: an app is up there because it's
+  running.
+- 8b. Dragging a running app down into **Apps** keeps it in the dock, at
+  that place: where its row will be when it isn't running. For one that's
+  already in your list, that moves its place.
 - 8c. Apps dragged in from Finder land where the line shows. Documents
   dropped on an app's row open in that app, as on the macOS Dock.
 - 8d. Right-click: Show/Open, New Window, Hide, Quit, Keep in Dock / Remove
@@ -239,6 +260,14 @@ Only ever because you asked. The dock never watches where windows are.
   once more when the pointer reaches an edge. Only a window that has moved
   without changing size snaps, so resizing, or dragging something inside a
   window, never does.
+- W1c½. **Other windows make room**, a setting, on to begin with. Put a
+  window in a half, a third or two thirds (by dragging, a key, or the menu)
+  and the other window on screen takes what's left; two others share it,
+  one above the other, keeping the order they were in. Top and bottom
+  halves work the same way, sideways. A corner, the middle, Fill and Centre
+  move nobody, and neither does anything when three or more other windows
+  are out. Which windows are on screen is read at that moment, because you
+  asked. Holding ⌥ while dragging moves only that window.
 - W1d. **Gap**, a setting (None, Small, Large): space left around windows
   the dock arranges, one gap between two side by side. Saved layouts keep
   the places they were saved with.
@@ -317,5 +346,6 @@ Only ever because you asked. The dock never watches where windows are.
 | Undo | Dropped for good: not worth its weight. Nothing the dock does destroys anything, and a put-away window is always a row. |
 | Later, Make space | A minimized window is already a row under its app, which is most of what Later was. Add only if missed. |
 | Pinned apps per desktop | One list. |
+| Rows that never move | Before, every row stayed where you pinned it, running or not, and folders held running apps. Now running apps are together at the top: the dock shows what's going on first. |
 | Fit-height floating card | The dock is a full-height sidebar, so the strip can cover the macOS Dock holding its space. |
 | A dock on each display | The dock is on the main display only. |

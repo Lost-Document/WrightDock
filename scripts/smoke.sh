@@ -41,6 +41,9 @@ SNAP="$(defaults read dev.osama.verticaldock v2.snap 2>/dev/null || echo 1)"
 WIDTH="$(defaults read dev.osama.verticaldock v2.width 2>/dev/null || echo regular)"
 DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo regular)"
 EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo left)"
+ROOM="$(defaults read dev.osama.verticaldock v2.makeRoom 2>/dev/null || echo 1)"
+SIDE="$(defaults read dev.osama.verticaldock v2.arrangeSets 2>/dev/null || echo 1)"
+ORDER="$(defaults export dev.osama.verticaldock - | python3 -c "import plistlib,sys;print('|'.join(plistlib.load(sys.stdin.buffer).get('v2.order',[])))" 2>/dev/null)"
 WAS="$(front)"
 
 cleanup() {
@@ -52,6 +55,9 @@ cleanup() {
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
     [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
     [[ "$SNAP" == "1" ]] && ctl set:snap=true || ctl set:snap=false
+    [[ "$ROOM" == "1" ]] && ctl set:makeRoom=true || ctl set:makeRoom=false
+    [[ "$SIDE" == "1" ]] && ctl set:arrangeSets=true || ctl set:arrangeSets=false
+    ctl "order:$ORDER"
     ctl "set:gap=$GAP"; ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"; ctl "set:edge=$EDGE"
     [[ -n "$WAS" ]] && osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1
     sleep 0.3
@@ -64,6 +70,8 @@ dump
 if ! [[ -s "$DUMP" ]]; then echo "The dock didn't answer. Is this build new enough to have the debug channel?"; exit 1; fi
 ok "Accessibility is allowed" 'has "access=true"'
 ctl set:solo=false; ctl set:clickAgain=false; ctl set:gap=none; ctl set:snap=true
+# Your own windows are never moved: making room is only on where it's checked, with everything else hidden.
+ctl set:makeRoom=false; ctl set:arrangeSets=false
 
 echo "Windows"
 echo scratch > "$WORK/vd-smoke.txt"
@@ -226,11 +234,28 @@ ok "its menu says so and offers Show Alone" 'has "menu=.*Comes_Out_with_Calculat
 osascript -e 'tell application "System Events" to set visible of process "Calculator" to false' >/dev/null 2>&1
 soon "hiding one yourself takes it out of the set" 'has "together=$"'
 osascript -e 'tell application "System Events" to set visible of process "Calculator" to true' >/dev/null 2>&1; sleep 1
+ctl "pick:$TE"; sleep 2
+ctl set:arrangeSets=true
 ctl pointer:10,400; sleep 0.8
 ctl "drag:$CA>$TE=into"; sleep 2
 ctl pointer:; sleep 0.3
 soon "dragging an app onto another makes them a set" 'has "together=TextEdit+Calculator"'
 soon "and brings them out" '[[ "$(front)" == "TextEdit" && "$(vis Calculator)" == "true" ]]'
+cax() { osascript -e 'tell application "System Events" to tell process "Calculator" to get item 1 of (get position of window 1)' 2>/dev/null; }
+MID=$(( AREA_X + AREA_W / 2 ))
+soon "side by side: the one dropped on at the left" 'near "$(tex)" "$AREA_X"'
+soon "and the one that joined at the right" '[[ "$(cax)" -ge $(( MID - 3 )) ]]'
+ctl set:arrangeSets=false; ctl set:makeRoom=true
+ctl "tile:$TE=right"; sleep 1.5
+soon "put a window in the right half and the other one makes room on the left" '[[ "$(cax)" -lt "$MID" ]] && near "$(tex)" "$MID"'
+ctl set:makeRoom=false
+ctl "tile:$TE=left"; sleep 1.5
+ok "with making room off, only the window asked for moves" '[[ "$(cax)" -lt "$MID" ]] && near "$(tex)" "$AREA_X"'
+dump; ok "running apps are above the list, under no heading" '[[ "$(grep -n "header:apps\|header:end" "$DUMP" | head -1 | cut -d: -f1)" -gt "$(grep -n "$TE" "$DUMP" | head -1 | cut -d: -f1)" ]]'
+ctl pointer:10,400; sleep 0.8
+ctl "drag:$CA>$TE=before"; sleep 1
+ctl pointer:; sleep 0.3
+ok "a running app can be dragged above another" '[[ "$(grep -n "$CA" "$DUMP" | head -1 | cut -d: -f1)" -lt "$(grep -n "$TE" "$DUMP" | head -1 | cut -d: -f1)" ]] || { dump; [[ "$(grep -n "$CA" "$DUMP" | head -1 | cut -d: -f1)" -lt "$(grep -n "$TE" "$DUMP" | head -1 | cut -d: -f1)" ]]; }'
 ok "the set shows in the dock: tied when side by side, named when apart" 'has "TextEdit.app  .*\(tie=\|with=+Calculator\)"'
 ctl switch; sleep 0.5
 ok "the switcher lists the set together" '[[ "$(grep -c "tie=" "$DUMP")" -ge 2 ]]'
@@ -294,6 +319,7 @@ if [[ "$(field mode)" != "open" ]]; then
 fi
 
 echo "Search"
+ctl pointer:; sleep 0.5
 ctl search; sleep 0.5
 ok "search takes the keyboard" '[[ "$(field key)" == "true" ]]'
 ctl query:textedi; sleep 0.4

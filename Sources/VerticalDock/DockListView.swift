@@ -31,6 +31,8 @@ final class DockListView: NSView {
         var into: Int?
         /// Dropped on an app's row, not between rows: the two become a set.
         var join = false
+        /// Among the running apps: above or below this one.
+        var order: (path: String, after: Bool)?
     }
     private var drag: (source: Int, drop: Drop?)?
     /// The row being pressed or dragged, by what it is: rows can change under a held button.
@@ -151,13 +153,16 @@ final class DockListView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let label = NSColor.labelColor
-        // A folder's heading and rows share one faint background.
+        // What an open folder holds hangs from a thin line under its heading.
         var i = 0
         while i < rows.count {
             guard let folder = rows[i].folder else { i += 1; continue }
             var j = i
             while j + 1 < rows.count, rows[j + 1].folder == folder { j += 1 }
-            fill(frames[i].union(frames[j]).insetBy(dx: 4, dy: 0), radius: 9, label.withAlphaComponent(0.045))
+            if j > i {
+                let hung = frames[i + 1].union(frames[j])
+                fill(NSRect(x: 5, y: hung.minY + 1, width: 1.5, height: hung.height - 5), radius: 0.75, label.withAlphaComponent(0.16))
+            }
             i = j + 1
         }
         // Apps that come out together share one outline, darker while they're what's out.
@@ -194,7 +199,10 @@ final class DockListView: NSView {
             if isInto || selection == i {
                 fill(pill, radius: 7, NSColor.controlAccentColor.withAlphaComponent(0.25))
             } else if row.mark == .front {
-                fill(pill, radius: 7, label.withAlphaComponent(isHovered ? 0.13 : 0.09))
+                fill(pill, radius: 7, label.withAlphaComponent(isHovered ? 0.16 : 0.12))
+            } else if row.mark == .running, isApp(row) {
+                // On screen, though not in front.
+                fill(pill, radius: 7, label.withAlphaComponent(isHovered ? 0.09 : 0.05))
             } else if isHovered {
                 fill(pill, radius: 7, label.withAlphaComponent(0.06))
             }
@@ -221,13 +229,16 @@ final class DockListView: NSView {
 
         switch row.kind {
         case .app(let ref, _, _):
+            // Three states, brightest first: on screen (tallest when in front),
+            // running but not on screen, and not running (no bar at all).
             if row.mark != .none {
-                let h: CGFloat = row.mark == .front ? 16 : 7
-                let color: NSColor = row.mark == .front ? label : (row.mark == .away ? .tertiaryLabelColor : .secondaryLabelColor)
+                let h: CGFloat = row.mark == .front ? 16 : (row.mark == .running ? 9 : 5)
+                let color: NSColor = row.mark == .away ? .tertiaryLabelColor : label
                 fill(NSRect(x: 2, y: f.midY - h / 2, width: 3, height: h), radius: 1.5, color)
             }
+            let dim: CGFloat = row.mark == .away ? 0.7 : (row.mark == .none ? 0.85 : 1)
             icon(ref.path).draw(in: NSRect(x: m.pad, y: f.midY - m.icon / 2, width: m.icon, height: m.icon), from: .zero,
-                                operation: .sourceOver, fraction: row.mark == .away ? 0.4 : 1, respectFlipped: true, hints: nil)
+                                operation: .sourceOver, fraction: dim, respectFlipped: true, hints: nil)
             var maxX = f.maxX - trailing
             if hints[row.id] == nil, let badge = row.badge {
                 let font = NSFont.systemFont(ofSize: m.font - 2, weight: .semibold)
@@ -239,7 +250,7 @@ final class DockListView: NSView {
                 // On the strip, where the name is cut off, a dot on the icon says the same.
                 fill(NSRect(x: m.pad + m.icon - 5, y: f.midY - m.icon / 2 - 2, width: 8, height: 8), radius: 4, .systemRed)
             }
-            let color: NSColor = row.mark == .away ? .tertiaryLabelColor : (row.mark == .none ? .secondaryLabelColor : label)
+            let color: NSColor = row.mark == .away ? label.withAlphaComponent(0.72) : (row.mark == .none ? .secondaryLabelColor : label)
             let font = NSFont.systemFont(ofSize: m.font, weight: row.mark == .front ? .medium : .regular)
             var x = m.textX
             text(ref.name, font: font, color: color, x: x, maxX: maxX, midY: f.midY)
@@ -392,7 +403,8 @@ final class DockListView: NSView {
         var to: Drop? = drop(at: p, forApp: isApp, source: pressed.index)
         // An app that isn't in your list is only added by dropping it on the
         // list, not by a click that slid a little.
-        if case .app(_, _, nil) = rows[pressed.index].kind, let d = to, !d.join, case .end = d.target, p.y > (d.lineY ?? 0) + 8 { to = nil }
+        if case .app(_, _, nil) = rows[pressed.index].kind, let d = to, !d.join, d.order == nil, case .end = d.target,
+           p.y > (d.lineY ?? 0) + 8 { to = nil }
         drag?.drop = to
         autoscroll(with: event)
         needsDisplay = true
@@ -410,6 +422,8 @@ final class DockListView: NSView {
             case .app(let ref, _, let entry):
                 if drop.join {
                     if let i = drop.into, i < rows.count { Store.shared.makeSet(ref, with: rows[i]) }
+                } else if let to = drop.order {
+                    Store.shared.reorder(ref.path, beside: to.path, after: to.after)
                 } else if let entry {
                     Store.shared.move(entry, to: drop.target)
                 } else {
@@ -430,6 +444,11 @@ final class DockListView: NSView {
               part(at: p, row: pressed.index) == pressed.part else { return }
         controller?.clicked(rows[pressed.index], part: pressed.part, event: event)
     }
+
+    private func isApp(_ row: Row) -> Bool { if case .app = row.kind { return true } else { return false } }
+
+    /// A running app's row: one of those above your list.
+    private func isUp(_ row: Row) -> Bool { isApp(row) && row.mark != .none }
 
     /// The window a row stands for: a window's own row, or an app with just one.
     private static func window(of row: Row) -> WindowInfo? {
@@ -460,16 +479,36 @@ final class DockListView: NSView {
     /// Where something dragged to `p` would land in your list: above or below
     /// the row under it (upper or lower half), or into a folder when an app is
     /// held on its heading.
-    private func drop(at p: NSPoint, forApp: Bool, source: Int? = nil) -> Drop {
+    private func drop(at p: NSPoint, forApp: Bool, source: Int? = nil) -> Drop? {
         // With Solo on, an app held on the middle of another app's row joins it as a set.
         if let source, Settings.shared.solo, source < rows.count, case .app(let held, _, _) = rows[source].kind, held.isApp,
            let i = index(at: p), i != source, case .app(let ref, _, _) = rows[i].kind, ref.isApp,
            abs(p.y - frames[i].midY) < frames[i].height * 0.25 {
             return Drop(target: .end, into: i, join: true)
         }
+        // Running apps are above your list. Among them a running app is put
+        // in order; nothing else lands there.
+        let shelf = rows.firstIndex { $0.id == "header:apps" }
+            ?? (rows.contains(where: isUp) ? rows.firstIndex { $0.id == "header:end" } : nil) ?? 0
+        var p = p
+        if shelf > 0, p.y < frames[shelf].minY {
+            if let source, source < rows.count {
+                guard isUp(rows[source]) else { return nil }
+                var ups: [(path: String, top: CGFloat, bottom: CGFloat)] = []
+                for i in 0..<shelf {
+                    if case .app(let ref, _, _) = rows[i].kind { ups.append((ref.path, frames[i].minY, frames[i].maxY)) }
+                    else if case .window = rows[i].kind, let last = ups.indices.last { ups[last].bottom = frames[i].maxY }
+                }
+                guard let at = ups.first(where: { p.y < $0.bottom }) ?? ups.last else { return nil }
+                let after = p.y >= (at.top + at.bottom) / 2
+                return Drop(target: .end, lineY: after ? at.bottom : at.top, order: (at.path, after))
+            }
+            // Something from Finder: it's kept at the top of your list.
+            p.y = frames[shelf].maxY
+        }
         struct Block { var id: UUID; var index: Int; var top: CGFloat; var bottom: CGFloat; var isFolder: Bool }
         var blocks: [Block] = []
-        for (i, row) in rows.enumerated() {
+        for (i, row) in rows.enumerated() where i >= shelf {
             switch row.kind {
             case .app(_, _, let entry?):
                 blocks.append(Block(id: entry, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: false))
@@ -485,7 +524,7 @@ final class DockListView: NSView {
             default: break
             }
         }
-        guard let last = blocks.last else { return Drop(target: .end, lineY: 6) }
+        guard let last = blocks.last else { return Drop(target: .end, lineY: shelf > 0 ? frames[shelf].maxY : 6) }
         for b in blocks where p.y < b.bottom {
             if b.isFolder, forApp {
                 let h = frames[b.index]
@@ -521,7 +560,7 @@ final class DockListView: NSView {
             if case .action(.trash, _) = rows[i].kind { return .trash(row: i) }
             if !allApps, case .app(let ref, _, _) = rows[i].kind, ref.isApp { return .open(ref, row: i) }
         }
-        return .pin(drop(at: p, forApp: true))
+        return .pin(drop(at: p, forApp: true) ?? Drop(target: .end))
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

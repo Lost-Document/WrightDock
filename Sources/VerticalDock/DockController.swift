@@ -829,6 +829,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     panel.sendEvent(e)
                 }
             }
+        case "order":
+            store.setOrder(parts.count > 1 ? parts[1].components(separatedBy: "|").filter { !$0.isEmpty } : [])
         case "menu":
             // menu:<row> — what the right-click menu would offer, written into the next dump.
             let row = parts.count > 1 ? store.shown.first(where: { $0.id == parts[1] }) : nil
@@ -845,6 +847,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "switcher": settings.switcher = SwitcherKey(rawValue: kv[1]) ?? .off
             case "arrangeKeys": settings.arrangeKeys = kv[1] == "true"
             case "snap": settings.snap = kv[1] == "true"
+            case "makeRoom": settings.makeRoom = kv[1] == "true"
+            case "arrangeSets": settings.arrangeSets = kv[1] == "true"
             case "startSets": settings.startSets = kv[1] == "true"
             case "edge": settings.edge = DockEdge(rawValue: kv[1]) ?? .left
             case "gap": settings.gap = Gap(rawValue: kv[1]) ?? .none

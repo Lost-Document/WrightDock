@@ -77,6 +77,33 @@ public enum Arrange {
         return CGRect(x: f.minX + l, y: f.minY + t, width: max(50, f.width - l - r), height: max(50, f.height - t - b)).integral
     }
 
+    /// What's left of the screen beside a window put at `box`, shared out
+    /// among the other windows on screen: one takes all of it, two split it.
+    /// Empty when the place leaves no strip free (a corner, the middle), or
+    /// there are more windows than that.
+    public static func rest(of box: CGRect, others: Int) -> [CGRect] {
+        guard others == 1 || others == 2 else { return [] }
+        let tall = box.minY < 0.001 && box.maxY > 0.999, wide = box.minX < 0.001 && box.maxX > 0.999
+        let n = CGFloat(others)
+        if tall, !wide {
+            let rest: CGRect
+            if box.minX < 0.001 { rest = CGRect(x: box.maxX, y: 0, width: 1 - box.maxX, height: 1) }
+            else if box.maxX > 0.999 { rest = CGRect(x: 0, y: 0, width: box.minX, height: 1) }
+            else { return [] }
+            guard rest.width >= 0.2 else { return [] }
+            return (0..<others).map { CGRect(x: rest.minX, y: CGFloat($0) / n, width: rest.width, height: 1 / n) }
+        }
+        if wide, !tall {
+            let rest: CGRect
+            if box.minY < 0.001 { rest = CGRect(x: 0, y: box.maxY, width: 1, height: 1 - box.maxY) }
+            else if box.maxY > 0.999 { rest = CGRect(x: 0, y: 0, width: 1, height: box.minY) }
+            else { return [] }
+            guard rest.height >= 0.2 else { return [] }
+            return (0..<others).map { CGRect(x: CGFloat($0) / n, y: rest.minY, width: 1 / n, height: rest.height) }
+        }
+        return []
+    }
+
     /// Which display a window is on: the area it overlaps most, or the
     /// nearest one if it overlaps none. The first area when nothing is known.
     public static func home(of frame: CGRect?, among areas: [CGRect]) -> CGRect {

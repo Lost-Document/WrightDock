@@ -29,14 +29,31 @@ private func win(_ id: UInt32, _ pid: Int32, _ title: String, minimized: Bool = 
 private func ids(_ rows: [Row]) -> [String] { rows.map(\.id) }
 
 struct Rows {
-    func pinnedAppsKeepTheirOrderWhateverIsRunning() {
+    func runningAppsComeFirstThenYourListAsALauncher() {
         let entries: [Entry] = [.app(zen), .app(mail), .app(notes)]
-        let state = SystemState(apps: [RunningApp(pid: 3, path: notes.path, name: "Notes"), RunningApp(pid: 1, path: zen.path, name: "Zen")], frontPid: 3)
+        let state = SystemState(apps: [RunningApp(pid: 3, path: notes.path, name: "Notes", windows: [win(1, 3, "A")]),
+                                       RunningApp(pid: 4, path: term.path, name: "Terminal"),
+                                       RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(2, 1, "B")])], frontPid: 3)
         let rows = Compose.rows(entries: entries, state: state)
-        expect(ids(rows).prefix(3) == ["app:\(zen.path)", "app:\(mail.path)", "app:\(notes.path)"])
+        // What's running: from your list in its order, then the rest as they started. Then what your list can start.
+        expect(ids(rows) == ["app:\(zen.path)", "app:\(notes.path)", "app:\(term.path)", "header:apps", "app:\(mail.path)",
+                             "header:end", "action:desktop", "action:trash"])
+        expect(rows[1].mark == .front)
         expect(rows[0].mark == .running)
-        expect(rows[1].mark == .none)
-        expect(rows[2].mark == .front)
+        expect(rows[4].mark == .none)
+        // A running app from your list still knows its place there; one that isn't in it has none.
+        if case .app(_, _, let entry) = rows[0].kind { expect(entry == entries[0].id) } else { expect(false) }
+        if case .app(_, _, let entry) = rows[2].kind { expect(entry == nil) } else { expect(false) }
+        // With nothing running there's nothing to head.
+        expect(ids(Compose.rows(entries: entries, state: SystemState())).first == "app:\(zen.path)")
+    }
+
+    func runningAppsTakeTheOrderYouGiveThem() {
+        let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen"), RunningApp(pid: 2, path: mail.path, name: "Mail"),
+                                       RunningApp(pid: 3, path: notes.path, name: "Notes")])
+        let rows = Compose.rows(entries: [], state: state, options: ComposeOptions(order: [notes.path, zen.path]))
+        // Notes and Zen as ordered; Mail, which you never placed, after them.
+        expect(Array(ids(rows).prefix(3)) == ["app:\(notes.path)", "app:\(zen.path)", "app:\(mail.path)"])
     }
 
     func oneWindowStandsForItsApp_twoAreListedOldestFirst() {
@@ -66,33 +83,38 @@ struct Rows {
         expect(rows[0].mark == .away)
         expect(rows[1].mark == .away && rows[2].mark == .away)
 
-        let minimized = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(1, 1, "A", minimized: true)])], frontPid: 1)
+        let minimized = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(1, 1, "A", minimized: true)])])
         expect(Compose.rows(entries: [.app(zen)], state: minimized)[0].mark == .away)
 
-        // Running with no window here is still running, not put away.
+        // Running with no window here isn't on screen either.
         let none = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen")])
-        expect(Compose.rows(entries: [.app(zen)], state: none)[0].mark == .running)
+        expect(Compose.rows(entries: [.app(zen)], state: none)[0].mark == .away)
+        let out = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [win(1, 1, "A")])])
+        expect(Compose.rows(entries: [.app(zen)], state: out)[0].mark == .running)
     }
 
-    func openSectionListsOnlyWhatIsNotInYourList() {
-        let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen"), RunningApp(pid: 2, path: term.path, name: "Terminal")])
-        let rows = Compose.rows(entries: [.app(zen)], state: state)
-        expect(ids(rows) == ["app:\(zen.path)", "header:open", "app:\(term.path)", "header:end", "action:desktop", "action:trash"])
-        let quiet = Compose.rows(entries: [.app(zen)], state: SystemState())
-        expect(!ids(quiet).contains("header:open"))
-    }
-
-    func aClosedFolderStillListsWhatIsRunningInIt() {
+    func aFolderIsAShelfOfWhatItCanStart() {
         var folder = Entry.folder("Chat", [.app(mail), .app(notes)])
         let state = SystemState(apps: [RunningApp(pid: 2, path: notes.path, name: "Notes")])
         let open = Compose.rows(entries: [folder], state: state)
-        expect(Array(ids(open).prefix(3)) == ["folder:\(folder.id)", "app:\(mail.path)", "app:\(notes.path)"])
-        expect(open.prefix(3).allSatisfy { $0.folder == folder.id })
+        // Notes is running, so it's up with the running apps; the folder lists Mail.
+        expect(Array(ids(open).prefix(4)) == ["app:\(notes.path)", "header:apps", "folder:\(folder.id)", "app:\(mail.path)"])
+        expect(open[0].folder == nil && open[3].folder == folder.id)
+        if case .folder(_, _, _, let count) = open[2].kind { expect(count == 1) } else { expect(false) }
         folder.isOpen = false
+        // Closed, it's one row.
         let closed = Compose.rows(entries: [folder], state: state)
-        expect(Array(ids(closed).prefix(2)) == ["folder:\(folder.id)", "app:\(notes.path)"])
-        // An app in a folder isn't repeated under Open.
-        expect(!ids(closed).contains("header:open"))
+        expect(Array(ids(closed).prefix(4)) == ["app:\(notes.path)", "header:apps", "folder:\(folder.id)", "header:end"])
+    }
+
+    func aDividerWithNothingToDivideIsLeftOut() {
+        let a = Entry.divider(), b = Entry.divider(), c = Entry.divider()
+        let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen"), RunningApp(pid: 2, path: notes.path, name: "Notes")])
+        let rows = Compose.rows(entries: [.app(zen), a, .app(mail), b, c, .app(notes)], state: state)
+        // Zen and Notes are up top, so only Mail is left: no divider has anything on both sides.
+        expect(!ids(rows).contains { $0.hasPrefix("div:") })
+        let both = Compose.rows(entries: [.app(zen), a, .app(mail)], state: SystemState())
+        expect(Array(ids(both).prefix(3)) == ["app:\(zen.path)", "div:\(a.id)", "app:\(mail.path)"])
     }
 
     func showDesktopBecomesBringBack_andAccessIsAskedForAtTheTop() {
@@ -282,7 +304,8 @@ struct Sets {
         let zen = AppRef(path: "/A/Zen.app"), mail = AppRef(path: "/A/Mail.app"), notes = AppRef(path: "/A/Notes.app")
         let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [
             WindowInfo(id: 10, pid: 1, title: "a", minimized: false), WindowInfo(id: 11, pid: 1, title: "b", minimized: false)])])
-        let rows = Compose.rows(entries: [Entry(app: zen), Entry(app: mail), Entry(app: notes)], state: state,
+        let rows = Compose.rows(entries: [Entry(app: zen), Entry(app: mail), Entry(app: notes)],
+                                state: SystemState(apps: state.apps + [RunningApp(pid: 2, path: mail.path, name: "Mail")]),
                                 options: ComposeOptions(sets: [[zen.path, mail.path]]))
         // Zen, its two windows and Mail are one tie; the whole set is there, so nothing more is said.
         expect(rows.filter { $0.tie == 0 }.map(\.id) == ["app:/A/Zen.app", "win:10", "win:11", "app:/A/Mail.app"])
@@ -318,6 +341,27 @@ struct Sets {
         let only = Compose.switcher(state: SystemState(apps: [apps[0], apps[2]], frontPid: 1), recent: [1, 3], sets: sets)
         expect(Compose.switchStart(only) == 1)
         expect(Compose.switchStart([]) == nil)
+    }
+}
+
+struct MakingRoom {
+    func theOtherWindowTakesWhatIsLeft() {
+        expect(Arrange.rest(of: Arrange.left, others: 1) == [Arrange.right])
+        expect(Arrange.rest(of: Arrange.rightThird, others: 1) == [Arrange.leftTwoThirds])
+        expect(Arrange.rest(of: Arrange.top, others: 1) == [Arrange.bottom])
+    }
+
+    func twoShareItAndMoreAreLeftAlone() {
+        expect(Arrange.rest(of: Arrange.left, others: 2) == [Arrange.topRight, Arrange.bottomRight])
+        expect(Arrange.rest(of: Arrange.bottom, others: 2) == [Arrange.topLeft, Arrange.topRight])
+        expect(Arrange.rest(of: Arrange.left, others: 3).isEmpty)
+        expect(Arrange.rest(of: Arrange.left, others: 0).isEmpty)
+    }
+
+    func placesThatLeaveNoStripMoveNobody() {
+        for box in [Arrange.full, Arrange.topLeft, Arrange.middleThird, Arrange.centre] {
+            expect(Arrange.rest(of: box, others: 1).isEmpty)
+        }
     }
 }
 
@@ -409,9 +453,11 @@ struct Sizing {
 
 struct Launching {
     func aStartedAppAnswersBeforeItIsRunning() {
-        let rows = Compose.rows(entries: [.app(zen), .app(mail)], state: SystemState(), options: ComposeOptions(launching: [zen.path]))
+        let rows = Compose.rows(entries: [.app(mail), .app(zen)], state: SystemState(), options: ComposeOptions(launching: [zen.path]))
+        // It's up with the running apps at once.
+        expect(Array(ids(rows).prefix(3)) == ["app:\(zen.path)", "header:apps", "app:\(mail.path)"])
         expect(rows[0].mark == .running)
-        expect(rows[1].mark == .none)
+        expect(rows[2].mark == .none)
     }
 }
 
@@ -509,18 +555,20 @@ struct Arranging {
 }
 
 func runAll() {
-    current = "Rows.pinnedAppsKeepTheirOrderWhateverIsRunning"
-    Rows().pinnedAppsKeepTheirOrderWhateverIsRunning()
+    current = "Rows.runningAppsComeFirstThenYourListAsALauncher"
+    Rows().runningAppsComeFirstThenYourListAsALauncher()
     current = "Rows.oneWindowStandsForItsApp_twoAreListedOldestFirst"
     Rows().oneWindowStandsForItsApp_twoAreListedOldestFirst()
     current = "Rows.windowsCanBeTurnedOff"
     Rows().windowsCanBeTurnedOff()
     current = "Rows.putAwayIsItsOwnMark"
     Rows().putAwayIsItsOwnMark()
-    current = "Rows.openSectionListsOnlyWhatIsNotInYourList"
-    Rows().openSectionListsOnlyWhatIsNotInYourList()
-    current = "Rows.aClosedFolderStillListsWhatIsRunningInIt"
-    Rows().aClosedFolderStillListsWhatIsRunningInIt()
+    current = "Rows.runningAppsTakeTheOrderYouGiveThem"
+    Rows().runningAppsTakeTheOrderYouGiveThem()
+    current = "Rows.aFolderIsAShelfOfWhatItCanStart"
+    Rows().aFolderIsAShelfOfWhatItCanStart()
+    current = "Rows.aDividerWithNothingToDivideIsLeftOut"
+    Rows().aDividerWithNothingToDivideIsLeftOut()
     current = "Rows.showDesktopBecomesBringBack_andAccessIsAskedForAtTheTop"
     Rows().showDesktopBecomesBringBack_andAccessIsAskedForAtTheTop()
     current = "Rows.badgesFollowTheApp"
@@ -561,6 +609,12 @@ func runAll() {
     Sets().openAppsOfASetAreListedTogether()
     current = "Sets.theSwitcherStepsFromSetToSet"
     Sets().theSwitcherStepsFromSetToSet()
+    current = "MakingRoom.theOtherWindowTakesWhatIsLeft"
+    MakingRoom().theOtherWindowTakesWhatIsLeft()
+    current = "MakingRoom.twoShareItAndMoreAreLeftAlone"
+    MakingRoom().twoShareItAndMoreAreLeftAlone()
+    current = "MakingRoom.placesThatLeaveNoStripMoveNobody"
+    MakingRoom().placesThatLeaveNoStripMoveNobody()
     current = "SetsAndBack.backSkipsTheAppsOutTogetherWithThisOne"
     SetsAndBack().backSkipsTheAppsOutTogetherWithThisOne()
     current = "SetsAndBack.aLayoutIsInFrontWhileItsAppsAreWhatsOut"

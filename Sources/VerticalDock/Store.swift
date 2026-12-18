@@ -119,6 +119,7 @@ final class Store {
                 recent.insert(front, at: 0)
             }
         }
+        arrangePairIfOut()
         // A started app has arrived, or has had long enough to.
         let here = Set(new.apps.map(\.path))
         launching = launching.filter { !here.contains($0.key) && Date().timeIntervalSince($0.value) < 20 }
@@ -146,7 +147,7 @@ final class Store {
                                      needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil,
                                      launching: Set(launching.keys),
                                      sets: Settings.shared.solo ? together.sets : [],
-                                     solo: Settings.shared.solo)
+                                     solo: Settings.shared.solo, order: order)
         var newRows = Compose.rows(entries: entries, state: state, options: options)
         if pointerOnDock, !rows.isEmpty, Date().timeIntervalSince(lastInput) > 2.5,
            let held = Compose.holding(old: rows, new: newRows) {
@@ -439,7 +440,57 @@ final class Store {
 
     func tile(_ window: WindowInfo, _ box: CGRect) {
         noteInput()
-        Placer.tile([(window, box)]) { Scanner.shared.request() }
+        Placer.tile([(window, box)], room: windowsToMakeRoom(for: window)) { Scanner.shared.request() }
+    }
+
+    /// The other windows on screen, which make room for one being put in a
+    /// half or a third. Read now, because you asked; nothing is watched.
+    func windowsToMakeRoom(for window: WindowInfo) -> [WindowInfo] {
+        guard Settings.shared.makeRoom else { return [] }
+        return state.apps.filter { !$0.hidden }.flatMap(\.windows).filter { !$0.minimized && $0.id != window.id }
+    }
+
+    /// Running apps in the order you've put them. Kept between runs, so an app comes back to its place.
+    private(set) var order: [String] = UserDefaults.standard.stringArray(forKey: "v2.order") ?? [] {
+        didSet { if order != oldValue { UserDefaults.standard.set(order, forKey: "v2.order") } }
+    }
+
+    /// For checks from Terminal: the order as it was.
+    func setOrder(_ paths: [String]) { order = paths; recompose() }
+
+    /// A running app dragged above or below another.
+    func reorder(_ path: String, beside other: String, after: Bool) {
+        guard path != other else { return }
+        var seen = Set<String>()
+        var list = rows.compactMap { row -> String? in
+            if case .app(let ref, _, _) = row.kind, row.mark != .none { return ref.path } else { return nil }
+        }.filter { seen.insert($0).inserted && $0 != path }
+        guard let i = list.firstIndex(of: other) else { return }
+        list.insert(path, at: after ? i + 1 : i)
+        order = list + order.filter { !seen.contains($0) && $0 != path }
+        noteInput()
+        recompose()
+    }
+
+    /// Two apps that have just become a set, to be put side by side once both are out.
+    private var pair: (left: String, right: String, front: String, until: Date)?
+
+    private func wantSideBySide(_ joined: String, with other: String, front: String) {
+        guard Settings.shared.arrangeSets, together.companions(of: joined) == [other] else { return }
+        pair = (other, joined, front, Date().addingTimeInterval(15))
+    }
+
+    private func arrangePairIfOut() {
+        guard let p = pair else { return }
+        guard Date() < p.until, together.companions(of: p.right) == [p.left] else { pair = nil; return }
+        func window(_ path: String) -> WindowInfo? {
+            guard let app = state.apps.first(where: { $0.path == path }), !app.hidden else { return nil }
+            return app.windows.first { $0.id == state.frontWindow && !$0.minimized } ?? app.windows.sorted { $0.id < $1.id }.first { !$0.minimized }
+        }
+        guard let l = window(p.left), let r = window(p.right) else { return }
+        pair = nil
+        let placed = [(l, Arrange.left), (r, Arrange.right)]
+        Placer.tile(p.front == p.right ? placed.reversed() : placed) { Scanner.shared.request() }
     }
 
     /// The window in front, to a half or the whole usable screen.
@@ -552,6 +603,7 @@ final class Store {
         noteInput()
         together.join(ref.path, with: target.path)
         putBeside(ref.path, target.path)
+        wantSideBySide(ref.path, with: target.path, front: target.path)
         stage = target.path
         onNotice?("\(ref.name) and \(target.name) come out together")
         pick(row, Modifiers(showOnly: true))
@@ -609,6 +661,7 @@ final class Store {
         guard let anchor, anchor.path != path else { return }
         together.join(path, with: anchor.path)
         putBeside(path, anchor.path)
+        wantSideBySide(path, with: anchor.path, front: path)
         stage = anchor.path
     }
 

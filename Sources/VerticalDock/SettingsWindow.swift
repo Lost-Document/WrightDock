@@ -74,6 +74,11 @@ private struct SettingsView: View {
                     Text("Solo")
                     Text("Picking something hides every other app. ⌥-click an app, or drag it onto another, and the two are a set: they come back together.")
                 }
+                Toggle(isOn: $settings.arrangeSets) {
+                    Text("Put a new set side by side")
+                    Text("When a second app joins, the two are placed left and right. After that they come back where you leave them.")
+                }
+                .disabled(!settings.solo)
                 Toggle(isOn: $settings.startSets) {
                     Text("Start a set's apps that aren't running")
                     Text("Picking one app of a set also opens the others.")
@@ -84,6 +89,10 @@ private struct SettingsView: View {
                 Toggle(isOn: $settings.snap) {
                     Text("Drag a window to a screen edge to snap it")
                     Text("Left or right edge: that half. A corner: that quarter. Top edge: the whole screen. An outline shows where it will go.")
+                }
+                Toggle(isOn: $settings.makeRoom) {
+                    Text("Other windows make room")
+                    Text("Put a window in a half or a third and the other window on screen takes the rest; two share it. More than two are left alone. Hold ⌥ while dragging to move only that window.")
                 }
                 Toggle(isOn: $settings.arrangeKeys) {
                     Text("Keys for the window in front")

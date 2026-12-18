@@ -93,16 +93,12 @@ final class Snapper {
     func up() {
         defer { cancel() }
         guard let held, let box else { return }
-        let frame = Arrange.frame(of: box, in: Placer.usableArea(), gap: Settings.shared.gap.points)
         let window = WindowInfo(id: held.id, pid: held.pid, title: "", minimized: false)
         Store.shared.noteInput()
-        AX.actions.async {
-            guard let e = AX.element(for: window) else { return }
-            // The app is still finishing its own drag: placing reads the
-            // window back and sets it again until it's there.
-            AX.place([(held.pid, e, frame)])
-            DispatchQueue.main.async { Scanner.shared.request() }
-        }
+        // The app is still finishing its own drag: placing reads the window
+        // back and sets it again until it's there. Holding ⌥ moves only this window.
+        let room = NSEvent.modifierFlags.contains(.option) ? [] : Store.shared.windowsToMakeRoom(for: window)
+        Placer.tile([(window, box)], in: Placer.usableArea(), room: room, raise: false) { Scanner.shared.request() }
     }
 
     private func cancel() {

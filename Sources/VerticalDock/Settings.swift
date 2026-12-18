@@ -106,6 +106,8 @@ final class Settings: ObservableObject {
     @Published var switcher: SwitcherKey { didSet { save("switcher", switcher.rawValue) } }
     @Published var arrangeKeys: Bool { didSet { save("arrangeKeys", arrangeKeys) } }
     @Published var snap: Bool { didSet { save("snap", snap) } }
+    @Published var makeRoom: Bool { didSet { save("makeRoom", makeRoom) } }
+    @Published var arrangeSets: Bool { didSet { save("arrangeSets", arrangeSets) } }
     @Published var gap: Gap { didSet { save("gap", gap.rawValue) } }
     @Published var density: Density { didSet { save("density", density.rawValue) } }
     @Published var width: DockWidth { didSet { save("width", width.rawValue) } }
@@ -124,7 +126,7 @@ final class Settings: ObservableObject {
         d.register(defaults: [
             "v2.mode": "strip", "v2.textSize": "regular", "v2.showWindows": true,
             "v2.clickAgainPutsAway": false, "v2.solo": false, "v2.hideSystemDock": false, "v2.keepSpace": true,
-            "v2.snap": true,
+            "v2.snap": true, "v2.makeRoom": true, "v2.arrangeSets": true,
         ])
         mode = DockMode(rawValue: d.string(forKey: "v2.mode") ?? "") ?? .strip
         edge = DockEdge(rawValue: d.string(forKey: "v2.edge") ?? "") ?? .left
@@ -139,6 +141,8 @@ final class Settings: ObservableObject {
         switcher = SwitcherKey(rawValue: d.string(forKey: "v2.switcher") ?? "") ?? .off
         arrangeKeys = d.bool(forKey: "v2.arrangeKeys")
         snap = d.bool(forKey: "v2.snap")
+        makeRoom = d.bool(forKey: "v2.makeRoom")
+        arrangeSets = d.bool(forKey: "v2.arrangeSets")
         gap = Gap(rawValue: d.string(forKey: "v2.gap") ?? "") ?? .none
         density = Density(rawValue: d.string(forKey: "v2.density") ?? "") ?? .regular
         width = DockWidth(rawValue: d.string(forKey: "v2.width") ?? "") ?? .regular

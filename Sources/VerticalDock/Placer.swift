@@ -29,7 +29,10 @@ enum Placer {
     /// Puts each window in its part of the screen and brings them forward,
     /// the first one in front.
     /// On the display the first window is on, unless `area` says where.
-    static func tile(_ windows: [(WindowInfo, CGRect)], in area: CGRect? = nil, then done: @escaping () -> Void = {}) {
+    /// `room`: other windows on screen. Those on the same display share what
+    /// the first window's place leaves free (see `Arrange.rest`).
+    static func tile(_ windows: [(WindowInfo, CGRect)], in area: CGRect? = nil, room: [WindowInfo] = [], raise: Bool = true,
+                     then done: @escaping () -> Void = {}) {
         let areas = usableAreas()
         let gap = Settings.shared.gap.points
         AX.actions.async {
@@ -40,8 +43,20 @@ enum Placer {
             }
             NSRunningApplication(processIdentifier: windows.first?.0.pid ?? 0)?.unhide()
             let area = area ?? Arrange.home(of: windows.first.flatMap { AX.frame(of: $0.0) }, among: areas)
+            let asked = windows
+            var windows = windows
+            if let first = windows.first, !room.isEmpty {
+                // Top to bottom, left to right, as they are now: nobody swaps places.
+                let there = room.compactMap { w in AX.frame(of: w).map { (w, $0) } }
+                    .filter { $0.1.width >= 200 && $0.1.height >= 150 && Arrange.home(of: $0.1, among: areas) == area }
+                    .sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }
+                let rest = Arrange.rest(of: first.1, others: there.count)
+                let across = rest.count == 2 && rest[0].minY == rest[1].minY
+                let ordered = across ? there.sorted { $0.1.minX < $1.1.minX } : there
+                windows += zip(ordered.map(\.0), rest)
+            }
             AX.place(windows.compactMap { w, box in AX.element(for: w).map { (w.pid, $0, Arrange.frame(of: box, in: area, gap: gap)) } })
-            for (w, _) in windows.reversed() { AX.show(w) }
+            if raise { for (w, _) in asked.reversed() { AX.show(w) } }
             DispatchQueue.main.async(execute: done)
         }
     }

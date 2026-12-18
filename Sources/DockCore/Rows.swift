@@ -52,9 +52,9 @@ public struct SystemState: Equatable, Sendable {
 /// The one mark a row carries.
 public enum Mark: Equatable, Sendable {
     case none     // app: not running. window: out, not in front
-    case running  // app only: running, not in front
+    case running  // app only: on screen, not in front
     case front    // in front
-    case away     // hidden or minimized
+    case away     // app: running but not on screen. window: minimized
 }
 
 public enum RowAction: Equatable, Sendable {
@@ -114,6 +114,8 @@ public struct Row: Equatable, Identifiable, Sendable {
         }
     }
 
+    var isDivider: Bool { if case .divider = kind { return true } else { return false } }
+
     /// Rows a click or a letter can pick.
     public var isPickable: Bool {
         switch kind {
@@ -137,9 +139,12 @@ public struct ComposeOptions: Equatable, Sendable {
     public var sets: [[String]]
     /// Solo is on: a layout whose windows are what's out is marked in front.
     public var solo: Bool
+    /// The order you've given running apps, as paths. Apps not in it follow, in the order they started.
+    public var order: [String]
 
     public init(showWindows: Bool = true, desktopCleared: Bool = false, needsAccess: Bool = false, back: String? = nil,
-                launching: Set<String> = [], sets: [[String]] = [], solo: Bool = false) {
+                launching: Set<String> = [], sets: [[String]] = [], solo: Bool = false, order: [String] = []) {
+        self.order = order
         self.solo = solo
         self.launching = launching
         self.sets = sets
@@ -167,50 +172,72 @@ public enum Compose {
                             mark: back.isEmpty ? .away : .none))
         }
 
-        func appRows(_ ref: AppRef, entry: UUID?, folder: UUID?) -> [Row] {
-            var out = Self.appRows(ref, run: running[ref.path], entry: entry, folder: folder, state: state, showWindows: options.showWindows)
-            if running[ref.path] == nil, options.launching.contains(ref.path) { out[0].mark = .running }
-            return out
+        // Running apps come first, whether or not they're in your list: in
+        // the order you gave them; else those from your list in its order,
+        // then the rest in the order they started. Apps of a set sit
+        // together, where the first of them is.
+        var home: [String: UUID] = [:]
+        var listRank: [String: Int] = [:]
+        for e in entries {
+            if let ref = e.app { home[ref.path] = e.id; listRank[ref.path] = listRank.count }
+            for c in e.children { if let ref = c.app { home[ref.path] = c.id; listRank[ref.path] = listRank.count } }
+        }
+        var up: [AppRef] = []
+        var isUp = Set<String>()
+        for app in state.apps where isUp.insert(app.path).inserted { up.append(AppRef(path: app.path, name: app.name)) }
+        // An app you just started is there at once, so the click is answered.
+        for path in options.launching.sorted() where isUp.insert(path).inserted { up.append(AppRef(path: path)) }
+        var rank: [String: Int] = [:]
+        for (i, path) in options.order.enumerated() where rank[path] == nil { rank[path] = i }
+        func place(_ path: String) -> Int { rank[path] ?? listRank[path].map { 1_000_000 + $0 } ?? Int.max }
+        up = up.enumerated().sorted { a, b in (place(a.element.path), a.offset) < (place(b.element.path), b.offset) }.map(\.element)
+        var listed = Set<String>()
+        for ref in up where !listed.contains(ref.path) {
+            let mates = options.sets.first { $0.contains(ref.path) } ?? []
+            for r in [ref] + up.filter({ $0.path != ref.path && mates.contains($0.path) }) where listed.insert(r.path).inserted {
+                var out = Self.appRows(r, run: running[r.path], entry: home[r.path], folder: nil, state: state, showWindows: options.showWindows)
+                if running[r.path] == nil { out[0].mark = .running }
+                rows += out
+            }
         }
 
-        var pinned = Set<String>()
+        // Then your list, as a launcher: what isn't running. A folder is a
+        // shelf: closed it's one row, open it lists what it can start.
+        var shelf: [Row] = []
         for e in entries {
             if e.isDivider {
-                rows.append(Row(id: "div:\(e.id)", kind: .divider(id: e.id)))
+                // A divider with nothing left above it would divide nothing.
+                if let last = shelf.last, !last.isDivider { shelf.append(Row(id: "div:\(e.id)", kind: .divider(id: e.id))) }
             } else if let ref = e.app {
-                pinned.insert(ref.path)
-                rows += appRows(ref, entry: e.id, folder: nil)
+                if !isUp.contains(ref.path) {
+                    shelf.append(Row(id: "app:\(ref.path)", kind: .app(ref, pid: nil, entry: e.id), badge: state.badges[ref.path]))
+                }
             } else if let layout = e.layout {
                 // Under Solo a layout is a set with a name: it's "in front" while its apps are what's out.
                 let apps = Set(layout.slots.map(\.app.path)).map { running[$0] }
                 let out = options.solo && !apps.isEmpty && apps.allSatisfy { app in
                     app.map { !$0.hidden && $0.windows.contains { !$0.minimized } } ?? false
                 } && apps.contains { $0?.pid == state.frontPid }
-                rows.append(Row(id: "layout:\(e.id)", kind: .layout(id: e.id, name: e.folderName ?? "Layout", boxes: layout.slots.map(\.box)),
-                                mark: out ? .front : .none))
+                shelf.append(Row(id: "layout:\(e.id)", kind: .layout(id: e.id, name: e.folderName ?? "Layout", boxes: layout.slots.map(\.box)),
+                                 mark: out ? .front : .none))
             } else {
-                let apps = e.children.compactMap { c in c.app.map { (c.id, $0) } }
-                apps.forEach { pinned.insert($0.1.path) }
-                rows.append(Row(id: "folder:\(e.id)", kind: .folder(id: e.id, name: e.folderName ?? "Folder", open: e.isOpen, count: apps.count),
-                                folder: e.id))
-                // Closed, a folder still lists what's running in it: nothing
-                // that's open is ever out of sight.
-                for (id, ref) in apps where e.isOpen || running[ref.path] != nil {
-                    rows += appRows(ref, entry: id, folder: e.id)
+                let apps = e.children.compactMap { c in c.app.map { (c.id, $0) } }.filter { !isUp.contains($0.1.path) }
+                shelf.append(Row(id: "folder:\(e.id)", kind: .folder(id: e.id, name: e.folderName ?? "Folder", open: e.isOpen, count: apps.count),
+                                 folder: e.id))
+                if e.isOpen {
+                    for (id, ref) in apps {
+                        shelf.append(Row(id: "app:\(ref.path)", kind: .app(ref, pid: nil, entry: id), folder: e.id, badge: state.badges[ref.path]))
+                    }
                 }
             }
         }
-
-        let others = state.apps.filter { !pinned.contains($0.path) }
-        if !others.isEmpty {
-            rows.append(Row(id: "header:open", kind: .header("Open")))
-            // Apps of a set sit next to each other, where the first of them is.
-            var seen = Set<String>()
-            for app in others where !seen.contains(app.path) {
-                let mates = options.sets.first { $0.contains(app.path) } ?? []
-                for a in [app] + others.filter({ $0.path != app.path && mates.contains($0.path) }) where seen.insert(a.path).inserted {
-                    rows += appRows(AppRef(path: a.path, name: a.name), entry: nil, folder: nil)
-                }
+        if let last = shelf.last, last.isDivider { shelf.removeLast() }
+        if !shelf.isEmpty {
+            if !rows.contains(where: { if case .app = $0.kind { return true } else { return false } }) {
+                rows += shelf
+            } else {
+                rows.append(Row(id: "header:apps", kind: .header("Apps")))
+                rows += shelf
             }
         }
 
@@ -230,10 +257,11 @@ extension Compose {
         var out: [Row] = []
         let windows = (run?.windows ?? []).sorted { $0.id < $1.id }
         let isFront = run != nil && run?.pid == state.frontPid && run?.hidden == false
+        // On screen, in front, or waiting (hidden, every window minimized, or no window at all).
         let mark: Mark
         if let run {
-            let allAway = run.hidden || (!windows.isEmpty && windows.allSatisfy(\.minimized))
-            mark = allAway ? .away : (isFront ? .front : .running)
+            let onScreen = !run.hidden && windows.contains { !$0.minimized }
+            mark = isFront ? .front : (onScreen ? .running : .away)
         } else {
             mark = .none
         }
