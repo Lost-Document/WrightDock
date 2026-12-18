@@ -32,16 +32,4 @@ public struct Together: Equatable, Sendable {
     public mutating func leave(_ path: String) {
         sets = sets.map { $0.filter { $0 != path } }.filter { $0.count >= 2 }
     }
-
-    /// What each app's row says after its name: "+ Mail", or "+3" for more.
-    public func labels(name: (String) -> String) -> [String: String] {
-        var out: [String: String] = [:]
-        for set in sets {
-            for path in set {
-                let others = set.filter { $0 != path }
-                out[path] = others.count == 1 ? "+ \(name(others[0]))" : "+\(others.count)"
-            }
-        }
-        return out
-    }
 }

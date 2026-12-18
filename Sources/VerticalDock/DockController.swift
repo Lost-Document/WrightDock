@@ -731,10 +731,11 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                    "query=\"\(store.query)\" selection=\(store.selection.map(String.init) ?? "-") apps=\(store.state.apps.count) front=\(store.state.frontPid ?? 0)/\(store.state.frontWindow ?? 0)"]
         out.append("snap=\(Snapper.shared.describe) gap=\(settings.gap.rawValue) width=\(Int(settings.metrics.fullWidth)) row=\(Int(settings.metrics.row)) translucent=\(settings.translucent) edge=\(settings.edge.rawValue)")
         out.append("together=\(store.together.sets.map { $0.map { AppRef(path: $0).name.replacingOccurrences(of: " ", with: "_") }.joined(separator: "+") }.joined(separator: ","))")
+        out.append("selected=\(store.selection.flatMap { $0 < store.shown.count ? store.shown[$0].id : nil } ?? "-")")
         if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
             let hint = store.hints[row.id].map { String($0) } ?? " "
-            out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")")
+            out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")\(row.tie.map { " tie=\($0)" } ?? "")\(row.detail.map { " with=\($0.replacingOccurrences(of: " ", with: ""))" } ?? "")")
         }
         return out.joined(separator: "\n")
     }

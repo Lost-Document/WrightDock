@@ -231,6 +231,11 @@ ctl "drag:$CA>$TE=into"; sleep 2
 ctl pointer:; sleep 0.3
 soon "dragging an app onto another makes them a set" 'has "together=TextEdit+Calculator"'
 soon "and brings them out" '[[ "$(front)" == "TextEdit" && "$(vis Calculator)" == "true" ]]'
+ok "the set shows in the dock: tied when side by side, named when apart" 'has "TextEdit.app  .*\(tie=\|with=+Calculator\)"'
+ctl switch; sleep 0.5
+ok "the switcher lists the set together" '[[ "$(grep -c "tie=" "$DUMP")" -ge 2 ]]'
+ok "and starts past it, on what was out before" '[[ "$(field selected)" == app:* && "$(field selected)" != *TextEdit.app && "$(field selected)" != *Calculator.app ]]'
+ctl switchend; sleep 0.5
 ctl "keepset:/System/Applications/TextEdit.app=VDSet"; sleep 1.5
 ok "a set can be kept in the dock by name" 'has "\"VDSet\""'
 ok "and its row is marked while the set is out" 'has "\[front\] *layout:[A-F0-9-]*  \"VDSet\""'

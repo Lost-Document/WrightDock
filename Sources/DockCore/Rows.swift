@@ -88,6 +88,8 @@ public struct Row: Equatable, Identifiable, Sendable {
     public var detail: String?
     /// When an app has exactly one window, the row stands for it.
     public var soleWindow: WindowInfo?
+    /// The set this row is tied into with the rows next to it (see `Compose.tie`).
+    public var tie: Int?
 
     public init(id: String, kind: RowKind, mark: Mark = .none, folder: UUID? = nil,
                 badge: String? = nil, detail: String? = nil, soleWindow: WindowInfo? = nil) {
@@ -131,16 +133,16 @@ public struct ComposeOptions: Equatable, Sendable {
     public var back: String?
     /// Apps you just started that aren't running yet: their rows answer at once.
     public var launching: Set<String>
-    /// What to say after an app's name about the apps it comes out with ("+ Mail"), by path.
-    public var together: [String: String]
+    /// The sets of apps that come out together under Solo, as app paths.
+    public var sets: [[String]]
     /// Solo is on: a layout whose windows are what's out is marked in front.
     public var solo: Bool
 
     public init(showWindows: Bool = true, desktopCleared: Bool = false, needsAccess: Bool = false, back: String? = nil,
-                launching: Set<String> = [], together: [String: String] = [:], solo: Bool = false) {
+                launching: Set<String> = [], sets: [[String]] = [], solo: Bool = false) {
         self.solo = solo
         self.launching = launching
-        self.together = together
+        self.sets = sets
         self.showWindows = showWindows
         self.desktopCleared = desktopCleared
         self.needsAccess = needsAccess
@@ -202,9 +204,13 @@ public enum Compose {
         let others = state.apps.filter { !pinned.contains($0.path) }
         if !others.isEmpty {
             rows.append(Row(id: "header:open", kind: .header("Open")))
+            // Apps of a set sit next to each other, where the first of them is.
             var seen = Set<String>()
-            for app in others where seen.insert(app.path).inserted {
-                rows += appRows(AppRef(path: app.path, name: app.name), entry: nil, folder: nil)
+            for app in others where !seen.contains(app.path) {
+                let mates = options.sets.first { $0.contains(app.path) } ?? []
+                for a in [app] + others.filter({ $0.path != app.path && mates.contains($0.path) }) where seen.insert(a.path).inserted {
+                    rows += appRows(AppRef(path: a.path, name: a.name), entry: nil, folder: nil)
+                }
             }
         }
 
@@ -213,11 +219,7 @@ public enum Compose {
             ? Row(id: "action:desktop", kind: .action(.bringBack, "Bring windows back"))
             : Row(id: "action:desktop", kind: .action(.showDesktop, "Show desktop")))
         rows.append(Row(id: "action:trash", kind: .action(.trash, "Trash")))
-        if !options.together.isEmpty {
-            for i in rows.indices {
-                if case .app(let ref, _, _) = rows[i].kind, let with = options.together[ref.path] { rows[i].detail = with }
-            }
-        }
+        tie(&rows, sets: options.sets)
         return rows
     }
 }
@@ -246,6 +248,49 @@ extension Compose {
         return out
     }
 
+    /// Shows the sets. Apps of a set that sit next to each other are tied
+    /// (the view draws one outline round them). An app whose set isn't all
+    /// there beside it says who it comes with after its name: "+ Mail", or
+    /// "+2" for more.
+    static func tie(_ rows: inout [Row], sets: [[String]]) {
+        guard !sets.isEmpty else { return }
+        func path(_ row: Row) -> String? {
+            switch row.kind {
+            case .app(let ref, _, _): return ref.path
+            case .window(_, let ref): return ref.path
+            default: return nil
+            }
+        }
+        func set(_ row: Row) -> Int? { path(row).flatMap { p in sets.firstIndex { $0.contains(p) } } }
+        var i = 0
+        while i < rows.count {
+            guard let s = set(rows[i]) else { i += 1; continue }
+            var j = i
+            while j + 1 < rows.count, set(rows[j + 1]) == s, rows[j + 1].folder == rows[i].folder { j += 1 }
+            let apps = Set(rows[i...j].compactMap { row -> String? in
+                if case .app(let ref, _, _) = row.kind { return ref.path } else { return nil }
+            })
+            if apps.count >= 2 { for k in i...j { rows[k].tie = s } }
+            for k in i...j where apps.count < sets[s].count {
+                guard case .app(let ref, _, _) = rows[k].kind else { continue }
+                let others = sets[s].filter { $0 != ref.path }
+                rows[k].detail = others.count == 1 ? "+ \(AppRef(path: others[0]).name)" : "+\(others.count)"
+            }
+            i = j + 1
+        }
+    }
+
+    /// Where the switcher starts: on the app you were in before. Under Solo
+    /// that's the first app that isn't out with the one in front, so one press
+    /// changes what's out.
+    public static func switchStart(_ rows: [Row], backward: Bool = false) -> Int? {
+        let apps = rows.indices.filter { if case .app = rows[$0].kind { return true } else { return false } }
+        guard let first = apps.first, let last = apps.last else { return nil }
+        if backward { return last }
+        if let t = rows[first].tie, let other = apps.first(where: { rows[$0].tie != t }) { return other }
+        return apps[min(1, apps.count - 1)]
+    }
+
     /// Rows stay put while the pointer is on the dock: the rows that were
     /// there keep their places and get their new marks, a row whose app or
     /// window has gone stays as it was, and new rows wait. Nil when nothing
@@ -259,16 +304,23 @@ extension Compose {
 
     /// The switcher's list: running apps, most recently used first, each with
     /// its windows as in the dock.
-    public static func switcher(state: SystemState, recent: [Int32], showWindows: Bool = true) -> [Row] {
+    public static func switcher(state: SystemState, recent: [Int32], showWindows: Bool = true, sets: [[String]] = []) -> [Row] {
         var order: [Int32: Int] = [:]
         for (i, pid) in recent.enumerated() where order[pid] == nil { order[pid] = i }
         let apps = state.apps.enumerated().sorted { a, b in
             (order[a.element.pid] ?? Int.max, a.offset) < (order[b.element.pid] ?? Int.max, b.offset)
         }.map(\.element)
+        // A set is listed where its most recently used app is.
         var seen = Set<String>()
-        return apps.filter { seen.insert($0.path).inserted }.flatMap {
-            appRows(AppRef(path: $0.path, name: $0.name), run: $0, entry: nil, folder: nil, state: state, showWindows: showWindows)
+        var rows: [Row] = []
+        for app in apps where !seen.contains(app.path) {
+            let mates = sets.first { $0.contains(app.path) } ?? []
+            for a in [app] + apps.filter({ $0.path != app.path && mates.contains($0.path) }) where seen.insert(a.path).inserted {
+                rows += appRows(AppRef(path: a.path, name: a.name), run: a, entry: nil, folder: nil, state: state, showWindows: showWindows)
+            }
         }
+        tie(&rows, sets: sets)
+        return rows
     }
 }
 

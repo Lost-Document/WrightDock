@@ -160,6 +160,19 @@ final class DockListView: NSView {
             fill(frames[i].union(frames[j]).insetBy(dx: 4, dy: 0), radius: 9, label.withAlphaComponent(0.045))
             i = j + 1
         }
+        // Apps that come out together share one outline, darker while they're what's out.
+        i = 0
+        while i < rows.count {
+            guard let tie = rows[i].tie else { i += 1; continue }
+            var j = i
+            while j + 1 < rows.count, rows[j + 1].tie == tie { j += 1 }
+            let out = rows[i...j].contains { $0.mark == .front }
+            let path = NSBezierPath(roundedRect: frames[i].union(frames[j]).insetBy(dx: 3.5, dy: 0.5), xRadius: 8, yRadius: 8)
+            label.withAlphaComponent(out ? 0.3 : 0.14).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+            i = j + 1
+        }
         for (i, row) in rows.enumerated() where frames[i].intersects(dirtyRect) {
             draw(row, at: i)
         }

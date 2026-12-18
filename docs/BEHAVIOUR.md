@@ -92,7 +92,12 @@ frozen app can't freeze the dock.
   Side by Side and opening a layout make sets too.
 - 4f. Only what you ask for makes a set. An app that turns up by itself (a
   link opening the browser) joins nothing, and is hidden at the next pick.
-- 4g. An app's row says who it comes with: "+ Mail", or "+2".
+- 4g. **A set shows in the dock.** Its apps that sit next to each other
+  share one outline, darker while they're what's out. Open apps that aren't
+  in your list are listed set by set. An app that joins a set (4e, 4j) moves
+  under it when both are kept in the same place: your list, or one folder.
+  An app whose set isn't all there beside it says who it comes with after
+  its name: "+ Mail", or "+2".
 - 4h. An app is in one set. It leaves when you put it away yourself (⌘H,
   Hide, or a click on it while it's in front), when it's added to another
   set, or with **Show Alone** in its right-click menu. A set of one is no
@@ -176,6 +181,11 @@ frozen app can't freeze the dock.
   its windows, starting on the app you were in before. Tab and ⇧Tab (or ← →)
   step apps, ↑ ↓ step every row, Q quits, H hides, Escape cancels. Letting go
   picks. A quick tap switches without the dock opening at all.
+- B2½. Under Solo the switcher goes set by set: a set's apps are listed
+  together, outlined as in the dock, where its most recently used app is,
+  and it starts on the first app that isn't out with the one in front. So
+  one press changes what's out, as Back does (4m). The apps of the set
+  you're in are still there to step to.
 - B3. Its rows don't change while it's up. The dock never takes the
   keyboard for it: the app you're in keeps it until you let go.
 - B4. ⌘Tab replaces macOS's own only once the dock's is in place, and macOS's

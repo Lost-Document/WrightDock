@@ -145,7 +145,7 @@ final class Store {
         let options = ComposeOptions(showWindows: Settings.shared.showWindows, desktopCleared: !desktopCleared.isEmpty,
                                      needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil,
                                      launching: Set(launching.keys),
-                                     together: Settings.shared.solo ? together.labels { AppRef(path: $0).name } : [:],
+                                     sets: Settings.shared.solo ? together.sets : [],
                                      solo: Settings.shared.solo)
         var newRows = Compose.rows(entries: entries, state: state, options: options)
         if pointerOnDock, !rows.isEmpty, Date().timeIntervalSince(lastInput) > 2.5,
@@ -373,11 +373,11 @@ final class Store {
     /// Starts the switcher on the app you were in before (or the last one,
     /// going backward). False if there's nothing to switch between.
     func beginSwitch(backward: Bool) -> Bool {
-        let list = Compose.switcher(state: state, recent: recent, showWindows: Settings.shared.showWindows)
-        let apps = list.indices.filter { if case .app = list[$0].kind { return true } else { return false } }
-        guard !apps.isEmpty else { return false }
+        let list = Compose.switcher(state: state, recent: recent, showWindows: Settings.shared.showWindows,
+                                    sets: Settings.shared.solo ? together.sets : [])
+        guard let start = Compose.switchStart(list, backward: backward) else { return false }
         switcher = list
-        selection = backward ? apps[apps.count - 1] : apps[min(1, apps.count - 1)]
+        selection = start
         onChange?()
         return true
     }
@@ -551,6 +551,7 @@ final class Store {
         guard Settings.shared.solo, case .app(let target, _, _) = row.kind, target.path != ref.path else { return }
         noteInput()
         together.join(ref.path, with: target.path)
+        putBeside(ref.path, target.path)
         stage = target.path
         onNotice?("\(ref.name) and \(target.name) come out together")
         pick(row, Modifiers(showOnly: true))
@@ -607,7 +608,22 @@ final class Store {
         let anchor = state.apps.first { $0.pid == state.frontPid && $0.path != path && out($0) } ?? state.apps.first { $0.path == stage && out($0) }
         guard let anchor, anchor.path != path else { return }
         together.join(path, with: anchor.path)
+        putBeside(path, anchor.path)
         stage = anchor.path
+    }
+
+    /// An app that joins a set moves to sit under its set in your list, when
+    /// both are kept in the same place (the list itself, or one folder).
+    private func putBeside(_ path: String, _ other: String) {
+        guard let a = DockList.entry(forPath: path, in: entries), let b = DockList.entry(forPath: other, in: entries),
+              DockList.parent(of: a, in: entries) == DockList.parent(of: b, in: entries) else { return }
+        let siblings = DockList.parent(of: b, in: entries).flatMap { DockList.find($0, in: entries)?.children } ?? entries
+        let mates = Set(together.companions(of: path))
+        // After the last of the set's apps that follow `other` directly.
+        guard var i = siblings.firstIndex(where: { $0.id == b }) else { return }
+        while i + 1 < siblings.count, let p = siblings[i + 1].app?.path, mates.contains(p) { i += 1 }
+        guard siblings[i].id != a else { return }
+        setEntries(DockList.moving(a, to: .after(siblings[i].id), in: entries))
     }
 
     /// An app was hidden. By the dock, that's Solo at work; by you (⌘H, or

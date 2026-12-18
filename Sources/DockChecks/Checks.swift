@@ -247,7 +247,6 @@ struct Sets {
         expect(t.companions(of: "/A/Mail.app") == ["/A/Zen.app"])
         t.join("/A/Notes.app", with: "/A/Mail.app")
         expect(Set(t.companions(of: "/A/Zen.app")) == ["/A/Mail.app", "/A/Notes.app"])
-        expect(t.labels { AppRef(path: $0).name }["/A/Zen.app"] == "+2")
     }
 
     func anAppIsInOneSetAndASetNeedsTwo() {
@@ -263,11 +262,62 @@ struct Sets {
         expect(Together([["/A/Zen.app"], []]).sets.isEmpty)
     }
 
-    func theRowSaysWhoItComesWith() {
-        let t = Together([["/A/Zen.app", "/A/Mail.app"]])
+    func anAppApartFromItsSetSaysWhoItComesWith() {
+        let sets = [["/A/Zen.app", "/A/Mail.app"]]
         let rows = Compose.rows(entries: [Entry(app: AppRef(path: "/A/Zen.app"))], state: SystemState(),
-                                options: ComposeOptions(together: t.labels { AppRef(path: $0).name }))
-        expect(rows.first { $0.id == "app:/A/Zen.app" }?.detail == "+ Mail")
+                                options: ComposeOptions(sets: sets))
+        let zen = rows.first { $0.id == "app:/A/Zen.app" }
+        expect(zen?.detail == "+ Mail")
+        expect(zen?.tie == nil)
+        // Pinned apart, with something between them: each says so, neither is tied.
+        let apart = Compose.rows(entries: [Entry(app: AppRef(path: "/A/Zen.app")), Entry(app: AppRef(path: "/A/Notes.app")),
+                                           Entry(app: AppRef(path: "/A/Mail.app"))],
+                                 state: SystemState(), options: ComposeOptions(sets: sets))
+        expect(apart.filter { $0.tie != nil }.isEmpty)
+        expect(apart.first { $0.id == "app:/A/Mail.app" }?.detail == "+ Zen")
+        expect(apart.first { $0.id == "app:/A/Notes.app" }?.detail == nil)
+    }
+
+    func appsOfASetNextToEachOtherAreTied() {
+        let zen = AppRef(path: "/A/Zen.app"), mail = AppRef(path: "/A/Mail.app"), notes = AppRef(path: "/A/Notes.app")
+        let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [
+            WindowInfo(id: 10, pid: 1, title: "a", minimized: false), WindowInfo(id: 11, pid: 1, title: "b", minimized: false)])])
+        let rows = Compose.rows(entries: [Entry(app: zen), Entry(app: mail), Entry(app: notes)], state: state,
+                                options: ComposeOptions(sets: [[zen.path, mail.path]]))
+        // Zen, its two windows and Mail are one tie; the whole set is there, so nothing more is said.
+        expect(rows.filter { $0.tie == 0 }.map(\.id) == ["app:/A/Zen.app", "win:10", "win:11", "app:/A/Mail.app"])
+        expect(rows.allSatisfy { $0.detail == nil })
+        // A set of three with one elsewhere: the two are tied and still say there's more.
+        let three = Compose.rows(entries: [Entry(app: zen), Entry(app: mail)], state: SystemState(),
+                                 options: ComposeOptions(sets: [[zen.path, mail.path, "/A/Far.app"]]))
+        expect(three.first?.tie == 0 && three.first?.detail == "+2")
+    }
+
+    func openAppsOfASetAreListedTogether() {
+        let apps = ["Zen", "Notes", "Mail"].enumerated().map { RunningApp(pid: Int32($0.offset + 1), path: "/A/\($0.element).app", name: $0.element) }
+        let rows = Compose.rows(entries: [], state: SystemState(apps: apps), options: ComposeOptions(sets: [["/A/Zen.app", "/A/Mail.app"]]))
+        let ids = rows.compactMap { row -> String? in if case .app = row.kind { return row.id } else { return nil } }
+        expect(ids == ["app:/A/Zen.app", "app:/A/Mail.app", "app:/A/Notes.app"])
+        expect(rows.filter { $0.tie == 0 }.count == 2)
+    }
+
+    func theSwitcherStepsFromSetToSet() {
+        let apps = ["Zen", "Notes", "Mail"].enumerated().map { RunningApp(pid: Int32($0.offset + 1), path: "/A/\($0.element).app", name: $0.element) }
+        let state = SystemState(apps: apps, frontPid: 1)
+        let sets = [["/A/Zen.app", "/A/Mail.app"]]
+        // Zen is in front, Notes was before it, Mail is out with Zen.
+        let rows = Compose.switcher(state: state, recent: [1, 2, 3], sets: sets)
+        expect(rows.map(\.title) == ["Zen", "Mail", "Notes"])
+        expect(Compose.switchStart(rows) == 2)
+        expect(Compose.switchStart(rows, backward: true) == 2)
+        // Without sets it starts on the app before, as ever.
+        let plain = Compose.switcher(state: state, recent: [1, 2, 3])
+        expect(plain.map(\.title) == ["Zen", "Notes", "Mail"])
+        expect(Compose.switchStart(plain) == 1)
+        // When everything running is the one set, it steps inside it.
+        let only = Compose.switcher(state: SystemState(apps: [apps[0], apps[2]], frontPid: 1), recent: [1, 3], sets: sets)
+        expect(Compose.switchStart(only) == 1)
+        expect(Compose.switchStart([]) == nil)
     }
 }
 
@@ -503,8 +553,14 @@ func runAll() {
     Sets().appsBroughtOutTogetherComeBackTogether()
     current = "Sets.anAppIsInOneSetAndASetNeedsTwo"
     Sets().anAppIsInOneSetAndASetNeedsTwo()
-    current = "Sets.theRowSaysWhoItComesWith"
-    Sets().theRowSaysWhoItComesWith()
+    current = "Sets.anAppApartFromItsSetSaysWhoItComesWith"
+    Sets().anAppApartFromItsSetSaysWhoItComesWith()
+    current = "Sets.appsOfASetNextToEachOtherAreTied"
+    Sets().appsOfASetNextToEachOtherAreTied()
+    current = "Sets.openAppsOfASetAreListedTogether"
+    Sets().openAppsOfASetAreListedTogether()
+    current = "Sets.theSwitcherStepsFromSetToSet"
+    Sets().theSwitcherStepsFromSetToSet()
     current = "SetsAndBack.backSkipsTheAppsOutTogetherWithThisOne"
     SetsAndBack().backSkipsTheAppsOutTogetherWithThisOne()
     current = "SetsAndBack.aLayoutIsInFrontWhileItsAppsAreWhatsOut"
