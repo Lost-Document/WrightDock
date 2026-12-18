@@ -85,7 +85,7 @@ enum AX {
 
     /// The app's normal windows on this desktop, plus its minimized ones that
     /// came from here, with tidied titles.
-    static func windows(pid: pid_t, appName: String, onSpace: Set<CGWindowID>, here: UInt64?,
+    static func windows(pid: pid_t, appName: String, onSpace: Set<CGWindowID>, here: Set<UInt64>?,
                         seen: [CGWindowID: UInt64]) -> [(WindowInfo, AXUIElement)] {
         var out: [(WindowInfo, AXUIElement)] = []
         var frames: [CGWindowID: CGRect] = [:]

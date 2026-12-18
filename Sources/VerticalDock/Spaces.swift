@@ -28,10 +28,42 @@ enum Spaces {
     /// "main" for the first desktop, whose id macOS leaves empty.
     static func key(forID id: String) -> String { id.isEmpty ? "main" : id }
 
-    private static func allSpaces() -> [[String: Any]] {
+    private static func displays() -> [[String: Any]] {
         guard let connection = mainConnection, let copy = copyDisplaySpaces,
               let displays = copy(connection())?.takeRetainedValue() as? [[String: Any]] else { return [] }
-        return displays.flatMap { ($0["Spaces"] as? [[String: Any]]) ?? [] }
+        return displays
+    }
+
+    private static func allSpaces() -> [[String: Any]] {
+        displays().flatMap { ($0["Spaces"] as? [[String: Any]]) ?? [] }
+    }
+
+    private static func number(_ space: Any?) -> UInt64? {
+        ((space as? [String: Any])?["ManagedSpaceID"] as? NSNumber)?.uint64Value
+    }
+
+    /// The Space showing on each display. With more than one display (and
+    /// "Displays have separate Spaces"), each shows its own, and all of them
+    /// are in front of you: their windows are all listed, whichever display
+    /// you're working in.
+    static func frontSpaces() -> Set<UInt64>? {
+        let shown = Set(displays().compactMap { number($0["Current Space"]) })
+        if !shown.isEmpty { return shown }
+        return activeSpaceID().map { [$0] }
+    }
+
+    /// The Space showing on the display the dock is on (the one with the menu
+    /// bar), whichever display you're working in.
+    private static func dockDisplaySpace() -> [String: Any]? {
+        let all = displays()
+        guard !all.isEmpty else { return nil }
+        if all.count > 1, let cf = CGDisplayCreateUUIDFromDisplayID(CGMainDisplayID())?.takeRetainedValue(),
+           let uuid = CFUUIDCreateString(nil, cf) as String?,
+           let mine = all.first(where: { ($0["Display Identifier"] as? String) == uuid }) {
+            return mine["Current Space"] as? [String: Any]
+        }
+        if all.count == 1 { return all[0]["Current Space"] as? [String: Any] }
+        return nil
     }
 
     /// The Space in front, or nil if macOS won't say.
@@ -45,6 +77,7 @@ enum Spaces {
     /// Whether the Space in front is a full-screen app's (or a tiled pair's)
     /// rather than a desktop.
     static func currentIsFullScreen() -> Bool {
+        if let space = dockDisplaySpace() { return (space["type"] as? NSNumber)?.intValue != 0 }
         guard let connection = mainConnection, let active = activeSpace else { return false }
         let id = active(connection())
         guard let space = allSpaces().first(where: { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value == id }) else { return false }
@@ -104,13 +137,14 @@ enum Spaces {
             return realWindows(screenWindows()).filter { $0.alpha > 0.01 }
         }
         let cid = connection()
-        let here = active(cid)
+        let here = frontSpaces() ?? [active(cid)]
         var seen: [CGWindowID: UInt64] = [:]
         let found = realWindows(screenWindows(onScreenOnly: false)).filter { w in
             let ids = [NSNumber(value: w.id)] as CFArray
             let spaces = (spacesFor(cid, 7, ids)?.takeRetainedValue() as? [NSNumber]) ?? [] // 7: every kind of Space
-            if let first = spaces.first { seen[w.id] = spaces.contains { $0.uint64Value == here } ? here : first.uint64Value }
-            return spaces.contains { $0.uint64Value == here }
+            let front = spaces.first { here.contains($0.uint64Value) }
+            if let on = front ?? spaces.first { seen[w.id] = on.uint64Value }
+            return front != nil
         }
         seenLock.lock()
         stored.merge(seen) { _, new in new }
@@ -141,8 +175,8 @@ enum Spaces {
     /// Whether a minimized window is listed on the Space `here`: the one it was
     /// last seen on, or every Space if it was minimized before Vertical Dock
     /// started (there's no telling where it came from).
-    static func minimizedWindow(_ id: CGWindowID, belongsTo here: UInt64?, seen: [CGWindowID: UInt64]) -> Bool {
+    static func minimizedWindow(_ id: CGWindowID, belongsTo here: Set<UInt64>?, seen: [CGWindowID: UInt64]) -> Bool {
         guard let here, let last = seen[id] else { return true }
-        return last == here
+        return here.contains(last)
     }
 }

@@ -54,7 +54,9 @@ ctl set:solo=false; ctl set:clickAgain=false
 
 echo "Windows"
 echo scratch > "$WORK/vd-smoke.txt"
-open -a TextEdit "$WORK/vd-smoke.txt"; sleep 2.5
+open -a TextEdit "$WORK/vd-smoke.txt"
+# Waits for the row itself: a busy Mac can take a while to start an app.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; has "\[front\] $TE" && break; done; sleep 1
 ok "a started app gets a row" "has '$TE'"
 ok "and is marked in front" "has '\[front\] $TE'"
 

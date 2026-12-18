@@ -87,7 +87,7 @@ enum Placer {
                 var needsOpen = !wasRunning
                 if let r = running(path) {
                     let onSpace = Set(Spaces.windowsOnThisSpace().map(\.id))
-                    needsOpen = AX.windows(pid: r.pid, appName: r.name, onSpace: onSpace, here: Spaces.activeSpaceID(), seen: Spaces.lastSeenSpace).isEmpty
+                    needsOpen = AX.windows(pid: r.pid, appName: r.name, onSpace: onSpace, here: Spaces.frontSpaces(), seen: Spaces.lastSeenSpace).isEmpty
                 }
                 if needsOpen {
                     NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config) { _, _ in sem.signal() }
@@ -103,7 +103,7 @@ enum Placer {
                 var elements: [CGWindowID: AXUIElement] = [:]
                 for path in paths {
                     guard let r = running(path) else { continue }
-                    let found = AX.windows(pid: r.pid, appName: r.name, onSpace: onSpace, here: Spaces.activeSpaceID(), seen: Spaces.lastSeenSpace)
+                    let found = AX.windows(pid: r.pid, appName: r.name, onSpace: onSpace, here: Spaces.frontSpaces(), seen: Spaces.lastSeenSpace)
                     windows[path] = found.map(\.0)
                     for (info, e) in found { elements[info.id] = e }
                 }

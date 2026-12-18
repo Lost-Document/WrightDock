@@ -210,9 +210,10 @@ Only ever because you asked. The dock never watches where windows are.
 - There's no public way to read desktops (Spaces). The dock uses the window
   server's private calls, looked up by name; if a future macOS drops them,
   windows on every desktop are listed.
-- With two displays that have separate Spaces, "the desktop in front" is the
-  one on the display you're working in. Not yet checked on a second display:
-  windows on the other display may leave the list while you're away from it.
+- With two displays that have separate Spaces, the desktops showing on both
+  are "in front": their windows are all listed. A full-screen app only hides
+  the strip when it's on the dock's display. (Written from how macOS reports
+  displays; not yet tried on a second display.)
 - A minimized window belongs to no desktop. It's listed where the dock last
   saw it; one minimized before the dock started shows on every desktop.
 - Window titles are read on a timer (every second while the dock is open,

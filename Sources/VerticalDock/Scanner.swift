@@ -105,7 +105,7 @@ final class Scanner {
                 let everyWindow = Spaces.screenWindows(onScreenOnly: false)
                 let withWindows = Set(everyWindow.map(\.pid))
                 existing = Set(everyWindow.map(\.id))
-                let here = Spaces.activeSpaceID()
+                let here = Spaces.frontSpaces()
                 let seen = Spaces.lastSeenSpace
                 var found = [[(WindowInfo, AXUIElement)]](repeating: [], count: seeds.count)
                 let lock = NSLock()
