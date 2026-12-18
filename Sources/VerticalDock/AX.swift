@@ -160,6 +160,7 @@ enum AX {
     /// that may be a moment old.
     static func show(_ window: WindowInfo) {
         guard let app = NSRunningApplication(processIdentifier: window.pid) else { return }
+        let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
         guard let w = element(for: window) else { activate(app); return }
         let raise = {
             AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
@@ -171,7 +172,7 @@ enum AX {
         }
         raise()
         activate(app)
-        confirmFront(app, again: raise)
+        confirmFront(app, before: before, again: raise)
     }
 
     static func setMinimized(_ window: WindowInfo, _ minimized: Bool) {
@@ -199,12 +200,15 @@ enum AX {
     }
 
     /// Looks a few times whether the app really came forward, and asks again
-    /// if it was still busy. Stops as soon as it's in front.
-    static func confirmFront(_ app: NSRunningApplication, again: (() -> Void)? = nil) {
+    /// if it was still busy. Stops as soon as it's in front. `before` is the
+    /// app that was in front when the pick was made: if some other app has
+    /// come forward since, you've moved on, and asking again would pull you back.
+    static func confirmFront(_ app: NSRunningApplication, before: pid_t?, again: (() -> Void)? = nil) {
         for _ in 0..<4 {
             Thread.sleep(forTimeInterval: 0.08)
             if app.isTerminated || app.isActive { return }
         }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == before else { return }
         again?()
         activate(app)
     }
@@ -212,6 +216,7 @@ enum AX {
     /// Brings an app forward as it is. If every window of it is in the Dock,
     /// the first one comes out.
     static func show(app: NSRunningApplication) {
+        let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if app.isHidden { app.unhide() }
         if trusted {
             let list = windowList(app.processIdentifier).filter {
@@ -222,7 +227,7 @@ enum AX {
             }
         }
         activate(app)
-        confirmFront(app)
+        confirmFront(app, before: before)
     }
 
     /// Presses the app's own ⌘N menu command (New Window, New Document…).

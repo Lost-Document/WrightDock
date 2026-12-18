@@ -15,7 +15,7 @@ public enum Search {
         return nil
     }
 
-    /// Apps first, then windows by title. Among equal matches: running apps,
+    /// Layouts by name, then apps, then windows by title. Among equal matches: running apps,
     /// then apps in your dock, then A to Z.
     public static func results(_ query: String, apps: [AppRef], state: SystemState, entries: [Entry], limit: Int = 12) -> [Row] {
         var running: [String: RunningApp] = [:]
@@ -41,6 +41,11 @@ public enum Search {
                            soleWindow: run?.windows.count == 1 ? run?.windows.first : nil)
             }
 
+        let layoutRows: [Row] = entries.compactMap { e in
+            guard let layout = e.layout, score(query, in: e.folderName ?? "") != nil else { return nil }
+            return Row(id: "layout:\(e.id)", kind: .layout(id: e.id, name: e.folderName ?? "Layout", boxes: layout.slots.map(\.box)), detail: "Layout")
+        }
+
         var windowRows: [(Int, Row)] = []
         for app in state.apps {
             for w in app.windows {
@@ -49,8 +54,8 @@ public enum Search {
                                           mark: w.minimized || app.hidden ? .away : .none, detail: app.name)))
             }
         }
-        let windows = windowRows.sorted { $0.0 < $1.0 }.prefix(max(0, limit - appRows.count)).map(\.1)
-        return appRows + windows
+        let windows = windowRows.sorted { $0.0 < $1.0 }.prefix(max(0, limit - appRows.count - layoutRows.count)).map(\.1)
+        return layoutRows + appRows + windows
     }
 }
 

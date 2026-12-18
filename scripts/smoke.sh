@@ -1,0 +1,143 @@
+#!/bin/bash
+# Checks the running dock against the real Mac: windows, picks, Back, the
+# switcher, halves, a saved layout, opening and closing, rows holding still.
+#
+# It drives the dock through its debug channel and uses one scratch TextEdit
+# window, so your own windows aren't moved. For about a minute Solo and "Click
+# again puts it away" are switched off and TextEdit comes forward now and then;
+# both settings are put back at the end, and so is the app you were in.
+#
+#   scripts/smoke.sh            checks the copy that's running
+#   scripts/smoke.sh --crash    also kills the dock hard, to check that the
+#                               macOS Dock and Tab come back, then reopens it
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+APP="$(pgrep -fl 'VerticalDock.app/Contents/MacOS/VerticalDock$' | head -1 | cut -d' ' -f2-)"
+if [[ -z "$APP" ]]; then echo "Vertical Dock isn't running."; exit 1; fi
+DUMP="$HOME/Library/Caches/VerticalDock-dump.txt"
+WORK="$(mktemp -d)"
+TE="app:/System/Applications/TextEdit.app"
+PASS=0; FAIL=0
+
+ctl() { "$APP" --ctl "$1"; }
+dump() { rm -f "$DUMP"; ctl dump; for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$DUMP" ]] && break; sleep 0.1; done; }
+field() { dump; grep -o "$1=[^ ]*" "$DUMP" | head -1 | cut -d= -f2-; }
+has() { dump; grep -q -- "$1" "$DUMP"; }
+front() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null; }
+tewidth() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 1 of (get size of window 1)' 2>/dev/null; }
+tex() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 1 of (get position of window 1)' 2>/dev/null; }
+ok() { if eval "$2"; then PASS=$((PASS + 1)); echo "  ok    $1"; else FAIL=$((FAIL + 1)); echo "  FAIL  $1"; fi; }
+near() { [[ -n "$1" && -n "$2" ]] && (( $1 - $2 <= 3 && $2 - $1 <= 3 )); }
+
+defaults write dev.osama.verticaldock v2.debug -bool true
+SOLO="$(defaults read dev.osama.verticaldock v2.solo 2>/dev/null || echo 0)"
+AGAIN="$(defaults read dev.osama.verticaldock v2.clickAgainPutsAway 2>/dev/null || echo 0)"
+WAS="$(front)"
+
+cleanup() {
+    ctl pointer: >/dev/null 2>&1
+    osascript -e 'quit app "TextEdit" saving no' >/dev/null 2>&1
+    [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
+    [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
+    [[ -n "$WAS" ]] && osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1
+    sleep 0.3
+    defaults delete dev.osama.verticaldock v2.debug >/dev/null 2>&1
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+dump
+if ! [[ -s "$DUMP" ]]; then echo "The dock didn't answer. Is this build new enough to have the debug channel?"; exit 1; fi
+ok "Accessibility is allowed" 'has "access=true"'
+ctl set:solo=false; ctl set:clickAgain=false
+
+echo "Windows"
+echo scratch > "$WORK/vd-smoke.txt"
+open -a TextEdit "$WORK/vd-smoke.txt"; sleep 2.5
+ok "a started app gets a row" "has '$TE'"
+ok "and is marked in front" "has '\[front\] $TE'"
+
+echo "Back"
+osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1; sleep 1.6
+ctl "pick:$TE"; sleep 1.6
+ok "a pick brings the app forward" '[[ "$(front)" == "TextEdit" ]]'
+if [[ "$(defaults read dev.osama.verticaldock v2.back 2>/dev/null)" == "1" ]]; then
+    ctl back; sleep 1.2
+    ok "Back returns to the app before" '[[ "$(front)" == "$WAS" ]]'
+    ctl back; sleep 1.2
+    ok "and again flips back" '[[ "$(front)" == "TextEdit" ]]'
+else
+    echo "  skip  Back is off in Settings"
+fi
+
+echo "Arranging"
+VIS="$(dump; grep -o 'visible=([^)]*)' "$DUMP" | tail -1)"
+AREA_X="$(echo "$VIS" | sed -E 's/visible=\(([0-9.]+), .*/\1/' | cut -d. -f1)"
+AREA_W="$(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, ([0-9.]+), .*/\1/' | cut -d. -f1)"
+HALF=$(( (AREA_W + 1) / 2 ))
+ctl "tile:$TE=left"; sleep 1.4
+ok "Left Half is half the usable width" 'near "$(tewidth)" "$HALF"'
+ok "and starts at its left edge" 'near "$(tex)" "$AREA_X"'
+ctl savelayout:VDSmoke; sleep 1
+ok "saving a layout adds a row" 'has "\"VDSmoke\""'
+LAYOUT="$(grep -o 'layout:[A-F0-9-]*' "$DUMP" | tail -1)"
+ctl "tile:$TE=right"; sleep 1.4
+ok "Right Half moves it right" 'near "$(tex)" "$((AREA_X + HALF))"'
+ctl "pick:$LAYOUT"; sleep 4
+ok "opening the layout puts it back" 'near "$(tex)" "$AREA_X"'
+ctl "remove:$LAYOUT"; sleep 0.5
+ok "removing the layout removes its row" '! has "\"VDSmoke\""'
+
+echo "Switcher"
+ctl switch; sleep 0.4
+ok "the switcher opens the dock" '[[ "$(field switching)" == "true" && "$(field expanded)" == "true" ]]'
+ok "starting on the app before" '[[ "$(field selection)" != "-" && "$(field selection)" != "0" ]]'
+ctl switchend; sleep 0.6
+ok "cancelling changes nothing" '[[ "$(front)" == "TextEdit" && "$(field switching)" == "false" ]]'
+
+if [[ "$(field mode)" != "open" ]]; then
+    echo "Opening and closing"
+    ctl pointer:1,600; sleep 0.6
+    ok "pointing at the edge opens it" '[[ "$(field expanded)" == "true" ]]'
+    ctl pointer:900,600; sleep 0.9
+    ok "leaving closes it" '[[ "$(field expanded)" == "false" ]]'
+    ctl pointer:1,600; ctl pointer:900,600; sleep 0.6
+    ok "passing by doesn't open it" '[[ "$(field expanded)" == "false" ]]'
+
+    echo "Rows stay put"
+    ctl pointer:1,600; sleep 3.4
+    open -g -a Calculator; sleep 2.5
+    ok "a new app's row waits while the pointer is on the dock" '! has "Calculator.app"'
+    ctl pointer:900,600; sleep 1
+    ok "and lands when it leaves" 'has "Calculator.app"'
+    osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+fi
+
+echo "Search"
+ctl search; sleep 0.5
+ok "search takes the keyboard" '[[ "$(field key)" == "true" ]]'
+ctl query:textedi; sleep 0.4
+ok "typing finds the app" "has '$TE'"
+ctl query:; ctl close; sleep 0.6
+ok "closing gives the keyboard back" '[[ "$(field key)" == "false" && "$(front)" == "TextEdit" ]]'
+
+if [[ "${1:-}" == "--crash" ]]; then
+    echo "Crash safety"
+    PID="$(pgrep -x VerticalDock | head -1)"
+    SCRIPT="$HOME/Library/Application Support/VerticalDock/v2/restore-dock.sh"
+    MARK="$HOME/Library/Application Support/VerticalDock/v2/switcher-restore.json"
+    HAD_DOCK=0; [[ -f "$SCRIPT" ]] && HAD_DOCK=1
+    HAD_TAB=0; [[ -f "$MARK" ]] && HAD_TAB=1
+    BUNDLE="${APP%/Contents/MacOS/VerticalDock}"
+    kill -9 "$PID"; sleep 5
+    [[ $HAD_DOCK == 1 ]] && ok "the macOS Dock's settings were put back" '[[ ! -f "$SCRIPT" ]]'
+    [[ $HAD_TAB == 1 ]] && ok "macOS's own Tab switcher was given back" '[[ ! -f "$MARK" ]]'
+    open "$BUNDLE"; sleep 6
+    APP="$BUNDLE/Contents/MacOS/VerticalDock"
+    ok "the dock is running again" 'pgrep -x VerticalDock >/dev/null'
+fi
+
+echo
+echo "$PASS passed, $FAIL failed."
+[[ $FAIL == 0 ]]

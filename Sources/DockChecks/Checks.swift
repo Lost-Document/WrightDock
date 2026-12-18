@@ -13,6 +13,7 @@ func expect(_ condition: @autoclosure () -> Bool, file: StaticString = #fileID, 
     }
 }
 
+import CoreGraphics
 import Foundation
 import DockCore
 
@@ -348,7 +349,8 @@ struct Arranging {
     func aLayoutIsARowInYourListAndSurvivesTheFile() {
         let entry = Entry.layout("Work", SavedLayout(slots: [SavedLayout.Slot(app: zen, box: Arrange.left, title: "A")]))
         let rows = Compose.rows(entries: [entry, .app(mail)], state: SystemState())
-        expect(rows[0].kind == .layout(id: entry.id, name: "Work", count: 1))
+        expect(rows[0].kind == .layout(id: entry.id, name: "Work", boxes: [Arrange.left]))
+        expect(ids(Search.results("wo", apps: [], state: SystemState(), entries: [entry])) == ["layout:\(entry.id)"])
         expect(!entry.isFolder)
         let back = try! JSONDecoder().decode([Entry].self, from: JSONEncoder().encode([entry]))
         expect(back == [entry])

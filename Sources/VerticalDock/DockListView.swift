@@ -262,8 +262,16 @@ final class DockListView: NSView {
             }
             text(name, font: .systemFont(ofSize: m.font, weight: .medium), color: .secondaryLabelColor, x: m.textX, maxX: maxX, midY: f.midY)
 
-        case .layout(_, let name, let count):
-            symbol("rectangle.split.2x1", size: m.icon * 0.62, weight: .regular, color: .secondaryLabelColor, center: iconMid)
+        case .layout(_, let name, let boxes):
+            // A little map of the arrangement, so layouts can be told apart on the strip.
+            let count = boxes.count
+            let map = NSRect(x: m.pad + 1, y: f.midY - m.icon * 0.36, width: m.icon - 2, height: m.icon * 0.72)
+            fill(map, radius: 3, label.withAlphaComponent(0.08))
+            for b in boxes {
+                let cell = NSRect(x: map.minX + max(0, min(1, b.minX)) * map.width, y: map.minY + max(0, min(1, b.minY)) * map.height,
+                                  width: min(1, b.width) * map.width, height: min(1, b.height) * map.height).insetBy(dx: 0.8, dy: 0.8)
+                fill(cell.intersection(map), radius: 1.5, NSColor.secondaryLabelColor.withAlphaComponent(0.7))
+            }
             var maxX = f.maxX - trailing
             if hints[row.id] == nil {
                 let font = NSFont.systemFont(ofSize: m.font - 2)

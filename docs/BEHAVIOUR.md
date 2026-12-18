@@ -184,6 +184,8 @@ Only ever because you asked. The dock never watches where windows are.
   Windows Out Now** re-saves it.
 - W6. Windows are read back after being placed and set again until they're
   there, since some apps apply a size late. Full-screen windows are left alone.
+- W7. A layout's icon is a small map of its windows, so two layouts can be
+  told apart at a glance. Layouts come first in search, marked "Layout".
 
 ### 9. The macOS Dock
 

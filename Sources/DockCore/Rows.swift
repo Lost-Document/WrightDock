@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A window as the dock lists it.
@@ -69,7 +70,8 @@ public enum RowKind: Equatable, Sendable {
     case app(AppRef, pid: Int32?, entry: UUID?)
     case window(WindowInfo, app: AppRef)
     case folder(id: UUID, name: String, open: Bool, count: Int)
-    case layout(id: UUID, name: String, count: Int)
+    /// `boxes`: where its windows go, as fractions of the screen, for the little map.
+    case layout(id: UUID, name: String, boxes: [CGRect])
     case divider(id: UUID)
     case header(String)
     case action(RowAction, String)
@@ -171,7 +173,7 @@ public enum Compose {
                 pinned.insert(ref.path)
                 rows += appRows(ref, entry: e.id, folder: nil)
             } else if let layout = e.layout {
-                rows.append(Row(id: "layout:\(e.id)", kind: .layout(id: e.id, name: e.folderName ?? "Layout", count: layout.slots.count)))
+                rows.append(Row(id: "layout:\(e.id)", kind: .layout(id: e.id, name: e.folderName ?? "Layout", boxes: layout.slots.map(\.box))))
             } else {
                 let apps = e.children.compactMap { c in c.app.map { (c.id, $0) } }
                 apps.forEach { pinned.insert($0.1.path) }

@@ -7,6 +7,10 @@ windows as readable rows, each with a letter.
 - `scripts/test.sh`: checks the rules (no window opens, nothing is touched).
 - `scripts/run.sh`: builds and opens `dist/VerticalDock.app`.
 - `scripts/install.sh`: checks, builds, installs to `/Applications`.
+- `scripts/smoke.sh`: drives the installed dock for real with a scratch
+  TextEdit window (pick, minimize, Back, tiling, layouts, switcher, search)
+  and puts your settings back. `--crash` also kills the dock hard and checks
+  that the macOS Dock and ⌘Tab are given back.
 
 Needs only the Swift toolchain (Command Line Tools are enough; no Xcode
 project, no test framework).
