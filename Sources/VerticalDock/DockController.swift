@@ -535,6 +535,19 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             // A search result doesn't say whether the app is in your list: look.
             let entry = found ?? DockList.entry(forPath: ref.path, in: store.entries)
             anchor = entry
+            if !ref.isApp {
+                // A folder or file kept in the dock.
+                add("Open") { [store] in if let row { store.pick(row) } }
+                add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ref.path)]) }
+                if let entry {
+                    menu.addItem(.separator())
+                    if DockList.parent(of: entry, in: store.entries) != nil {
+                        add("Move Out of Folder") { [store] in store.moveOutOfFolder(entry) }
+                    }
+                    add("Remove from Dock") { [store] in store.remove(entry) }
+                }
+                break
+            }
             add(pid == nil ? "Open" : "Show") { [store] in if let row { store.pick(row, Store.Modifiers(option: true)) } }
             if let pid {
                 add("New Window") { [store] in if let row { store.pick(row, Store.Modifiers(command: true)) } }
@@ -585,6 +598,16 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if let name = self?.ask("Folder name", "Folder") { self?.store.addFolder(named: name, after: anchor) }
         }
         add("Add Divider") { [store] in store.addDivider(after: anchor) }
+        add("Add Folder or File from Finder…") { [store] in
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = true
+            panel.allowsMultipleSelection = true
+            panel.prompt = "Keep in Dock"
+            NSApp.activate(ignoringOtherApps: true)
+            guard panel.runModal() == .OK else { return }
+            store.add(paths: panel.urls.map(\.path), at: anchor.map { .after($0) } ?? .end)
+        }
         add("Save Windows as Layout…") { [weak self] in
             // Asking for the name brings this app forward: note what was in front first.
             guard let self else { return }
@@ -667,7 +690,12 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 if case .window(let w, _) = row.kind { store.tile(w, box) } else if let w = row.soleWindow { store.tile(w, box) }
             }
         case "remove":
-            if parts.count > 1, let row = store.rows.first(where: { $0.id == parts[1] }), case .layout(let id, _, _) = row.kind { store.remove(id) }
+            guard parts.count > 1, let row = store.rows.first(where: { $0.id == parts[1] }) else { break }
+            if case .layout(let id, _, _) = row.kind { store.remove(id) }
+            // Only a kept folder or file: checks never take an app out of your list.
+            if case .app(let ref, _, let entry?) = row.kind, !ref.isApp { store.remove(entry) }
+        case "addpath":
+            if parts.count > 1 { store.add(paths: [parts[1]], at: .end) }
         case "switch":
             if store.isSwitching { store.stepApp(1) } else if store.beginSwitch(backward: false) { showSwitcher() }
         case "switchend":

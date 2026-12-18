@@ -447,8 +447,8 @@ final class DockListView: NSView {
     }
 
     /// What dropping these files here would do: onto the Trash row, to the
-    /// Trash; documents onto an app's row, open in that app; apps anywhere in
-    /// your list, kept in the dock at that place.
+    /// Trash; documents and folders onto an app's row, open in that app;
+    /// anything dropped elsewhere is kept in the dock at that place.
     private enum FileDrop {
         case trash(row: Int)
         case open(AppRef, row: Int)
@@ -462,9 +462,9 @@ final class DockListView: NSView {
         let allApps = files.allSatisfy { $0.hasSuffix(".app") }
         if let i = index(at: p) {
             if case .action(.trash, _) = rows[i].kind { return .trash(row: i) }
-            if !allApps, case .app(let ref, _, _) = rows[i].kind { return .open(ref, row: i) }
+            if !allApps, case .app(let ref, _, _) = rows[i].kind, ref.isApp { return .open(ref, row: i) }
         }
-        return allApps ? .pin(drop(at: p, forApp: true)) : nil
+        return .pin(drop(at: p, forApp: true))
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

@@ -10,6 +10,9 @@ public struct AppRef: Codable, Hashable, Sendable {
         self.name = name
     }
 
+    /// False for a folder or a file kept in the dock beside the apps.
+    public var isApp: Bool { path.hasSuffix(".app") }
+
     public init(path: String) {
         self.path = path
         let last = (path as NSString).lastPathComponent

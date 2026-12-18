@@ -28,6 +28,8 @@ front() { osascript -e 'tell application "System Events" to get name of first pr
 tewidth() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 1 of (get size of window 1)' 2>/dev/null; }
 tex() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get item 1 of (get position of window 1)' 2>/dev/null; }
 ok() { if eval "$2"; then PASS=$((PASS + 1)); echo "  ok    $1"; else FAIL=$((FAIL + 1)); echo "  FAIL  $1"; fi; }
+# For things the Mac does in its own time: looks for up to five seconds.
+soon() { local n; for n in 1 2 3 4 5 6 7 8 9 10; do if eval "$2"; then break; fi; sleep 0.5; done; ok "$1" "$2"; }
 near() { [[ -n "$1" && -n "$2" ]] && (( $1 - $2 <= 3 && $2 - $1 <= 3 )); }
 
 defaults write dev.osama.verticaldock v2.debug -bool true
@@ -58,20 +60,32 @@ open -a TextEdit "$WORK/vd-smoke.txt"
 # Waits for the row itself: a busy Mac can take a while to start an app.
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; has "\[front\] $TE" && break; done; sleep 1
 ok "a started app gets a row" "has '$TE'"
-ok "and is marked in front" "has '\[front\] $TE'"
+soon "and is marked in front" "has '\[front\] $TE'"
 
 echo "Back"
 osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1; sleep 1.6
 ctl "pick:$TE"; sleep 1.6
-ok "a pick brings the app forward" '[[ "$(front)" == "TextEdit" ]]'
+soon "a pick brings the app forward" '[[ "$(front)" == "TextEdit" ]]'
 if [[ "$(defaults read dev.osama.verticaldock v2.back 2>/dev/null)" == "1" ]]; then
     ctl back; sleep 1.2
-    ok "Back returns to the app before" '[[ "$(front)" == "$WAS" ]]'
+    soon "Back returns to the app before" '[[ "$(front)" == "$WAS" ]]'
     ctl back; sleep 1.2
-    ok "and again flips back" '[[ "$(front)" == "TextEdit" ]]'
+    soon "and again flips back" '[[ "$(front)" == "TextEdit" ]]'
 else
     echo "  skip  Back is off in Settings"
 fi
+
+echo "Folders and files"
+ctl "addpath:$WORK/vd-smoke.txt"; sleep 0.6
+dump; PLACE="$(grep -o 'app:[^ ]*vd-smoke.txt' "$DUMP" | head -1)"
+ok "a file can be kept in the dock" '[[ -n "$PLACE" ]]'
+ctl "menu:$PLACE"; sleep 0.2
+ok "its menu offers Open, Show in Finder and Remove" 'has "menu=Open|Show_in_Finder|-|Remove_from_Dock"'
+osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1; sleep 1.2
+ctl "pick:$PLACE"; sleep 1.6
+soon "picking it opens it" '[[ "$(front)" == "TextEdit" ]]'
+ctl "remove:$PLACE"; sleep 0.5
+ok "and it can be removed" '! has "vd-smoke.txt\""'
 
 echo "Arranging"
 VIS="$(dump; grep -o 'visible=([^)]*)' "$DUMP" | tail -1)"

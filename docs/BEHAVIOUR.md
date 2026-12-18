@@ -107,6 +107,11 @@ frozen app can't freeze the dock.
 - 6d. Opened with ⌥Space, it stays until Escape, a pick, a click elsewhere,
   or the pointer has come and gone.
 - 6e. Dragging an app from Finder onto the strip opens it.
+- 6f. **Folders and files** can be kept in the dock beside the apps: drop
+  one from Finder anywhere that isn't an app's row (dropped on an app, it
+  opens in that app), or right-click, **Add Folder or File from Finder…**.
+  Clicking one opens it as Finder would. It moves, goes in folders, gets a
+  letter and is found by search like any row.
 
 ### 7. Keys
 

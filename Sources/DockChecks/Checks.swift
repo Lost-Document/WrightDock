@@ -181,6 +181,8 @@ struct Editing {
         expect(DockList.contains([a, f], path: mail.path))
         expect(DockList.entry(forPath: mail.path, in: [a, f]) == b.id)
         expect(DockList.entry(forPath: "/nowhere.app", in: [a, f]) == nil)
+        expect(zen.isApp && !AppRef(path: "/Users/me/Downloads").isApp)
+        expect(AppRef(path: "/Users/me/Downloads").name == "Downloads")
         expect(DockList.apps(in: [a, f]) == [zen, mail])
         expect(DockList.updating(f.id, in: [a, f]) { $0.folderName = "X" }[1].folderName == "X")
     }

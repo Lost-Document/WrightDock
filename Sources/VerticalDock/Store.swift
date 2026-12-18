@@ -280,6 +280,7 @@ final class Store {
     private var launching: [String: Date] = [:]
 
     private func launch(_ ref: AppRef, solo: Bool) {
+        guard ref.isApp else { openPlace(ref); return }
         launching[ref.path] = Date()
         recompose()
         let config = NSWorkspace.OpenConfiguration()
@@ -292,6 +293,22 @@ final class Store {
                     self?.onNotice?("Couldn't open \(ref.name): \(error.localizedDescription)")
                 }
                 if let app, solo { self?.soloWaiting = (app.processIdentifier, Date()) ; self?.soloIfFront(app) }
+                Scanner.shared.request()
+            }
+        }
+    }
+
+    /// A folder or file kept in the dock: opened as Finder would open it.
+    private func openPlace(_ ref: AppRef) {
+        guard FileManager.default.fileExists(atPath: ref.path) else {
+            onNotice?("\(ref.name) isn't where it was")
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open(URL(fileURLWithPath: ref.path), configuration: config) { [weak self] _, error in
+            DispatchQueue.main.async {
+                if let error { self?.onNotice?("Couldn't open \(ref.name): \(error.localizedDescription)") }
                 Scanner.shared.request()
             }
         }
@@ -616,11 +633,11 @@ final class Store {
         }
     }
 
-    /// Apps dropped from Finder.
+    /// Apps, folders and files dropped from Finder (or chosen from the menu).
     func add(paths: [String], at target: DropTarget) {
         var list = entries
         var target = target
-        for path in paths.map(Paths.canonical) where path.hasSuffix(".app") && !DockList.contains(list, path: path) {
+        for path in paths.map(Paths.canonical) where !DockList.contains(list, path: path) {
             let entry = Entry.app(AppRef(path: path, name: AppIndex.displayName(path)))
             list = DockList.inserting(entry, at: target, in: list)
             target = .after(entry.id)
