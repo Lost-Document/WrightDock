@@ -94,6 +94,7 @@ final class Settings: ObservableObject {
     private let defaults = UserDefaults.standard
 
     @Published var mode: DockMode { didSet { save("mode", mode.rawValue) } }
+    @Published var openOnHover: Bool { didSet { save("openOnHover", openOnHover) } }
     @Published var edge: DockEdge { didSet { save("edge", edge.rawValue) } }
     @Published var textSize: TextSize { didSet { save("textSize", textSize.rawValue) } }
     @Published var showWindows: Bool { didSet { save("showWindows", showWindows) } }
@@ -126,9 +127,10 @@ final class Settings: ObservableObject {
         d.register(defaults: [
             "v2.mode": "strip", "v2.textSize": "regular", "v2.showWindows": true,
             "v2.clickAgainPutsAway": false, "v2.solo": false, "v2.hideSystemDock": false, "v2.keepSpace": true,
-            "v2.snap": true, "v2.makeRoom": true, "v2.arrangeSets": true,
+            "v2.snap": true, "v2.makeRoom": true, "v2.openOnHover": true, "v2.arrangeSets": true,
         ])
         mode = DockMode(rawValue: d.string(forKey: "v2.mode") ?? "") ?? .strip
+        openOnHover = d.bool(forKey: "v2.openOnHover")
         edge = DockEdge(rawValue: d.string(forKey: "v2.edge") ?? "") ?? .left
         textSize = TextSize(rawValue: d.string(forKey: "v2.textSize") ?? "") ?? .regular
         showWindows = d.bool(forKey: "v2.showWindows")

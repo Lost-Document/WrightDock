@@ -30,6 +30,12 @@ private struct SettingsView: View {
                 Picker("When not in use", selection: $settings.mode) {
                     ForEach(DockMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+                if settings.mode == .strip {
+                    Toggle(isOn: $settings.openOnHover) {
+                        Text("Open when pointed at")
+                        Text("Off, the strip stays a column of icons. Clicks, drags and right-clicks work on it as they are; ⌥Space and the switcher still open the dock.")
+                    }
+                }
                 Picker("Screen edge", selection: $settings.edge) {
                     ForEach(DockEdge.allCases, id: \.self) { Text($0.label).tag($0) }
                 }

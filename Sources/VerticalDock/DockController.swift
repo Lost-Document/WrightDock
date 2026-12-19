@@ -343,7 +343,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             } else if closeWork == nil {
                 scheduleClose(after: 0.25)
             }
-        } else if isPointerInside, NSEvent.pressedMouseButtons == 0 {
+        } else if isPointerInside, NSEvent.pressedMouseButtons == 0, settings.openOnHover || settings.mode != .strip || inFullScreen {
             guard openWork == nil else { return }
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
@@ -847,6 +847,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "switcher": settings.switcher = SwitcherKey(rawValue: kv[1]) ?? .off
             case "arrangeKeys": settings.arrangeKeys = kv[1] == "true"
             case "snap": settings.snap = kv[1] == "true"
+            case "hover": settings.openOnHover = kv[1] == "true"
             case "makeRoom": settings.makeRoom = kv[1] == "true"
             case "arrangeSets": settings.arrangeSets = kv[1] == "true"
             case "startSets": settings.startSets = kv[1] == "true"

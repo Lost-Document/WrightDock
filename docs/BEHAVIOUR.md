@@ -150,6 +150,10 @@ frozen app can't freeze the dock.
 - 6a. **Icon strip**: a column of icons always on screen; pointing at it
   opens the dock. **Hidden**: nothing until the pointer rests on the screen's
   left edge. **Always open**.
+- 6a½. **Open when pointed at**, a setting for the icon strip, on to begin
+  with. Off, the strip stays a column of icons under the pointer: clicks,
+  drags and right-clicks work on it as it is, and ⌥Space, the switcher and
+  ⌥ letters still open the dock.
 - 6b. The pointer has to stay a tenth of a second, so passing by doesn't
   open it. Dragging a window past doesn't either.
 - 6c. It closes a quarter second after the pointer leaves. Never while a

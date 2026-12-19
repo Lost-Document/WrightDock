@@ -41,6 +41,7 @@ SNAP="$(defaults read dev.osama.verticaldock v2.snap 2>/dev/null || echo 1)"
 WIDTH="$(defaults read dev.osama.verticaldock v2.width 2>/dev/null || echo regular)"
 DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo regular)"
 EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo left)"
+HOVER="$(defaults read dev.osama.verticaldock v2.openOnHover 2>/dev/null || echo 1)"
 ROOM="$(defaults read dev.osama.verticaldock v2.makeRoom 2>/dev/null || echo 1)"
 SIDE="$(defaults read dev.osama.verticaldock v2.arrangeSets 2>/dev/null || echo 1)"
 ORDER="$(defaults export dev.osama.verticaldock - | python3 -c "import plistlib,sys;print('|'.join(plistlib.load(sys.stdin.buffer).get('v2.order',[])))" 2>/dev/null)"
@@ -55,6 +56,7 @@ cleanup() {
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
     [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
     [[ "$SNAP" == "1" ]] && ctl set:snap=true || ctl set:snap=false
+    [[ "$HOVER" == "1" ]] && ctl set:hover=true || ctl set:hover=false
     [[ "$ROOM" == "1" ]] && ctl set:makeRoom=true || ctl set:makeRoom=false
     [[ "$SIDE" == "1" ]] && ctl set:arrangeSets=true || ctl set:arrangeSets=false
     ctl "order:$ORDER"
@@ -71,7 +73,7 @@ if ! [[ -s "$DUMP" ]]; then echo "The dock didn't answer. Is this build new enou
 ok "Accessibility is allowed" 'has "access=true"'
 ctl set:solo=false; ctl set:clickAgain=false; ctl set:gap=none; ctl set:snap=true
 # Your own windows are never moved: making room is only on where it's checked, with everything else hidden.
-ctl set:makeRoom=false; ctl set:arrangeSets=false
+ctl set:makeRoom=false; ctl set:arrangeSets=false; ctl set:hover=true
 
 echo "Windows"
 echo scratch > "$WORK/vd-smoke.txt"
@@ -308,6 +310,13 @@ if [[ "$(field mode)" != "open" ]]; then
     ok "leaving closes it" '[[ "$(field expanded)" == "false" ]]'
     ctl pointer:1,600; ctl pointer:900,600; sleep 0.6
     ok "passing by doesn't open it" '[[ "$(field expanded)" == "false" ]]'
+    if [[ "$(field mode)" == "strip" ]]; then
+        ctl set:hover=false; ctl pointer:1,600; sleep 0.8
+        ok "with opening by pointing off, the strip stays a strip" '[[ "$(field expanded)" == "false" ]]'
+        ctl open; sleep 0.5
+        ok "and the keyboard still opens it" '[[ "$(field expanded)" == "true" ]]'
+        ctl close; ctl pointer:900,600; ctl set:hover=true; sleep 0.6
+    fi
 
     echo "Rows stay put"
     ctl pointer:1,600; sleep 3.4
