@@ -337,6 +337,11 @@ enum AX {
         return true
     }
 
+    /// One go at each, for following the pointer: `place` has the last word.
+    static func nudge(_ items: [(window: AXUIElement, frame: CGRect)]) {
+        DispatchQueue.concurrentPerform(iterations: items.count) { setFrame(items[$0].window, to: items[$0].frame) }
+    }
+
     /// Puts windows where they go and makes sure they got there. Some apps
     /// (Electron ones especially) take a new size late or drop it, so each is
     /// read back and set again until it's in place, for well under a second.

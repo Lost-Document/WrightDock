@@ -322,9 +322,9 @@ struct TilingRules {
         let three = [Arrange.left, Arrange.topRight, Arrange.bottomRight]
         let wider = CGRect(x: 0, y: 0, width: 0.6, height: 1)
         let out = Tiling.resizing(0, to: wider, in: three)
-        expect(out.map { same($0, [wider, CGRect(x: 0.6, y: 0, width: 0.4, height: 0.5), CGRect(x: 0.6, y: 0.5, width: 0.4, height: 0.5)]) } == true)
-        // Never down to nothing.
-        expect(Tiling.resizing(0, to: CGRect(x: 0, y: 0, width: 0.95, height: 1), in: three) == nil)
+        expect(zip(out, [wider, CGRect(x: 0.6, y: 0, width: 0.4, height: 0.5), CGRect(x: 0.6, y: 0.5, width: 0.4, height: 0.5)]).allSatisfy { Arrange.close($0, $1, within: 0.001) })
+        // As far as the others stay usable.
+        expect(abs(Tiling.resizing(0, to: CGRect(x: 0, y: 0, width: 0.95, height: 1), in: three)[0].width - (1 - Tiling.least)) < 0.001)
     }
 
     func theOthersTakeWhatIsLeft() {
@@ -420,6 +420,87 @@ struct SplitRules {
         // Out by itself, the pane is marked and the card isn't.
         let alone = Compose.rows(entries: [], state: state, options: ComposeOptions(splits: s.all))
         expect(alone[1].mark == .none && alone[2].mark == .front)
+    }
+
+    private var half: [CGRect] { [Arrange.left, Arrange.topRight, Arrange.bottomRight] }
+    private var grid: [CGRect] { [Arrange.topLeft, Arrange.topRight, Arrange.bottomLeft, Arrange.bottomRight] }
+
+    func aPaneThatsAwayLendsItsTileAndGetsItBack() {
+        // The one beside it grows; the rest stay put.
+        expect(Tiling.lending(half, away: [1]) == [Arrange.left, Arrange.topRight, Arrange.right])
+        // The left one away: the two at the right stay stacked, and widen.
+        expect(Tiling.lending(half, away: [0]) == [Arrange.left, Arrange.top, Arrange.bottom])
+        // One left has the screen; none left or none away changes nothing.
+        expect(Tiling.lending(half, away: [0, 1])[2] == Arrange.full && Tiling.lending(half, away: [1, 2])[0] == Arrange.full)
+        expect(Tiling.lending(half, away: []) == half && Tiling.lending(half, away: [0, 1, 2]) == half)
+        // Whichever pair is away, the others still fill the screen without overlapping.
+        for a in 0..<4 { for b in 0..<4 where a != b {
+            let out = Tiling.lending(grid, away: [a, b]).enumerated().filter { $0.offset != a && $0.offset != b }.map(\.element)
+            expect(abs(out.reduce(0) { $0 + $1.width * $1.height } - 1) < 0.001 && !Tiling.overlap(out[0], out[1]))
+        } }
+    }
+
+    func oneMoreTakesEmptyRoomFirst() {
+        expect(Tiling.hole(in: half) == nil)
+        expect(Tiling.adding(to: [Arrange.leftThird], aspect: 1.6)[1].minX == Arrange.leftThird.maxX)
+        expect(Tiling.adding(to: [Arrange.right], aspect: 1.6) == [Arrange.right, Arrange.left])
+        expect(Tiling.adding(to: [Arrange.left, Arrange.topRight], aspect: 1.6)[2] == Arrange.bottomRight)
+        // A corner: the half beside it, then what's left under it.
+        let two = Tiling.adding(to: [Arrange.topLeft], aspect: 1.6)
+        expect(two[1] == Arrange.right && Tiling.adding(to: two, aspect: 1.6)[2] == Arrange.bottomLeft)
+        // No room: half of the biggest, so adding goes 2, 3, 4 the same way every time.
+        var boxes = [Arrange.left, Arrange.right]
+        boxes = Tiling.adding(to: boxes, aspect: 1.6)
+        expect(boxes == [Arrange.left, Arrange.topRight, Arrange.bottomRight])
+        expect(Tiling.adding(to: boxes, aspect: 1.6)[3] == Arrange.bottomLeft)
+    }
+
+    func addingRespectsWhatsSnapped() {
+        let loose = CGRect(x: 0.2, y: 0.1, width: 0.5, height: 0.6), wide = CGRect(x: 0, y: 0.005, width: 0.62, height: 0.99)
+        expect(Tiling.snapped(loose) == nil && Tiling.snapped(Arrange.full) == nil && Tiling.snapped(Arrange.centre) == nil)
+        expect(Tiling.snapped(wide) == CGRect(x: 0, y: 0, width: 0.62, height: 1))
+        expect(Tiling.standing([loose, Arrange.right]).map(\.1) == [Arrange.left])
+        let s = Tiling.standing([Arrange.right, loose, Arrange.topLeft, Arrange.left])
+        expect(s.map(\.0) == [0, 2] && s.map(\.1) == [Arrange.right, Arrange.topLeft])
+    }
+
+    func theLinesBetweenPanes() {
+        let d = Tiling.dividers(half)
+        expect(d.count == 2 && d[0].upright && d[0].before == [0] && d[0].after == [1, 2] && d[0].from == 0 && d[0].to == 1)
+        expect(!d[1].upright && d[1].from == 0.5 && d[1].before == [1] && d[1].after == [2])
+        // A grid: each pair by itself, until a line crosses the other.
+        expect(Tiling.dividers(grid).count == 4)
+        let moved = Tiling.moving(Tiling.dividers(grid)[0], to: 0.7, in: grid)
+        expect(abs(moved[0].width - 0.7) < 0.001 && abs(moved[1].minX - 0.7) < 0.001 && moved[2] == grid[2] && moved[3] == grid[3])
+        expect(Tiling.dividers(moved).filter { !$0.upright }.count == 1)
+        // It stops before a pane is too small to use.
+        expect(abs(Tiling.moving(d[0], to: 0.01, in: half)[0].width - Tiling.least) < 0.001)
+        expect(abs(Tiling.moving(d[0], to: 2, in: half)[1].width - Tiling.least) < 0.001)
+        // With the middle of three away, the line you see is the one under it.
+        let thirds = [Arrange.leftThird, Arrange.middleThird, Arrange.rightThird]
+        let seen = Tiling.lending(thirds, away: [1]).enumerated().filter { $0.offset != 1 }.map(\.element)
+        expect(Tiling.dividers(seen).count == 1)
+        let line = Divider(upright: true, at: Tiling.dividers(seen)[0].at, from: 0, to: 1, before: [0], after: [2])
+        let after = Tiling.lending(Tiling.moving(line, to: 0.5, in: thirds), away: [1])
+        expect(abs(after[0].maxX - 0.5) < 0.001 && abs(after[2].minX - 0.5) < 0.001)
+    }
+
+    func lettingGoOfAPane() {
+        func at(_ x: CGFloat, _ y: CGFloat, far: Bool = true) -> Drop { Tiling.drop(of: 0, at: CGPoint(x: x, y: y), press: CGPoint(x: 0.2, y: 0.01), far: far, in: half) }
+        expect(at(0.3, 0.5, far: false) == .back && at(0.3, 0.5) == .out)
+        expect(at(0.75, 0.25) == .swap(1) && at(0.95, 0.25) == .beside(1, .right) && at(0.75, 0.97) == .beside(2, .bottom))
+        // Carried straight across by its title bar it swaps; moved down on purpose, it goes on top.
+        expect(at(0.75, 0.01) == .swap(1) && at(0.75, 0.55) == .beside(2, .top) && at(0.75, 0.12) == .beside(1, .top))
+        expect(Tiling.dropping(0, .swap(1), in: half) == [Arrange.topRight, Arrange.left, Arrange.bottomRight])
+        expect(Tiling.dropping(0, .out, in: half)[1] == Arrange.left)
+        // Beside it is where it is already: they swap.
+        expect(Tiling.drop(of: 0, at: CGPoint(x: 0.55, y: 0.5), press: .zero, far: true, in: [Arrange.left, Arrange.right]) == .swap(1))
+        expect(Tiling.dropping(0, .beside(1, .left), in: half) == [Arrange.topLeft, Arrange.topRight, Arrange.bottom])
+        // Its own size, still under the pointer, and on the screen.
+        let area = CGRect(x: 50, y: 30, width: 1000, height: 800)
+        let f = Tiling.loose(CGSize(width: 400, height: 300), from: CGRect(x: 200, y: 100, width: 500, height: 800), pointer: CGPoint(x: 650, y: 110), in: area)
+        expect(f == CGRect(x: 290, y: 100, width: 400, height: 300))
+        expect(area.contains(Tiling.loose(CGSize(width: 4000, height: 300), from: CGRect(x: 900, y: 900, width: 500, height: 800), pointer: CGPoint(x: 1000, y: 910), in: area)))
     }
 
     func aSplitWithNothingRunningIsOneRowToStartItBy() {
@@ -701,6 +782,16 @@ func runAll() {
     SplitRules().panesFindTheirWindowsAgain()
     current = "SplitRules.aSplitIsACardOfItsPanes"
     SplitRules().aSplitIsACardOfItsPanes()
+    current = "SplitRules.aPaneThatsAwayLendsItsTileAndGetsItBack"
+    SplitRules().aPaneThatsAwayLendsItsTileAndGetsItBack()
+    current = "SplitRules.oneMoreTakesEmptyRoomFirst"
+    SplitRules().oneMoreTakesEmptyRoomFirst()
+    current = "SplitRules.addingRespectsWhatsSnapped"
+    SplitRules().addingRespectsWhatsSnapped()
+    current = "SplitRules.theLinesBetweenPanes"
+    SplitRules().theLinesBetweenPanes()
+    current = "SplitRules.lettingGoOfAPane"
+    SplitRules().lettingGoOfAPane()
     current = "SplitRules.aSplitWithNothingRunningIsOneRowToStartItBy"
     SplitRules().aSplitWithNothingRunningIsOneRowToStartItBy()
     current = "SplitRules.anOpenedLayoutIsItsSplit"

@@ -788,6 +788,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         out.append("splits=\(tiles.joined(separator: "|")) out=\(store.splitOut?.uuidString ?? "-")")
         out.append("selected=\(store.selection.flatMap { $0 < store.shown.count ? store.shown[$0].id : nil } ?? "-")")
         out.append("tag=\(tagPanel.isVisible ? tag.stringValue.replacingOccurrences(of: " ", with: "_") : "-")")
+        out.append("bars=\(Handles.shared.describe) ghosts=\(Snapper.shared.ghosts.map { "\($0.label.replacingOccurrences(of: " ", with: "_"))@\(Int($0.frame.minX)),\(Int($0.frame.minY)),\(Int($0.frame.width)),\(Int($0.frame.height))" }.joined(separator: "+"))")
         out.append("redbutton=\(RedButton.shared.decided)")
         if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
@@ -811,6 +812,10 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
         case "takeout": if parts.count > 1, let place = store.rows.first(where: { $0.id == parts[1] })?.pane { store.takeOut(place.pane) }
         case "ungroup": if parts.count > 1, let id = UUID(uuidString: String(parts[1].dropFirst(6))) { store.ungroup(id) }
+        case "bar":
+            // bar:<n>=<percent> — drags the n-th bar there.
+            let kv = (parts.count > 1 ? parts[1] : "").split(separator: "=").compactMap { Double($0) }
+            if kv.count == 2 { Handles.shared.drag(Int(kv[0]), to: kv[1] / 100) }
         case "evenout": if parts.count > 1, let id = UUID(uuidString: String(parts[1].dropFirst(6))) { store.evenOut(id) }
         case "back": store.goBack()
         case "say": say(parts.count > 1 ? parts[1] : "Hello")
@@ -908,6 +913,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "redQuits": settings.redQuits = kv[1] == "true"
             case "hover": settings.openOnHover = kv[1] == "true"
             case "makeRoom": settings.makeRoom = kv[1] == "true"
+            case "tileAdded": settings.tileAdded = kv[1] == "true"
+            case "handles": settings.handles = kv[1] == "true"
             case "edge": settings.edge = DockEdge(rawValue: kv[1]) ?? .left
             case "gap": settings.gap = Gap(rawValue: kv[1]) ?? .none
             case "density": settings.density = Density(rawValue: kv[1]) ?? .regular

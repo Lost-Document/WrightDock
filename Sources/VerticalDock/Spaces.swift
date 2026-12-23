@@ -132,6 +132,19 @@ enum Spaces {
         return found
     }
 
+    private static var cursorAllowed = false
+
+    /// Lets the dock show a resize cursor over its bars while another app is
+    /// in front. Without it (it's private) the cursor just stays as it was.
+    static func allowCursor() {
+        typealias Set = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+        guard !cursorAllowed, let connection = mainConnection,
+              let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSSetConnectionProperty") else { return }
+        cursorAllowed = true
+        let cid = connection()
+        _ = unsafeBitCast(f, to: Set.self)(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+    }
+
     /// The app's windows on desktops that aren't in front. Nil if macOS won't say.
     static func windowsElsewhere(pid: pid_t) -> Set<CGWindowID>? {
         guard let connection = mainConnection, let spacesFor = spacesForWindows, let here = frontSpaces() else { return nil }

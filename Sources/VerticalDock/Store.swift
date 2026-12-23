@@ -124,6 +124,7 @@ final class Store {
             }
         }
         RedButton.shared.look()
+        checkAway()
         // A started app has arrived, or has had long enough to.
         let here = Set(new.apps.map(\.path))
         launching = launching.filter { !here.contains($0.key) && Date().timeIntervalSince($0.value) < 20 }
@@ -147,6 +148,7 @@ final class Store {
     }
 
     func recompose() {
+        defer { Handles.shared.sync() }
         let options = ComposeOptions(showWindows: Settings.shared.showWindows, desktopCleared: !desktopCleared.isEmpty,
                                      needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil,
                                      launching: Set(launching.keys),
@@ -227,10 +229,13 @@ final class Store {
             if isOut(split: id, mark: row.mark), Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly { putAway(split: id) } else { bringOut(split: id) }
         case .app, .window:
             // ⌥ with Solo on: it joins what's out.
-            if mods.option, !mods.command, joinWhatsOut(row) { break }
+            if mods.option, !mods.command, Settings.shared.tileAdded, joinWhatsOut(row) { break }
+            // Its split is out and it isn't: it comes back to its tile.
+            if !mods.command, let id = pane(of: row), let split = splits.holding(pane: id), split.id == splitOut, let pane = splits.pane(id),
+               case let away = awayNow(split), away.contains(id), away.count < split.panes.count { comeBack(pane, in: split); break }
             if !mods.command, let pane = pane(of: row) { bringOut(pane: pane, mark: row.mark, mods); break }
             settle { [self] in
-                if !mods.command { stage = nil }
+                if !mods.command, !mods.option { stage = nil }
                 if case .app(let ref, let pid, _) = row.kind { pickApp(ref, pid: pid, sole: row.soleWindow, mark: row.mark, mods) }
                 if case .window(let w, let ref) = row.kind { pickWindow(w, app: ref, isFront: row.mark == .front, mods) }
             }
@@ -482,43 +487,335 @@ final class Store {
 
     // MARK: Arranging windows
 
-    func tile(_ window: WindowInfo, _ box: CGRect, alone: Bool = false, snapped: Bool = false) {
-        noteInput()
-        // In the split that's out, the other panes make way, however many.
-        if !alone, let id = splitOut, let split = splits[id], let me = split.panes.first(where: { $0.window == window.id }) {
-            let others = split.panes.filter { $0.id != me.id }
-            let places = Tiling.around(box, others: others.count, aspect: Placer.aspect())
-            if places.count == others.count {
-                let match = Tiling.match(others.map(\.box), places)
-                splits.update(pane: me.id) { $0.box = box }
-                for (i, other) in others.enumerated() { splits.update(pane: other.id) { $0.box = places[match[i]] } }
-                placeAgain(id)
-                return
-            }
-        }
-        // Snapping is for the main display, and the window is already in front.
-        Placer.tile([(window, box)], in: snapped ? Placer.usableArea() : nil, room: alone ? [] : windowsToMakeRoom(for: window), raise: !snapped) { Scanner.shared.request() }
+    /// Where a window was before the dock put it in a place, and that place:
+    /// dragged out of it, the window gets its own size back.
+    private var own: [UInt32: (was: CGRect, at: CGRect)] = [:]
+
+    private static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 3 && abs(a.minY - b.minY) <= 3 && abs(a.width - b.width) <= 3 && abs(a.height - b.height) <= 3
     }
 
-    /// You resized a pane of the split that's out: the ones in line with it follow.
-    /// Or dragged it onto another: they change places.
-    func windowLetGo(_ id: UInt32, from start: CGRect, to end: CGRect, at pointer: CGPoint) {
-        guard Settings.shared.makeRoom, let out = splitOut, let split = splits[out],
-              let i = split.panes.firstIndex(where: { $0.window == id }) else { return }
-        let area = Placer.usableArea()
-        let resized = abs(start.width - end.width) > 3 || abs(start.height - end.height) > 3
-        if resized {
-            let box = Arrange.box(of: end, in: area, gap: Settings.shared.gap.points)
-            guard let boxes = Tiling.resizing(i, to: box, in: split.panes.map(\.box)) else { return }
-            splits.update(out) { for k in $0.panes.indices { $0.panes[k].box = boxes[k] } }
-        } else {
-            guard start.origin != end.origin else { return }
-            let p = Arrange.fraction(of: CGRect(origin: pointer, size: .zero), in: area).origin
-            guard let other = split.panes.first(where: { $0.window != id && $0.box.contains(p) }) else { return }
-            splits.swap(split.panes[i].id, other.id)
+    /// What putting a window in a place does to the others. The outline while
+    /// you drag and what happens when you let go both come from here.
+    enum Plan {
+        /// It's in the split that's out, or joins it: every pane's tile. The last is its own, when it joins.
+        case split(UUID, [CGRect], joins: Bool)
+        /// No split: these make room.
+        case room([WindowInfo])
+    }
+
+    func plan(_ window: WindowInfo, _ box: CGRect, alone: Bool) -> Plan {
+        if !alone, let id = splitOut, let split = splits[id] {
+            let mine = split.panes.firstIndex { $0.window == window.id }
+            let others = split.panes.indices.filter { $0 != mine }
+            let places = Tiling.around(box, others: others.count, aspect: Placer.aspect())
+            if places.count == others.count, mine != nil || (Settings.shared.makeRoom && split.panes.count < Splits.most && onlySplitIsOut(id, besides: window.id)) {
+                let match = Tiling.match(others.map { split.panes[$0].box }, places)
+                var boxes = split.panes.map(\.box) + (mine == nil ? [box] : [])
+                if let mine { boxes[mine] = box }
+                for (k, i) in others.enumerated() { boxes[i] = places[match[k]] }
+                return .split(id, boxes, joins: mine == nil)
+            }
         }
+        return .room(alone ? [] : windowsToMakeRoom(for: window))
+    }
+
+    /// Nothing is on screen but this split and one more window: put in a
+    /// place, that one is meant to be part of it.
+    private func onlySplitIsOut(_ id: UUID, besides window: UInt32) -> Bool {
+        let panes = Set(splits[id]?.panes.compactMap(\.window) ?? [])
+        let out = state.apps.filter { !$0.hidden }.flatMap(\.windows).filter { !$0.minimized && $0.id != window }
+        return out.contains { panes.contains($0.id) } && out.allSatisfy { panes.contains($0.id) }
+    }
+
+    func tile(_ window: WindowInfo, _ box: CGRect, alone: Bool = false, snapped: Bool = false) {
         noteInput()
-        placeAgain(out)
+        switch plan(window, box, alone: alone) {
+        case .split(let id, let boxes, joins: false):
+            splits.setBoxes(boxes, of: id)
+            placeAgain(id)
+        case .split(let id, let boxes, joins: true):
+            guard let app = state.apps.first(where: { $0.windows.contains { $0.id == window.id } }) ?? state.apps.first(where: { $0.pid == window.pid }) else { return }
+            var new = splits.pane(window: window.id, app: app.path) ?? Pane(app: AppRef(path: app.path, name: app.name), window: window.id, title: app.windows.first { $0.id == window.id }?.title)
+            if new.alone == nil { new.alone = own[window.id]?.was }
+            settle { [self] in
+                stage = nil
+                splits.leave(new.id)
+                splits.update(id) { $0.panes.append(new) }
+                splits.setBoxes(boxes, of: id)
+                bringOut(split: id, focus: new.id)
+            }
+        case .room(let room):
+            // Snapping is for the main display, and the window is already in front.
+            Placer.tile([(window, box)], in: snapped ? Placer.usableArea() : nil, room: room, raise: !snapped) { [self] moved in
+                for m in moved {
+                    let was = own[m.id].flatMap { Self.same($0.at, m.before) || (snapped && $0.at.size == m.before.size) ? $0.was : nil } ?? m.before
+                    own[m.id] = (was, m.after)
+                }
+                Scanner.shared.request()
+            }
+        }
+    }
+
+    // MARK: Dragging windows of a split
+
+    /// What the outline shows: where a window would go.
+    struct Ghost: Equatable {
+        var frame: CGRect
+        /// The one being dragged; the others are what gives way.
+        var main: Bool
+        var pid: pid_t
+        var label: String
+    }
+
+    private func info(_ pane: Pane) -> WindowInfo? {
+        guard let id = pane.window, let app = state.apps.first(where: { $0.path == pane.app.path }) else { return nil }
+        return app.windows.first { $0.id == id } ?? WindowInfo(id: id, pid: app.pid, title: "", minimized: false)
+    }
+
+    /// The pane of the split that's out this window is, if it is one.
+    private func paneOut(_ window: UInt32) -> (Split, Int)? {
+        guard Settings.shared.makeRoom, let id = splitOut, let split = splits[id],
+              let i = split.panes.firstIndex(where: { $0.window == window }) else { return nil }
+        return (split, i)
+    }
+
+    /// Whether dragging this window is worth following: it's a pane, or in a
+    /// place the dock put it in.
+    func follows(_ window: UInt32, at frame: CGRect) -> Bool {
+        paneOut(window) != nil || own[window].map { Self.same($0.at, frame) } == true
+    }
+
+    /// Everything that would change if a window went to this place on the screen.
+    func ghosts(placing window: WindowInfo, in box: CGRect, alone: Bool, others: [(WindowInfo, CGRect)]) -> [Ghost] {
+        let area = Placer.usableArea(), gap = Settings.shared.gap.points
+        func ghost(_ w: WindowInfo, _ box: CGRect, main: Bool = false) -> Ghost {
+            Ghost(frame: Arrange.frame(of: box, in: area, gap: gap), main: main, pid: w.pid, label: NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? "")
+        }
+        var out = [ghost(window, box, main: true)]
+        switch plan(window, box, alone: alone) {
+        case .split(let id, let boxes, _):
+            guard let split = splits[id] else { break }
+            let now = Tiling.lending(boxes, away: awayIndices(split))
+            for (i, p) in split.panes.enumerated() where p.window != window.id && !awayIndices(split).contains(i) {
+                if let w = info(p) { out.append(ghost(w, now[i])) }
+            }
+        case .room(let room):
+            let there = others.filter { o in room.contains { $0.id == o.0.id } }
+            if let rest = Tiling.makingRoom(for: box, others: there.map { Arrange.fraction(of: $0.1, in: area) }, aspect: Placer.aspect()) {
+                out += zip(there, rest).map { ghost($0.0, $1) }
+            }
+        }
+        return out
+    }
+
+    /// What letting go of a dragged window here would do, away from the
+    /// screen's edges. Nil when it's just a window being moved.
+    func drop(_ window: WindowInfo, from start: CGRect, now: CGRect, press: CGPoint, at p: CGPoint) -> (Drop, [Ghost])? {
+        let area = Placer.usableArea(), gap = Settings.shared.gap.points
+        let far = hypot(p.x - press.x, p.y - press.y) >= 40
+        func name(_ pid: pid_t) -> String { NSRunningApplication(processIdentifier: pid)?.localizedName ?? "" }
+        guard let (split, i) = paneOut(window.id) else {
+            guard let mine = own[window.id], Self.same(mine.at, start) else { return nil }
+            guard far else { return (.back, []) }
+            return (.out, [Ghost(frame: Tiling.loose(mine.was.size, from: now, pointer: p, in: area), main: true, pid: window.pid, label: "\(name(window.pid)), its own size")])
+        }
+        let away = awayIndices(split), boxes = split.panes.map(\.box)
+        func share(_ p: CGPoint) -> CGPoint { Arrange.fraction(of: CGRect(origin: p, size: .zero), in: area).origin }
+        let drop = Tiling.drop(of: i, at: share(p), press: share(press), far: far, in: Tiling.lending(boxes, away: away), away: away)
+        guard drop != .back else { return (.back, []) }
+        var out: [Ghost] = []
+        let after = Tiling.lending(Tiling.dropping(i, drop, in: boxes, aspect: Placer.aspect()), away: away.union(drop == .out ? [i] : []))
+        for (k, pane) in split.panes.enumerated() where !away.contains(k) {
+            guard let w = info(pane) else { continue }
+            var frame = Arrange.frame(of: after[k], in: area, gap: gap), label = name(w.pid)
+            if drop == .out {
+                if k == i {
+                    frame = Tiling.loose(looseSize(pane), from: now, pointer: p, in: area)
+                    label += ", out of the split"
+                } else if split.panes.count == 2, let alone = pane.alone { frame = alone }
+            }
+            out.append(Ghost(frame: frame, main: k == i, pid: w.pid, label: label))
+        }
+        return (drop, out.sorted { $0.main && !$1.main })
+    }
+
+    private func looseSize(_ pane: Pane) -> CGSize {
+        let area = Placer.usableArea()
+        return pane.alone?.size ?? CGSize(width: area.width * 0.6, height: area.height * 0.7)
+    }
+
+    /// A dragged window was let go away from the edges.
+    func letGo(_ window: WindowInfo, _ drop: Drop, now: CGRect, at p: CGPoint) {
+        noteInput()
+        let area = Placer.usableArea()
+        func loosen(_ size: CGSize) {
+            let f = Tiling.loose(size, from: now, pointer: p, in: area)
+            AX.actions.async {
+                AX.move(window, to: f)
+                DispatchQueue.main.async { Scanner.shared.request() }
+            }
+        }
+        guard let (split, i) = paneOut(window.id) else {
+            guard drop == .out, let mine = own.removeValue(forKey: window.id) else { return }
+            loosen(mine.was.size)
+            return
+        }
+        guard drop == .out else {
+            splits.setBoxes(Tiling.dropping(i, drop, in: split.panes.map(\.box)), of: split.id)
+            placeAgain(split.id)
+            return
+        }
+        let pane = split.panes[i]
+        own[window.id] = nil
+        splits.leave(pane.id, aspect: Placer.aspect())
+        if splits[split.id] != nil {
+            placeAgain(split.id)
+        } else {
+            stage = nil
+            restore(split.panes.filter { $0.id != pane.id })
+        }
+        loosen(looseSize(pane))
+        recompose()
+    }
+
+    /// You gave a pane of the split that's out another size by its own edges:
+    /// the lines it moved go along.
+    func windowLetGo(_ id: UInt32, from start: CGRect, to end: CGRect) {
+        guard let (split, i) = paneOut(id), abs(start.width - end.width) > 3 || abs(start.height - end.height) > 3 else { return }
+        noteInput()
+        let box = Arrange.box(of: end, in: Placer.usableArea(), gap: Settings.shared.gap.points)
+        splits.setBoxes(Tiling.resizing(i, to: box, in: split.panes.map(\.box), away: awayIndices(split)), of: split.id)
+        placeAgain(split.id)
+    }
+
+    // MARK: The bars between panes
+
+    struct Sizing {
+        var split: UUID
+        var line: Divider
+        var boxes: [CGRect]
+        var away: Set<Int>
+        var windows: [(Int, WindowInfo)]
+    }
+
+    /// The lines you can drag now: none unless you're in the split that's out.
+    func lines() -> [Divider] {
+        guard AX.trusted, presenting == 0, asked?.out != false || (asked?.until ?? .distantPast) < Date(), let front = state.frontPid,
+              let id = splitOut(front: front, window: state.frontWindow), let split = splits[id] else { return [] }
+        let away = awayIndices(split)
+        // All of them here: not on another desktop, or behind a full-screen one.
+        for (i, p) in split.panes.enumerated() where !away.contains(i) {
+            guard state.apps.first(where: { $0.path == p.app.path })?.windows.contains(where: { $0.id == p.window }) == true else { return [] }
+        }
+        return Tiling.dividers(split.panes.map(\.box), away: away)
+    }
+
+    func beginSizing(_ line: Divider) -> Sizing? {
+        guard let id = splitOut, let split = splits[id] else { return nil }
+        noteInput()
+        let away = awayIndices(split)
+        return Sizing(split: id, line: line, boxes: split.panes.map(\.box), away: away,
+                      windows: split.panes.enumerated().compactMap { i, p in away.contains(i) ? nil : info(p).map { (i, $0) } })
+    }
+
+    /// The panes follow the bar. Gives where every line is now.
+    func size(_ s: Sizing, to x: CGFloat) -> [Divider] {
+        let boxes = Tiling.moving(s.line, to: x, in: s.boxes, away: s.away), now = Tiling.lending(boxes, away: s.away)
+        let was = Tiling.lending(s.boxes, away: s.away)
+        let area = Placer.usableArea(), gap = Settings.shared.gap.points
+        Placer.live(s.windows.filter { now[$0.0] != was[$0.0] || s.line.before.contains($0.0) || s.line.after.contains($0.0) }
+            .map { ($0.1, Arrange.frame(of: now[$0.0], in: area, gap: gap)) })
+        return Tiling.dividers(boxes, away: s.away)
+    }
+
+    func endSizing(_ s: Sizing, at x: CGFloat) {
+        noteInput()
+        Placer.liveDone()
+        guard splits[s.split]?.panes.count == s.boxes.count else { return }
+        splits.setBoxes(Tiling.moving(s.line, to: x, in: s.boxes, away: s.away), of: s.split)
+        placeAgain(s.split, fit: s.line)
+    }
+
+    /// A bar double-clicked: both sides get as much.
+    func evenOut(_ line: Divider) {
+        guard let s = beginSizing(line) else { return }
+        let now = Tiling.lending(s.boxes, away: s.away)
+        let from = line.before.map { line.upright ? now[$0].minX : now[$0].minY }.max() ?? 0
+        let to = line.after.map { line.upright ? now[$0].maxX : now[$0].maxY }.min() ?? 1
+        endSizing(s, at: (from + to) / 2)
+    }
+
+    /// An app that won't go as small as its tile hangs over the bar: the bar
+    /// goes where the app stops. Gives the boxes for that, if any does.
+    private func fitting(_ line: Divider, _ frames: [UInt32: CGRect], in split: Split) -> [CGRect]? {
+        let area = Placer.usableArea(), gap = Settings.shared.gap.points, away = awayIndices(split)
+        let boxes = split.panes.map(\.box), now = Tiling.lending(boxes, away: away)
+        let side = line.before + line.after
+        guard let k = side.first, let d = Tiling.dividers(boxes, away: away).first(where: { $0.upright == line.upright && ($0.before + $0.after).contains(k) && $0.before == line.before }) else { return nil }
+        func over(_ i: Int) -> CGFloat {
+            guard let id = split.panes[i].window, let f = frames[id] else { return 0 }
+            let want = Arrange.frame(of: now[i], in: area, gap: gap)
+            return d.upright ? (f.width - want.width) / area.width : (f.height - want.height) / area.height
+        }
+        let before = d.before.map(over).max() ?? 0, after = d.after.map(over).max() ?? 0
+        // Both too big: there's no place that suits them.
+        guard max(before, after) > 0.004, min(before, after) <= 0.004 else { return nil }
+        return Tiling.moving(d, to: d.at + (before > after ? before : -after), in: boxes, away: away)
+    }
+
+    // MARK: Panes that are away
+
+    /// Panes minimized, hidden, closed or not running, as the others were last arranged for.
+    private var lent: [UUID: Set<UUID>] = [:]
+
+    private func awayIndices(_ split: Split) -> Set<Int> {
+        let ids = lent[split.id] ?? []
+        return Set(split.panes.indices.filter { ids.contains(split.panes[$0].id) })
+    }
+
+    /// Which panes are away by what was last read. One on another desktop
+    /// isn't: it's still in its tile, over there.
+    private func awayNow(_ split: Split) -> Set<UUID> {
+        Set(split.panes.filter { p in
+            guard let app = state.apps.first(where: { $0.path == p.app.path }), !app.hidden, let id = p.window else { return true }
+            return app.windows.first { $0.id == id }?.minimized ?? false
+        }.map(\.id))
+    }
+
+    /// A pane went, or came back, by whatever means: the ones beside it
+    /// borrow its tile, or give it back. The tiles themselves don't change.
+    private func checkAway() {
+        guard Settings.shared.makeRoom, desktopCleared.isEmpty, presenting == 0, let id = splitOut, let split = splits[id] else { return }
+        // Still coming or going because you asked: looked at once that's done.
+        if let asked, asked.split == id, asked.until > Date() { return }
+        let away = awayNow(split)
+        guard away.count < split.panes.count, away != lent[id] ?? [] else { return }
+        let pick = picks
+        // A moment later, still so: not just passing through.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [self] in
+            guard pick == picks, presenting == 0, splitOut == id, let split = splits[id], awayNow(split) == away, away != lent[id] ?? [] else { return }
+            lent[id] = away
+            placeAgain(id)
+        }
+    }
+
+    /// A pane that's away while its split is out comes back to its tile.
+    private func comeBack(_ pane: Pane, in split: Split) {
+        guard let window = info(pane), pane.window != nil else { bringOut(split: split.id, focus: pane.id); return }
+        asked = (split.id, true, Date().addingTimeInterval(1))
+        lent[split.id]?.remove(pane.id)
+        soloWaiting = nil
+        let pick = picks
+        AX.actions.async {
+            if let e = AX.element(for: window), AX.bool(e, kAXMinimizedAttribute as String) == true {
+                AXUIElementSetAttributeValue(e, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                AX.waitUntilOut(e)
+            }
+            DispatchQueue.main.async { if pick == self.picks { self.placeAgain(split.id, coming: window.id) } }
+            AX.show(window)
+            DispatchQueue.main.async { self.answered(pick) }
+        }
     }
 
     /// The other windows on screen, which make room for one being put in a
@@ -679,12 +976,16 @@ final class Store {
 
     private func isOut(split id: UUID, mark: Mark) -> Bool {
         if let asked, asked.split == id, asked.until > Date() { return asked.out }
+        // With a pane minimized or hidden, the heading brings all of it back first.
+        if splitOut == id, let split = splits[id], split.panes.contains(where: { $0.window != nil && awayNow(split).contains($0.id) }) { return false }
         return mark == .front
     }
 
     /// It's done: the next reading of the windows is about to say the same.
     private func answered(_ pick: Int) {
-        if pick == picks { asked?.until = Date().addingTimeInterval(1) }
+        guard pick == picks else { return }
+        asked?.until = Date().addingTimeInterval(1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [self] in if pick == picks { checkAway(); Handles.shared.sync() } }
     }
 
     /// Splits on their way out: their windows are between places.
@@ -752,6 +1053,8 @@ final class Store {
                 for (i, item) in watched.enumerated() {
                     guard let f = frames[i] else { continue }
                     if single { now.update(pane: item.pane) { $0.alone = f }; continue }
+                    // On borrowed room: that isn't its tile.
+                    if case .split(let id) = stage, lent[id]?.isEmpty == false { continue }
                     if let was = placed[item.window.id], abs(was.minX - f.minX) <= 3, abs(was.minY - f.minY) <= 3,
                        abs(was.width - f.width) <= 3, abs(was.height - f.height) <= 3 { continue }
                     let box = Arrange.box(of: f, in: area, gap: gap)
@@ -777,6 +1080,7 @@ final class Store {
             soloWaiting = nil
             stage = .split(id)
             presenting += 1
+            lent[id] = nil
             let first = focus ?? split.panes.first { $0.window != nil && $0.window == state.frontWindow }?.id ?? split.inOrder.first?.id
             Placer.present(split, front: first, taken: splits.windows(except: id), solo: Settings.shared.solo,
                            wanted: { DispatchQueue.main.sync { self.picks == pick } }) { [self] shown in
@@ -812,7 +1116,7 @@ final class Store {
         }
         settle { [self] in
             guard let pane = splits.pane(id) else { return }
-            stage = .pane(id)
+            if !mods.option { stage = .pane(id) }
             picks += 1
             guard let info = state.apps.first(where: { $0.path == pane.app.path }),
                   let app = NSRunningApplication(processIdentifier: info.pid), !app.isTerminated else {
@@ -820,7 +1124,7 @@ final class Store {
                 return
             }
             let window = pane.window.map { w in info.windows.first { $0.id == w } ?? WindowInfo(id: w, pid: info.pid, title: "", minimized: false) }
-            wantSolo(app, Modifiers())
+            wantSolo(app, mods)
             AX.actions.async {
                 if let window {
                     if let alone = pane.alone { AX.move(window, to: alone) }
@@ -910,10 +1214,19 @@ final class Store {
     }
 
     /// The split that's out, after its tiles changed. Nothing is raised or hidden.
-    private func placeAgain(_ id: UUID) {
-        guard let split = splits[id] else { return }
-        Placer.place(split, state: state) { [self] frames in
+    /// `fit`: a line just moved, which goes back a little if an app won't be that small.
+    private func placeAgain(_ id: UUID, coming: UInt32? = nil, fit: Divider? = nil) {
+        guard var split = splits[id] else { return }
+        let away = awayIndices(split), now = Tiling.lending(split.panes.map(\.box), away: away)
+        for i in split.panes.indices { split.panes[i].box = now[i] }
+        split.panes = split.panes.enumerated().filter { !away.contains($0.offset) }.map(\.element)
+        Handles.shared.sync()
+        Placer.place(split, state: state, coming: coming) { [self] frames in
             placed.merge(frames) { $1 }
+            if let fit, let split = splits[id], let boxes = fitting(fit, frames, in: split) {
+                splits.setBoxes(boxes, of: id)
+                placeAgain(id)
+            }
             Scanner.shared.request()
         }
     }
@@ -990,25 +1303,46 @@ final class Store {
         bringOut(split: id, focus: new.id)
     }
 
-    /// ⌥-click with Solo on: it joins the window in front, or the split that's out.
+    /// ⌥-click with Solo on: it joins the split that's out, or makes one with
+    /// the window in front and whatever else is snapped. Those keep their
+    /// places; it takes the empty room, or half of the biggest.
     private func joinWhatsOut(_ row: Row) -> Bool {
         guard Settings.shared.solo, let new = member(row) else { return false }
-        if let id = splitOut, state.frontPid.map({ splitOut(front: $0, window: state.frontWindow) }) == id {
-            if splits[id]?.panes.contains(where: { $0.id == new.id }) == true { return false }
-            put(new, in: id)
-            return true
+        if let id = splitOut {
+            // Asked for a moment ago counts as out: you can add one after another.
+            let coming = asked.map { $0.split == id && $0.out && $0.until > Date() } ?? false
+            if coming || state.frontPid.map({ splitOut(front: $0, window: state.frontWindow) }) == id {
+                if splits[id]?.panes.contains(where: { $0.id == new.id }) == true { bringOut(split: id, focus: new.id) } else { put(new, in: id) }
+                return true
+            }
         }
         guard let app = state.apps.first(where: { $0.pid == state.frontPid }), !app.hidden,
               let w = app.windows.first(where: { $0.id == state.frontWindow }) ?? app.windows.first(where: { !$0.minimized }), w.id != new.window else { return false }
-        let front = splits.pane(window: w.id, app: app.path) ?? Pane(app: AppRef(path: app.path, name: app.name), window: w.id, title: w.title)
-        // By itself on screen: the two make a split of their own.
-        let there = splits.holding(pane: front.id) == nil || splitOut != nil ? front : Pane(app: front.app, window: front.window, title: front.title, alone: front.alone)
+        let taken = splits.windows()
+        let others = state.apps.filter { !$0.hidden }.flatMap { a in a.windows.map { (a, $0) } }
+            .filter { !$1.minimized && $1.id != w.id && $1.id != new.window && !taken.contains($1.id) }
+        let there = [(app, w)] + others
         settle { [self] in
-            var there = there
-            if let now = splits.pane(front.id) { there.alone = now.alone; splits.leave(now.id) }
             stage = nil
-            let new = splits.pane(new.id) ?? new
-            bringOut(split: splits.make(there, new), focus: new.id)
+            picks += 1
+            let pick = picks
+            let area = Placer.usableArea(), gap = Settings.shared.gap.points
+            AX.actions.async {
+                let boxes = there.map { AX.restingFrame(of: $0.1).map { Arrange.box(of: $0, in: area, gap: gap) } ?? .zero }
+                DispatchQueue.main.async { [self] in
+                    guard pick == picks else { return }
+                    let stand = Array(Tiling.standing(boxes).prefix(Splits.most - 1))
+                    let tiles = Tiling.adding(to: stand.map(\.1), aspect: Placer.aspect())
+                    var panes = stand.map { k, _ -> Pane in
+                        let (a, w) = there[k], before = splits.pane(window: w.id, app: a.path)
+                        return Pane(app: AppRef(path: a.path, name: a.name), window: w.id, title: w.title, alone: before?.alone ?? own[w.id]?.was)
+                    }
+                    for (k, _) in stand { if let p = splits.pane(window: there[k].1.id, app: there[k].0.path) { splits.leave(p.id) } }
+                    panes.append(splits.pane(new.id) ?? new)
+                    for i in panes.indices { panes[i].box = tiles[i] }
+                    bringOut(split: splits.make(panes), focus: new.id)
+                }
+            }
         }
         return true
     }
@@ -1085,6 +1419,7 @@ final class Store {
         // You went elsewhere by other means: what's read counts again.
         if let a = asked, a.until != .distantFuture, let path = app.bundleURL.map(Paths.canonical),
            splits[a.split]?.panes.contains(where: { $0.app.path == path }) != a.out { asked = nil }
+        if splitOut.flatMap({ splits[$0] })?.panes.contains(where: { $0.app.path == app.bundleURL.map(Paths.canonical) }) != true { Handles.shared.hide() }
         soloIfFront(app)
     }
 

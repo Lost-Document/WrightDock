@@ -81,15 +81,24 @@ private struct SettingsView: View {
                 }
                 Toggle(isOn: $settings.solo) {
                     Text("Solo")
-                    Text("Picking something hides every other app, so what you pick is what's on screen. ⌥-click to put an app beside what's out, as a split.")
+                    Text("Picking something hides every other app, so what you pick is what's on screen. ⌥-click to add an app to what's out.")
                 }
             }
             Section("Splits") {
+                Toggle(isOn: $settings.tileAdded) {
+                    Text("Tile what you add")
+                    Text("An app you ⌥-click takes empty room, or half of the biggest window, and what you've snapped stays where it is. Keep adding, up to six. Off, it comes out where it was and nothing moves.")
+                }
+                Toggle(isOn: $settings.handles) {
+                    Text("Bars between panes")
+                    Text("Drag one to size the panes on both sides. Double-click to even them out.")
+                }
                 LabeledContent("Make one", value: "Drag a row onto another")
                 LabeledContent("Bring it out", value: "Click its heading")
                 LabeledContent("One window by itself", value: "Click its row")
-                LabeledContent("Swap two panes", value: "Drag one onto the other")
-                LabeledContent("Take one out", value: "Drag it off the card")
+                LabeledContent("Swap two panes", value: "Drag one to the middle of the other")
+                LabeledContent("Put one beside another", value: "Drag it to that side of the other")
+                LabeledContent("Take one out", value: "Drag its window loose, or its row off the card")
             }
             Section("Arranging") {
                 Toggle(isOn: $settings.snap) {
@@ -98,7 +107,7 @@ private struct SettingsView: View {
                 }
                 Toggle(isOn: $settings.makeRoom) {
                     Text("Other windows make room")
-                    Text("Put a window in a half or a third and the other window on screen takes the rest; two share it. In a split all of them do, and resizing one resizes the ones beside it. Hold ⌥ to move only that window.")
+                    Text("Put a window in a half or a third and the other window on screen takes the rest; two share it. In a split all of them do; hide or minimize one and the ones beside it borrow its room until it's back. Hold ⌥ to move only that window.")
                 }
                 Toggle(isOn: $settings.arrangeKeys) {
                     Text("Keys for the window in front")

@@ -27,7 +27,7 @@ project, no test framework).
 | `Sources/VerticalDock/DockController.swift`, `DockListView.swift` | The window and the drawn rows. |
 | `Sources/VerticalDock/SystemDock.swift` | Hiding the macOS Dock and putting it back. |
 | `Sources/VerticalDock/StripShield.swift` | Keeps the macOS Dock under the strip from showing its own names. |
-| `Sources/VerticalDock/Placer.swift`, `Snapper.swift` | Putting windows in places; dragging them to an edge. |
+| `Sources/VerticalDock/Placer.swift`, `Snapper.swift`, `Handles.swift` | Putting windows in places; dragging them, with outlines of what would change; the bars between panes. |
 | `Sources/VerticalDock/RedButton.swift` | Noticing an app's last window being closed. |
 | `Sources/VerticalDock/HotKeys.swift` | Keys that work in any app. |
 

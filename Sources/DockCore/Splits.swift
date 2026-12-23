@@ -112,20 +112,30 @@ public struct Splits: Equatable, Sendable {
     }
 
     /// A window joins a split. The pane it's put beside gives it half its
-    /// tile; with none named, the biggest one does. False when it's full.
+    /// tile; with none named it takes empty room if there is any, or half of
+    /// the biggest. False when it's full.
     public mutating func join(_ pane: Pane, to id: UUID, beside other: UUID? = nil, aspect: CGFloat) -> Bool {
         guard let split = self[id] else { return false }
         if split.panes.contains(where: { $0.id == pane.id }) { return true }
         guard split.panes.count < Self.most else { return false }
         leave(pane.id)
         guard let i = all.firstIndex(where: { $0.id == id }) else { return false }
-        let at = all[i].panes.firstIndex { $0.id == other } ?? Tiling.biggest(all[i].panes.map(\.box))
-        let (keeps, gives) = Tiling.divide(all[i].panes[at].box, aspect: aspect)
-        all[i].panes[at].box = keeps
-        var new = pane
-        new.box = gives
-        all[i].panes.append(new)
+        let boxes = Tiling.adding(to: all[i].panes.map(\.box), beside: all[i].panes.firstIndex { $0.id == other }, aspect: aspect)
+        all[i].panes.append(pane)
+        setBoxes(boxes, of: id)
         return true
+    }
+
+    /// These windows become a split, each at the box it comes with.
+    public mutating func make(_ panes: [Pane]) -> UUID {
+        for p in panes { leave(p.id) }
+        let split = Split(panes: panes)
+        add(split)
+        return split.id
+    }
+
+    public mutating func setBoxes(_ boxes: [CGRect], of id: UUID) {
+        update(id) { for k in $0.panes.indices where k < boxes.count { $0.panes[k].box = boxes[k] } }
     }
 
     /// A window leaves its split, and the ones beside it take its room. The
@@ -244,8 +254,8 @@ public enum Tiling {
     /// One box goes; the ones along one of its sides that together span
     /// exactly that side grow over it. The boxes that are left, in order.
     /// Two left as flat strips are turned to stand side by side (or the other
-    /// way on an upright screen), keeping their shares.
-    public static func closing(_ i: Int, in boxes: [CGRect], aspect: CGFloat = 1.6) -> [CGRect] {
+    /// way on an upright screen), keeping their shares, unless `turn` is off.
+    public static func closing(_ i: Int, in boxes: [CGRect], aspect: CGFloat = 1.6, turn: Bool = true) -> [CGRect] {
         let gone = boxes[i]
         var left = boxes
         left.remove(at: i)
@@ -272,30 +282,12 @@ public enum Tiling {
         } else if let k = along({ near($0.minX, gone.maxX) }, tall) {
             for j in k { left[j] = CGRect(x: gone.minX, y: left[j].minY, width: left[j].maxX - gone.minX, height: left[j].height) }
         }
-        if left.count == 2 {
+        if turn, left.count == 2 {
             let turned = left.map { CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width) }
             if aspect > 1.2, left.allSatisfy({ near($0.width, 1) }), near(left[0].height + left[1].height, 1) { return turned }
             if aspect < 0.8, left.allSatisfy({ near($0.height, 1) }), near(left[0].width + left[1].width, 1) { return turned }
         }
         return left
-    }
-
-    /// One box has a new size: every edge that was in line with one it moved
-    /// moves too, so nothing overlaps and nothing opens up. Nil if that would
-    /// leave some box too small to use.
-    public static func resizing(_ i: Int, to new: CGRect, in boxes: [CGRect]) -> [CGRect]? {
-        let old = boxes[i]
-        let t: CGFloat = 0.02
-        func edge(_ v: CGFloat, _ pairs: [(CGFloat, CGFloat)]) -> CGFloat {
-            for (was, now) in pairs where abs(v - was) < t && abs(now - was) > 0.002 && was > t && was < 1 - t { return now }
-            return v
-        }
-        let xs = [(old.minX, new.minX), (old.maxX, new.maxX)], ys = [(old.minY, new.minY), (old.maxY, new.maxY)]
-        let out = boxes.map { b -> CGRect in
-            let x0 = edge(b.minX, xs), x1 = edge(b.maxX, xs), y0 = edge(b.minY, ys), y1 = edge(b.maxY, ys)
-            return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
-        }
-        return out.allSatisfy { $0.width >= 0.1 && $0.height >= 0.1 } ? out : nil
     }
 
     /// Where the others go when one is put at `box`: what's left of the

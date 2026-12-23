@@ -100,7 +100,12 @@ frozen app can't freeze the dock.
   to sit through, and a click on a hidden app brings all of it back.
 - 4d. Only a pick in the dock hides anything. Windows that come out some
   other way stay until the next pick.
-- 4e. ⌥-click puts an app beside what's out: the two are a split (4½).
+- 4e. ⌥-click adds an app to what's out, as a split (4½), and again adds
+  another, up to six. What's snapped keeps its place, also at a size of your
+  own; a loose window in front takes the left half. The new one takes the
+  biggest empty part of the screen, or, with none, half of the biggest
+  window. **Tile what you add**, a setting, on to begin with: off, the app
+  comes out where it was and nothing else moves.
 
 - 4i. **Solo** is also in the dock's right-click menu, to switch it on and
   off without opening Settings.
@@ -134,9 +139,31 @@ frozen app can't freeze the dock.
   of that pane, along its longer side; dropped on a heading, half of the
   biggest one. Six panes at most.
 - S6. **Panes make way** (with "Other windows make room" on). Resizing one
-  moves the edges in line with it, once you let go. Dragging a window onto
-  another pane swaps the two. Putting one in a half, a third or a corner
-  shares what's left among the others, however many. ⌥ moves only that one.
+  by its own edges moves the lines it's on, once you let go. Putting one in
+  a half, a third or a corner shares what's left among the others, however
+  many. ⌥ moves only that one.
+- S6a. **Dragging a pane's window**: to the middle of another, the two swap;
+  to one of its sides, it takes that half of it (above or below only once
+  you've moved it up or down: carried straight across, it swaps); anywhere over its own tile,
+  it comes out of the split at the size it had before it joined, under the
+  pointer. A few points of movement is no drag: it goes back into its tile.
+  While you drag, each window that would change has an outline with its icon
+  and name where it would go. The outlines and the drop are the same rule.
+- S6b. **Bars between panes**, a setting, on to begin with: drag one and the
+  panes on both sides change size as you go. In a grid of four each pair has
+  a bar of its own. Double-click shares the room evenly. A bar stops where a
+  pane would be too small, or where an app won't get any smaller. They show
+  only while a pane of the split is what you're in.
+- S6c. **A pane that's away lends its tile.** Minimize or hide one, close it
+  or quit its app, by whatever means, and the ones beside it grow over its
+  tile; the rest stay put. The tiles themselves don't change, so when it's
+  back so is everything. A click on its row while the split is out brings it
+  back to its tile. The heading, with one minimized or hidden, brings back
+  all of it; the next click puts it all away. Not with one on another
+  desktop: that one's still in its tile there. Moving a bar meanwhile moves
+  the real line.
+- S6d. With only the split and one loose window on screen, putting that one
+  in a half, a third or a corner makes it a pane.
 - S7. **Leaving**: drag a pane's row off the card, or **Take Out of Split**.
   It goes back to where it was by itself and the panes beside it take its
   room. With one left there's no split. **Ungroup** sends them all back.
@@ -309,6 +336,8 @@ Only ever because you asked. The dock never watches where windows are.
   move nobody, and neither does anything when three or more others are out,
   unless they're a split (S6). Which windows are on screen is read at that
   moment, because you asked. ⌥ while dragging moves only that window.
+- W1c¾. Dragged out of a place the dock put it in, a window gets back the
+  size it had before.
 - W1d. **Gap**, a setting (None, Small, Large): space left around windows
   the dock arranges, one gap between two side by side. Saved layouts keep
   the places they were saved with.

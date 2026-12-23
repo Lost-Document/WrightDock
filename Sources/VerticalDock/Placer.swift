@@ -37,7 +37,7 @@ enum Placer {
     /// `room`: other windows on screen. Those on the same display share what
     /// the first window's place leaves free (see `Arrange.rest`).
     static func tile(_ windows: [(WindowInfo, CGRect)], in area: CGRect? = nil, room: [WindowInfo] = [], raise: Bool = true,
-                     then done: @escaping () -> Void = {}) {
+                     then done: @escaping ([(id: UInt32, before: CGRect, after: CGRect)]) -> Void = { _ in }) {
         let areas = usableAreas()
         let gap = Settings.shared.gap.points
         AX.actions.async {
@@ -54,16 +54,15 @@ enum Placer {
                 // Each goes to the place nearest where it is: nobody crosses over.
                 let there = room.compactMap { w in AX.frame(of: w).map { (w, $0) } }
                     .filter { $0.1.width >= 200 && $0.1.height >= 150 && Arrange.home(of: $0.1, among: areas) == area }
-                // More than two that aren't a split are left alone: they may be a pile you mean to have.
-                let rest = there.count <= 2 ? Tiling.around(first.1, others: there.count, aspect: area.width / max(1, area.height)) : []
-                if rest.count == there.count {
-                    let match = Tiling.match(there.map { Arrange.fraction(of: $0.1, in: area) }, rest)
-                    windows += there.enumerated().map { ($1.0, rest[match[$0]]) }
+                if let rest = Tiling.makingRoom(for: first.1, others: there.map { Arrange.fraction(of: $0.1, in: area) }, aspect: area.width / max(1, area.height)) {
+                    windows += zip(there, rest).map { ($0.0, $1) }
                 }
             }
+            let before = windows.map { AX.restingFrame(of: $0.0) }
             AX.place(windows.compactMap { w, box in AX.element(for: w).map { (w.pid, $0, Arrange.frame(of: box, in: area, gap: gap)) } })
             if raise { for (w, _) in asked.reversed() { AX.show(w) } }
-            DispatchQueue.main.async(execute: done)
+            let moved = zip(windows, before).compactMap { w, b in b.flatMap { b in AX.restingFrame(of: w.0).map { (id: w.0.id, before: b, after: $0) } } }
+            DispatchQueue.main.async { done(moved) }
         }
     }
 
@@ -276,14 +275,42 @@ enum Placer {
         }
     }
 
+    private static let liveQueue = DispatchQueue(label: "dev.osama.verticaldock.live", qos: .userInteractive)
+    private static var liveNext: [(WindowInfo, CGRect)]?
+    private static var liveBusy = false
+
+    /// Follows a bar being dragged. Only the newest frames count: an app that
+    /// takes its time is skipped ahead, never queued up behind. Main thread.
+    static func live(_ frames: [(WindowInfo, CGRect)]) {
+        liveNext = frames
+        guard !liveBusy else { return }
+        liveBusy = true
+        func next() {
+            guard let frames = liveNext else { liveBusy = false; return }
+            liveNext = nil
+            liveQueue.async {
+                AX.nudge(frames.compactMap { w, f in AX.element(for: w).map { ($0, f) } })
+                DispatchQueue.main.async(execute: next)
+            }
+        }
+        next()
+    }
+
+    /// The bar was let go: nothing more follows it. Waits for what's under way.
+    static func liveDone() {
+        liveNext = nil
+        liveQueue.sync {}
+    }
+
     /// Puts a split's windows in their tiles where they stand. Calls back
     /// with where they ended up.
-    static func place(_ split: Split, state: SystemState, then done: @escaping ([UInt32: CGRect]) -> Void) {
+    /// `coming`: a window on its way out of the macOS Dock, whatever was last read.
+    static func place(_ split: Split, state: SystemState, coming: UInt32? = nil, then done: @escaping ([UInt32: CGRect]) -> Void) {
         let area = usableArea()
         let gap = Settings.shared.gap.points
         let windows = split.panes.compactMap { p -> (WindowInfo, CGRect)? in
             guard let id = p.window, let app = state.apps.first(where: { $0.path == p.app.path }),
-                  let w = app.windows.first(where: { $0.id == id }), !w.minimized else { return nil }
+                  let w = app.windows.first(where: { $0.id == id }), !w.minimized || id == coming else { return nil }
             return (w, p.box)
         }
         AX.actions.async {

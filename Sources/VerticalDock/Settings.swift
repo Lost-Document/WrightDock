@@ -109,6 +109,10 @@ final class Settings: ObservableObject {
     @Published var arrangeKeys: Bool { didSet { save("arrangeKeys", arrangeKeys) } }
     @Published var snap: Bool { didSet { save("snap", snap) } }
     @Published var makeRoom: Bool { didSet { save("makeRoom", makeRoom) } }
+    /// ⌥-click puts an app in a tile beside what's out; off, it only comes out.
+    @Published var tileAdded: Bool { didSet { save("tileAdded", tileAdded) } }
+    /// Bars between a split's panes.
+    @Published var handles: Bool { didSet { save("handles", handles) } }
     @Published var gap: Gap { didSet { save("gap", gap.rawValue) } }
     @Published var density: Density { didSet { save("density", density.rawValue) } }
     @Published var width: DockWidth { didSet { save("width", width.rawValue) } }
@@ -127,7 +131,7 @@ final class Settings: ObservableObject {
         d.register(defaults: [
             "v2.mode": "strip", "v2.textSize": "regular", "v2.showWindows": true,
             "v2.clickAgainPutsAway": false, "v2.solo": false, "v2.hideSystemDock": false, "v2.keepSpace": true,
-            "v2.snap": true, "v2.makeRoom": true, "v2.openOnHover": true,
+            "v2.snap": true, "v2.makeRoom": true, "v2.openOnHover": true, "v2.tileAdded": true, "v2.handles": true,
         ])
         mode = DockMode(rawValue: d.string(forKey: "v2.mode") ?? "") ?? .strip
         redQuits = d.bool(forKey: "v2.redQuits")
@@ -144,6 +148,8 @@ final class Settings: ObservableObject {
         arrangeKeys = d.bool(forKey: "v2.arrangeKeys")
         snap = d.bool(forKey: "v2.snap")
         makeRoom = d.bool(forKey: "v2.makeRoom")
+        tileAdded = d.bool(forKey: "v2.tileAdded")
+        handles = d.bool(forKey: "v2.handles")
         gap = Gap(rawValue: d.string(forKey: "v2.gap") ?? "") ?? .none
         density = Density(rawValue: d.string(forKey: "v2.density") ?? "") ?? .regular
         width = DockWidth(rawValue: d.string(forKey: "v2.width") ?? "") ?? .regular

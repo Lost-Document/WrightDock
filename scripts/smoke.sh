@@ -25,7 +25,12 @@ WORK="$(mktemp -d)"
 TE="app:/System/Applications/TextEdit.app"
 PASS=0; FAIL=0; CA=""
 
-ctl() { "$APP" --ctl "$1"; }
+# Commands for the window in front are only sent while that's the scratch one:
+# if you've gone to another app meanwhile, your window isn't touched.
+ctl() {
+    if [[ "$1" == tilefront:* && "$(front)" != "TextEdit" ]]; then echo "        (left out $1: $(front) is in front)"; return; fi
+    "$APP" --ctl "$1"
+}
 dump() { rm -f "$DUMP"; ctl dump; for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$DUMP" ]] && break; sleep 0.1; done; }
 field() { dump; grep -o "$1=[^ ]*" "$DUMP" | head -1 | cut -d= -f2-; }
 has() { dump; grep -q -- "$1" "$DUMP"; }
@@ -48,15 +53,27 @@ DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo r
 EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo left)"
 HOVER="$(defaults read dev.osama.verticaldock v2.openOnHover 2>/dev/null || echo 1)"
 RED="$(defaults read dev.osama.verticaldock v2.redQuits 2>/dev/null || echo 0)"
+ADDED="$(defaults read dev.osama.verticaldock v2.tileAdded 2>/dev/null || echo 1)"
+BARS="$(defaults read dev.osama.verticaldock v2.handles 2>/dev/null || echo 1)"
 ROOM="$(defaults read dev.osama.verticaldock v2.makeRoom 2>/dev/null || echo 1)"
 ORDER="$(defaults export dev.osama.verticaldock - | python3 -c "import plistlib,sys;print('|'.join(plistlib.load(sys.stdin.buffer).get('v2.order',[])))" 2>/dev/null)"
 WAS="$(front)"
+
+# Takes apart the splits made here: new since the start, with TextEdit in them. Never yours.
+ids() { dump; grep -o 'split:[A-F0-9-]*' "$DUMP" | sort -u; }
+SPLITS="$(ids)"
+unsplit() {
+    local r
+    for r in $(comm -13 <(echo "$SPLITS") <(ids)); do
+        awk -v id="$r" 'index($0, id) {on = 1; print; next} on && / pane=/ {print; next} {on = 0}' "$DUMP" | grep -q "TextEdit\|vd-" && { ctl "ungroup:$r"; sleep 0.6; dump; }
+    done
+}
 
 cleanup() {
     ctl pointer: >/dev/null 2>&1
     # Rows a stopped run left behind.
     dump; for r in $(grep -o 'layout:[A-F0-9-]*  "VDS[a-z]*2\{0,1\}"' "$DUMP" | cut -d' ' -f1); do ctl "remove:$r"; sleep 0.2; done
-    dump; for r in $(grep -A2 'split:' "$DUMP" | grep -B2 'TextEdit.app\|Calculator.app\|vd-smoke' | grep -o 'split:[A-F0-9-]*'); do ctl "ungroup:$r"; sleep 0.4; done
+    unsplit
     osascript -e 'quit app "TextEdit" saving no' >/dev/null 2>&1
     pgrep -xq Calculator && [[ -n "$CA" ]] && { osascript -e 'quit app "Calculator"' >/dev/null 2>&1; true; }
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
@@ -65,6 +82,8 @@ cleanup() {
     [[ "$HOVER" == "1" ]] && ctl set:hover=true || ctl set:hover=false
     [[ "$RED" == "1" ]] && ctl set:redQuits=true || ctl set:redQuits=false
     [[ "$ROOM" == "1" ]] && ctl set:makeRoom=true || ctl set:makeRoom=false
+    [[ "$ADDED" == "1" ]] && ctl set:tileAdded=true || ctl set:tileAdded=false
+    [[ "$BARS" == "1" ]] && ctl set:handles=true || ctl set:handles=false
     ctl "order:$ORDER"
     ctl "set:gap=$GAP"; ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"; ctl "set:edge=$EDGE"
     [[ -n "$WAS" ]] && osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1
@@ -240,6 +259,7 @@ ok "dragging one window onto another puts them side by side" '{ near "$XA" "$ARE
 ctl close; sleep 0.3
 osascript -e 'tell application "TextEdit" to close (every window whose name contains "vd-smoke2") saving no' >/dev/null 2>&1
 for _ in 1 2 3 4 5 6; do sleep 0.5; [[ "$(wins | wc -w)" -lt 2 ]] && break; done
+unsplit
 fi
 
 if want "Splits"; then
@@ -404,6 +424,57 @@ done
 ctl "ungroup:$S"; sleep 1
 ctl set:solo=false; ctl set:clickAgain=false
 osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+fi
+
+if want "Panes"; then
+echo "Panes"
+CA="app:/System/Applications/Calculator.app"; DI="app:/System/Applications/Dictionary.app"
+if pgrep -xq Dictionary; then echo "  (skipped: Dictionary is open, and it's used here)"; else
+geo() { osascript -e "tell application \"System Events\" to tell process \"$1\" to get {position, size} of window 1" 2>/dev/null | tr -d ' '; }
+g() { geo "$1" | cut -d, -f"$2"; }
+tiles() { dump; grep -o "splits=[^ ]*" "$DUMP" | cut -d= -f2 | tr '|' '\n' | grep "TextEdit"; }
+pct() { echo $(( AREA_W * $1 / 100 )); }
+about() { [[ -n "$1" && -n "$2" ]] && (( $1 - $2 <= 30 && $2 - $1 <= 30 )); }
+ctl set:solo=true; ctl set:makeRoom=true; ctl set:tileAdded=true; ctl set:handles=true
+osascript -e 'tell application "System Events" to tell process "TextEdit" to set position of window 1 to {420, 260}' -e 'tell application "System Events" to tell process "TextEdit" to set size of window 1 to {700, 520}' >/dev/null 2>&1
+open -g -a Calculator; open -g -a Dictionary
+for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; has "$DI" && has "$CA" && break; done
+ctl "pick:$TE"; sleep 1.2; ctl tilefront:Left_Third; sleep 0.8
+ctl "add:$CA"; sleep 0.3; ctl "add:$DI"; sleep 1.5
+soon "added one after another: the snapped one stays, the others share the rest" '[[ "$(tiles)" == "TextEdit@0,0,33,100+Calculator@33,0,33,100+Dictionary@67,0,33,100" ]]'
+soon "with a bar at each line between them" '[[ "$(field bars)" == "x33,x67" ]]'
+ctl "bar:0=45"
+soon "dragging a bar sizes both sides" '[[ "$(tiles)" == "TextEdit@0,0,45,100+Calculator@45,0,22,100+Dictionary@67,0,33,100" ]] && about "$(g TextEdit 3)" "$(pct 45)"'
+T="$(tiles)"; D="$(geo Dictionary)"
+mini() { osascript -e "tell application \"System Events\" to tell process \"$1\" to set value of attribute \"AXMinimized\" of window 1 to $2" >/dev/null 2>&1; }
+sleep 0.8; mini Calculator true
+soon "a pane minimized: the one beside it borrows its room" 'about "$(g TextEdit 3)" "$(pct 67)"'
+ok "and the other stays put, and so do the tiles" '[[ "$(geo Dictionary)" == "$D" && "$(tiles)" == "$T" ]]'
+ctl "pick:$CA"
+soon "a click on its row: it's back, and so is everything" 'about "$(g TextEdit 3)" "$(pct 45)" && [[ "$(geo Dictionary)" == "$D" && "$(tiles)" == "$T" && "$(front)" == "Calculator" ]]'
+sleep 1.2; osascript -e 'tell application "System Events" to set visible of process "Dictionary" to false'
+soon "one hidden with its app lends its room too" '[[ "$(field bars)" == "x45" ]]'
+osascript -e 'tell application "System Events" to set visible of process "Dictionary" to true'
+soon "and gets it back by itself" '[[ "$(geo Dictionary)" == "$D" ]]'
+osascript -e 'tell application "TextEdit" to activate'; sleep 0.8
+PX=$(( AREA_X + 200 )); PY=$(( AREA_Y + 12 ))
+ctl "snap:down=$PX,$PY"; sleep 0.2
+osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to set position of window 1 to {$(( AREA_X + 100 )), $(( AREA_Y + 90 ))}" >/dev/null; sleep 0.2
+ctl "snap:drag=$(( PX + 100 )),$(( PY + 90 ))"; sleep 0.2
+ok "dragging one loose shows where each will go" '[[ "$(field ghosts)" == "TextEdit,_out_of_the_split@"*",700,520+"*"Calculator@"*"Dictionary@"* ]]'
+ctl snap:up; sleep 0.8
+soon "let go, it has its own size, and the others close up" '[[ "$(g TextEdit 3),$(g TextEdit 4)" == "700,520" && -z "$(tiles)" ]] && about "$(g Dictionary 1)" "$(( AREA_X + $(pct 67) ))"'
+read -r WX WY <<< "$(geo TextEdit | tr ',' ' ' | cut -d' ' -f1,2)"
+ctl "snap:down=$(( WX + 200 )),$(( WY + 12 ))"; sleep 0.2
+osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to set position of window 1 to {$(( WX + 60 )), $WY}" >/dev/null; sleep 0.2
+ctl "snap:drag=0,$(( AREA_Y + AREA_H / 2 ))"; sleep 0.2; ctl snap:up; sleep 1
+soon "snapped to an edge, it joins them again" '[[ "$(tiles)" == "TextEdit@0,0,50,100+Calculator@50,0,50,50+Dictionary@50,50,50,50" || "$(tiles)" == "TextEdit@0,0,50,100+"*"@50,0,50,50+"*"@50,50,50,50" ]]'
+dump; S="$(grep -o 'split:[A-F0-9-]*  "Split · 3' "$DUMP" | head -1 | cut -d' ' -f1)"; [[ -n "$S" ]] && ctl "ungroup:$S"; sleep 1
+ctl set:tileAdded=false; ctl "pick:$TE"; sleep 1.2; B="$(geo TextEdit)"; ctl "add:$CA"; sleep 1.5
+ok "with tiling off, an added app only comes out" '[[ -z "$(tiles)" && "$(geo TextEdit)" == "$B" && "$(osascript -e "tell application \"System Events\" to get visible of process \"Calculator\"")" == "true" ]]'
+ctl set:tileAdded=true; ctl set:solo=false; ctl set:makeRoom=false
+osascript -e 'quit app "Calculator"' -e 'quit app "Dictionary"' >/dev/null 2>&1
+fi
 fi
 
 # These two use the real pointer for a few seconds, and put it back.
