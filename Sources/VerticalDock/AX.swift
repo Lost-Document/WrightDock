@@ -277,6 +277,10 @@ enum AX {
     /// Where a window is (screen coordinates, top left origin).
     static func frame(of window: WindowInfo) -> CGRect? { element(for: window).flatMap(frame) }
 
+    /// Where a window is when that's a place of its own: not while it's full screen.
+    static func restingFrame(_ e: AXUIElement) -> CGRect? { isFullScreen(e) ? nil : frame(e) }
+    static func restingFrame(of w: WindowInfo, _ e: AXUIElement? = nil) -> CGRect? { (e ?? element(for: w)).flatMap(restingFrame) }
+
     static func isFullScreen(_ e: AXUIElement) -> Bool { bool(e, "AXFullScreen") == true }
 
     @discardableResult

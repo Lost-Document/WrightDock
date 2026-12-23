@@ -17,6 +17,11 @@ enum Placer {
         return CGRect(x: v.minX, y: screen.frame.maxY - v.maxY, width: v.width, height: v.height)
     }
 
+    static func aspect() -> CGFloat {
+        let a = usableArea()
+        return a.height > 0 ? a.width / a.height : 1.6
+    }
+
     /// Every display's usable area, the main display's first. Main thread.
     static func usableAreas() -> [CGRect] {
         guard let top = NSScreen.screens.first?.frame.maxY else { return [] }
@@ -46,14 +51,15 @@ enum Placer {
             let asked = windows
             var windows = windows
             if let first = windows.first, !room.isEmpty {
-                // Top to bottom, left to right, as they are now: nobody swaps places.
+                // Each goes to the place nearest where it is: nobody crosses over.
                 let there = room.compactMap { w in AX.frame(of: w).map { (w, $0) } }
                     .filter { $0.1.width >= 200 && $0.1.height >= 150 && Arrange.home(of: $0.1, among: areas) == area }
-                    .sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }
-                let rest = Arrange.rest(of: first.1, others: there.count)
-                let across = rest.count == 2 && rest[0].minY == rest[1].minY
-                let ordered = across ? there.sorted { $0.1.minX < $1.1.minX } : there
-                windows += zip(ordered.map(\.0), rest)
+                // More than two that aren't a split are left alone: they may be a pile you mean to have.
+                let rest = there.count <= 2 ? Tiling.around(first.1, others: there.count, aspect: area.width / max(1, area.height)) : []
+                if rest.count == there.count {
+                    let match = Tiling.match(there.map { Arrange.fraction(of: $0.1, in: area) }, rest)
+                    windows += there.enumerated().map { ($1.0, rest[match[$0]]) }
+                }
             }
             AX.place(windows.compactMap { w, box in AX.element(for: w).map { (w.pid, $0, Arrange.frame(of: box, in: area, gap: gap)) } })
             if raise { for (w, _) in asked.reversed() { AX.show(w) } }
@@ -65,12 +71,13 @@ enum Placer {
     /// The window in front comes first. Calls back on the main thread.
     static func capture(_ state: SystemState, only: Set<String>? = nil, then done: @escaping (SavedLayout) -> Void) {
         let area = usableArea()
+        let gap = Settings.shared.gap.points
         AX.actions.async {
             var slots: [(Bool, SavedLayout.Slot)] = []
             for app in state.apps where !app.hidden && (only?.contains(app.path) ?? true) {
                 for w in app.windows.sorted(by: { $0.id < $1.id }) where !w.minimized {
                     guard let f = AX.frame(of: w), f.intersects(area), f.width >= 60, f.height >= 40 else { continue }
-                    let slot = SavedLayout.Slot(app: AppRef(path: app.path, name: app.name), box: Arrange.fraction(of: f, in: area),
+                    let slot = SavedLayout.Slot(app: AppRef(path: app.path, name: app.name), box: Arrange.box(of: f, in: area, gap: gap),
                                                 title: app.windows.count > 1 ? w.title : nil)
                     slots.append((w.id == state.frontWindow, slot))
                 }
@@ -97,10 +104,11 @@ enum Placer {
     /// Opens a layout: starts its apps that aren't running, waits for each to
     /// have a window (not for a guessed time: it looks until the window is
     /// there, and gives up on an app after a while), puts every window in its
-    /// place, and brings them forward. With `solo`, every other app is hidden
-    /// once they're out. `done` gets the apps that never produced a window.
-    static func open(_ layout: SavedLayout, solo: Bool, then done: @escaping ([String]) -> Void) {
+    /// place, and brings them forward. `done` gets the apps that never
+    /// produced a window, and the ones that are out.
+    static func open(_ layout: SavedLayout, then done: @escaping ([String], Set<pid_t>) -> Void) {
         let area = usableArea()
+        let gap = Settings.shared.gap.points
         let paths = Array(Set(layout.slots.map(\.app.path)))
         queue.async {
             // Apps that aren't running are started; running ones with no
@@ -152,7 +160,7 @@ enum Placer {
                             AXUIElementSetAttributeValue(e, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
                             AX.waitUntilOut(e)
                         }
-                        items.append((w.pid, e, Arrange.frame(of: layout.slots[i].box, in: area)))
+                        items.append((w.pid, e, Arrange.frame(of: layout.slots[i].box, in: area, gap: gap)))
                     }
                     AX.place(items)
                     AX.remember(elements)
@@ -164,17 +172,125 @@ enum Placer {
 
             let missing = layout.slots.indices.filter { picked[$0] == nil }.map { layout.slots[$0].app.name }
             let keep = Set(picked.values.map(\.pid))
-            DispatchQueue.main.async {
-                if solo, !keep.isEmpty {
-                    let me = ProcessInfo.processInfo.processIdentifier
-                    for other in NSWorkspace.shared.runningApplications
-                    where other.activationPolicy == .regular && !keep.contains(other.processIdentifier)
-                        && other.processIdentifier != me && !other.isHidden {
-                        other.hide()
+            DispatchQueue.main.async { done(Array(Set(missing)).sorted(), keep) }
+        }
+    }
+
+    // MARK: Splits
+
+    struct Shown {
+        var window: WindowInfo
+        /// Where it was, if it was somewhere it could go back to.
+        var before: CGRect?
+        /// Where it is now: as near its tile as the app allows.
+        var after: CGRect?
+    }
+
+    /// Brings a split out: finds each pane's window (starting its app, or
+    /// asking it for a window, if there is none), puts it in its tile and
+    /// brings them all forward, `front` last. Windows are placed while their
+    /// apps are still hidden, so the split appears already tiled.
+    /// `taken`: windows of other splits. `wanted`: false once you've picked
+    /// something else since; then nothing more is brought forward.
+    static func present(_ split: Split, front: UUID?, taken: Set<UInt32>, solo: Bool, wanted: @escaping () -> Bool,
+                        then done: @escaping ([UUID: Shown]) -> Void) {
+        let area = usableArea()
+        let gap = Settings.shared.gap.points
+        queue.async {
+            let paths = Array(Set(split.panes.map(\.app.path)))
+            var found: [UUID: (WindowInfo, AXUIElement)] = [:]
+            func look() {
+                var windows: [String: [WindowInfo]] = [:]
+                var elements: [CGWindowID: AXUIElement] = [:]
+                let used = Set(found.values.map { $0.0.id })
+                for pane in split.panes where found[pane.id] == nil {
+                    guard let r = running(pane.app.path) else { continue }
+                    if let id = pane.window, !used.contains(id), let e = AX.element(for: WindowInfo(id: id, pid: r.pid, title: "", minimized: false)) {
+                        found[pane.id] = (WindowInfo(id: id, pid: r.pid, title: pane.title ?? "", minimized: false), e)
                     }
                 }
-                done(Array(Set(missing)).sorted())
+                let left = split.panes.filter { found[$0.id] == nil }
+                guard !left.isEmpty else { return }
+                let onSpace = Set(Spaces.windowsOnThisSpace().map(\.id))
+                let mine = Set(found.values.map { $0.0.id })
+                for path in Set(left.map(\.app.path)) {
+                    guard let r = running(path) else { continue }
+                    let list = AX.windows(pid: r.pid, appName: r.name, onSpace: onSpace, here: Spaces.frontSpaces(), seen: Spaces.lastSeenSpace)
+                        .filter { !mine.contains($0.0.id) }
+                    // Windows of other splits only if there's no other.
+                    let free = list.filter { !taken.contains($0.0.id) }
+                    for (w, e) in free.isEmpty ? list : free { windows[path, default: []].append(w); elements[w.id] = e }
+                }
+                let slots = left.map { SavedLayout.Slot(app: $0.app, box: $0.box, title: $0.title) }
+                for (i, w) in Arrange.assign(slots, windows: windows) { if let e = elements[w.id] { found[left[i].id] = (w, e) } }
             }
+            look()
+            let without = Set(split.panes.filter { found[$0.id] == nil }.map(\.app.path))
+            if !without.isEmpty {
+                var patience: [String: Date] = [:]
+                for path in without {
+                    let was = running(path)
+                    if let was, let app = NSRunningApplication(processIdentifier: was.pid), app.isHidden { app.unhide() }
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = false
+                    let sem = DispatchSemaphore(value: 0)
+                    NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config) { _, _ in sem.signal() }
+                    _ = sem.wait(timeout: .now() + 10)
+                    patience[path] = Date().addingTimeInterval(was != nil ? 2.5 : 12)
+                }
+                while split.panes.contains(where: { found[$0.id] == nil && (patience[$0.app.path] ?? .distantPast) > Date() }), wanted() {
+                    Thread.sleep(forTimeInterval: 0.2)
+                    look()
+                }
+            }
+
+            var shown: [UUID: Shown] = [:]
+            var items: [(pid: pid_t, window: AXUIElement, frame: CGRect)] = []
+            for pane in split.panes {
+                guard let (w, e) = found[pane.id] else { continue }
+                let away = AX.bool(e, kAXMinimizedAttribute as String) == true
+                shown[pane.id] = Shown(window: w, before: AX.restingFrame(of: w, e))
+                if away {
+                    AXUIElementSetAttributeValue(e, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                    AX.waitUntilOut(e)
+                }
+                items.append((w.pid, e, Arrange.frame(of: pane.box, in: area, gap: gap)))
+            }
+            AX.place(items)
+            if wanted() {
+                let ordered = split.panes.filter { $0.id != front } + split.panes.filter { $0.id == front }
+                let present = ordered.compactMap { found[$0.id] }
+                for (i, (w, e)) in present.enumerated() {
+                    if i == present.count - 1 || !solo { AX.show(w); continue }
+                    // The rest will be hidden: these only need to be out.
+                    NSRunningApplication(processIdentifier: w.pid)?.unhide()
+                    AXUIElementPerformAction(e, kAXRaiseAction as CFString)
+                }
+                // An app that wouldn't be moved while it was hidden.
+                let off = items.filter { item in AX.restingFrame(item.window).map { abs($0.minX - item.frame.minX) > 3 || abs($0.minY - item.frame.minY) > 3 } ?? false }
+                if !off.isEmpty { AX.place(off) }
+            }
+            for (id, (w, e)) in found { shown[id]?.after = AX.restingFrame(of: w, e) }
+            DispatchQueue.main.async { done(shown) }
+        }
+    }
+
+    /// Puts a split's windows in their tiles where they stand. Calls back
+    /// with where they ended up.
+    static func place(_ split: Split, state: SystemState, then done: @escaping ([UInt32: CGRect]) -> Void) {
+        let area = usableArea()
+        let gap = Settings.shared.gap.points
+        let windows = split.panes.compactMap { p -> (WindowInfo, CGRect)? in
+            guard let id = p.window, let app = state.apps.first(where: { $0.path == p.app.path }),
+                  let w = app.windows.first(where: { $0.id == id }), !w.minimized else { return nil }
+            return (w, p.box)
+        }
+        AX.actions.async {
+            let items = windows.compactMap { w, box in AX.element(for: w).map { (w, $0, Arrange.frame(of: box, in: area, gap: gap)) } }
+            AX.place(items.map { ($0.0.pid, $0.1, $0.2) })
+            var frames: [UInt32: CGRect] = [:]
+            for (w, e, _) in items { frames[w.id] = AX.restingFrame(of: w, e) }
+            DispatchQueue.main.async { done(frames) }
         }
     }
 }

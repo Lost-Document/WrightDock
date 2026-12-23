@@ -77,31 +77,13 @@ public enum Arrange {
         return CGRect(x: f.minX + l, y: f.minY + t, width: max(50, f.width - l - r), height: max(50, f.height - t - b)).integral
     }
 
-    /// What's left of the screen beside a window put at `box`, shared out
-    /// among the other windows on screen: one takes all of it, two split it.
-    /// Empty when the place leaves no strip free (a corner, the middle), or
-    /// there are more windows than that.
-    public static func rest(of box: CGRect, others: Int) -> [CGRect] {
-        guard others == 1 || others == 2 else { return [] }
-        let tall = box.minY < 0.001 && box.maxY > 0.999, wide = box.minX < 0.001 && box.maxX > 0.999
-        let n = CGFloat(others)
-        if tall, !wide {
-            let rest: CGRect
-            if box.minX < 0.001 { rest = CGRect(x: box.maxX, y: 0, width: 1 - box.maxX, height: 1) }
-            else if box.maxX > 0.999 { rest = CGRect(x: 0, y: 0, width: box.minX, height: 1) }
-            else { return [] }
-            guard rest.width >= 0.2 else { return [] }
-            return (0..<others).map { CGRect(x: rest.minX, y: CGFloat($0) / n, width: rest.width, height: 1 / n) }
-        }
-        if wide, !tall {
-            let rest: CGRect
-            if box.minY < 0.001 { rest = CGRect(x: 0, y: box.maxY, width: 1, height: 1 - box.maxY) }
-            else if box.maxY > 0.999 { rest = CGRect(x: 0, y: 0, width: 1, height: box.minY) }
-            else { return [] }
-            guard rest.height >= 0.2 else { return [] }
-            return (0..<others).map { CGRect(x: CGFloat($0) / n, y: rest.minY, width: 1 / n, height: rest.height) }
-        }
-        return []
+    /// The place a frame stands for: `frame(of:in:gap:)` the other way round.
+    public static func box(of frame: CGRect, in area: CGRect, gap: CGFloat) -> CGRect {
+        guard gap > 0 else { return fraction(of: frame, in: area) }
+        func out(_ d: CGFloat) -> CGFloat { d <= gap + 3 ? min(d, gap) : gap / 2 }
+        let l = out(max(0, frame.minX - area.minX)), r = out(max(0, area.maxX - frame.maxX))
+        let t = out(max(0, frame.minY - area.minY)), b = out(max(0, area.maxY - frame.maxY))
+        return fraction(of: CGRect(x: frame.minX - l, y: frame.minY - t, width: frame.width + l + r, height: frame.height + t + b), in: area)
     }
 
     /// Which display a window is on: the area it overlaps most, or the
@@ -171,10 +153,13 @@ public struct Trail: Sendable {
     public struct Stop: Hashable, Sendable {
         public var pid: Int32
         public var window: UInt32?
+        /// The split it was out in, if it was: Back brings that out again.
+        public var split: UUID?
 
-        public init(pid: Int32, window: UInt32?) {
+        public init(pid: Int32, window: UInt32?, split: UUID? = nil) {
             self.pid = pid
             self.window = window
+            self.split = split
         }
     }
 

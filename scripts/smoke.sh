@@ -10,7 +10,12 @@
 #   scripts/smoke.sh            checks the copy that's running
 #   scripts/smoke.sh --crash    also kills the dock hard, to check that the
 #                               macOS Dock and Tab come back, then reopens it
+#   scripts/smoke.sh --only Splits,Search
+#                               just those parts (they take turns with the same
+#                               dock and keyboard, so never two at once)
 set -uo pipefail
+ONLY=""; [[ "${1:-}" == "--only" ]] && ONLY=",${2:-},"
+want() { [[ -z "$ONLY" || "$ONLY" == *",$1,"* ]]; }
 cd "$(dirname "$0")/.."
 
 APP="$(pgrep -fl 'VerticalDock.app/Contents/MacOS/VerticalDock$' | head -1 | cut -d' ' -f2-)"
@@ -43,7 +48,6 @@ DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo r
 EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo left)"
 HOVER="$(defaults read dev.osama.verticaldock v2.openOnHover 2>/dev/null || echo 1)"
 ROOM="$(defaults read dev.osama.verticaldock v2.makeRoom 2>/dev/null || echo 1)"
-SIDE="$(defaults read dev.osama.verticaldock v2.arrangeSets 2>/dev/null || echo 1)"
 ORDER="$(defaults export dev.osama.verticaldock - | python3 -c "import plistlib,sys;print('|'.join(plistlib.load(sys.stdin.buffer).get('v2.order',[])))" 2>/dev/null)"
 WAS="$(front)"
 
@@ -51,14 +55,14 @@ cleanup() {
     ctl pointer: >/dev/null 2>&1
     # Rows a stopped run left behind.
     dump; for r in $(grep -o 'layout:[A-F0-9-]*  "VDS[a-z]*2\{0,1\}"' "$DUMP" | cut -d' ' -f1); do ctl "remove:$r"; sleep 0.2; done
+    dump; for r in $(grep -A2 'split:' "$DUMP" | grep -B2 'TextEdit.app\|Calculator.app\|vd-smoke' | grep -o 'split:[A-F0-9-]*'); do ctl "ungroup:$r"; sleep 0.4; done
     osascript -e 'quit app "TextEdit" saving no' >/dev/null 2>&1
-    pgrep -xq Calculator && [[ -n "$CA" ]] && { osascript -e 'quit app "Calculator"' >/dev/null 2>&1; ctl "apart:/System/Applications/Calculator.app"; }
+    pgrep -xq Calculator && [[ -n "$CA" ]] && { osascript -e 'quit app "Calculator"' >/dev/null 2>&1; true; }
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
     [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
     [[ "$SNAP" == "1" ]] && ctl set:snap=true || ctl set:snap=false
     [[ "$HOVER" == "1" ]] && ctl set:hover=true || ctl set:hover=false
     [[ "$ROOM" == "1" ]] && ctl set:makeRoom=true || ctl set:makeRoom=false
-    [[ "$SIDE" == "1" ]] && ctl set:arrangeSets=true || ctl set:arrangeSets=false
     ctl "order:$ORDER"
     ctl "set:gap=$GAP"; ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"; ctl "set:edge=$EDGE"
     [[ -n "$WAS" ]] && osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1
@@ -73,7 +77,7 @@ if ! [[ -s "$DUMP" ]]; then echo "The dock didn't answer. Is this build new enou
 ok "Accessibility is allowed" 'has "access=true"'
 ctl set:solo=false; ctl set:clickAgain=false; ctl set:gap=none; ctl set:snap=true
 # Your own windows are never moved: making room is only on where it's checked, with everything else hidden.
-ctl set:makeRoom=false; ctl set:arrangeSets=false; ctl set:hover=true
+ctl set:makeRoom=false; ctl set:hover=true
 
 echo "Windows"
 echo scratch > "$WORK/vd-smoke.txt"
@@ -83,6 +87,15 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; has "\[front\] $TE" && break; d
 ok "a started app gets a row" "has '$TE'"
 soon "and is marked in front" "has '\[front\] $TE'"
 
+VIS="$(dump; grep -o 'visible=([^)]*)' "$DUMP" | tail -1)"
+AREA_X="$(echo "$VIS" | sed -E 's/visible=\(([0-9.]+), .*/\1/' | cut -d. -f1)"
+AREA_Y=$(( $(dump; sed -n 2p "$DUMP" | sed -E 's/.*screen=\(0.0, 0.0, [0-9.]+, ([0-9]+).*/\1/') - $(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, [0-9.]+, ([0-9]+).*/\1/') ))
+AREA_H="$(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, [0-9.]+, ([0-9]+).*/\1/')"
+SCREEN_W="$(sed -n 2p "$DUMP" | sed -E 's/.*screen=\(0.0, 0.0, ([0-9]+).*/\1/')"
+AREA_W="$(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, ([0-9.]+), .*/\1/' | cut -d. -f1)"
+HALF=$(( (AREA_W + 1) / 2 ))
+
+if want "Back"; then
 echo "Back"
 osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1; sleep 1.6
 ctl "pick:$TE"; sleep 1.6
@@ -95,7 +108,9 @@ if [[ "$(defaults read dev.osama.verticaldock v2.back 2>/dev/null)" == "1" ]]; t
 else
     echo "  skip  Back is off in Settings"
 fi
+fi
 
+if want "Folders and files"; then
 echo "Folders and files"
 ctl "addpath:$WORK/vd-smoke.txt"; sleep 0.6
 dump; PLACE="$(grep -o 'app:[^ ]*vd-smoke.txt' "$DUMP" | head -1)"
@@ -107,15 +122,10 @@ ctl "pick:$PLACE"; sleep 1.6
 soon "picking it opens it" '[[ "$(front)" == "TextEdit" ]]'
 ctl "remove:$PLACE"; sleep 0.5
 ok "and it can be removed" '! has "vd-smoke.txt\""'
+fi
 
+if want "Arranging"; then
 echo "Arranging"
-VIS="$(dump; grep -o 'visible=([^)]*)' "$DUMP" | tail -1)"
-AREA_X="$(echo "$VIS" | sed -E 's/visible=\(([0-9.]+), .*/\1/' | cut -d. -f1)"
-AREA_Y=$(( $(dump; sed -n 2p "$DUMP" | sed -E 's/.*screen=\(0.0, 0.0, [0-9.]+, ([0-9]+).*/\1/') - $(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, [0-9.]+, ([0-9]+).*/\1/') ))
-AREA_H="$(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, [0-9.]+, ([0-9]+).*/\1/')"
-SCREEN_W="$(sed -n 2p "$DUMP" | sed -E 's/.*screen=\(0.0, 0.0, ([0-9]+).*/\1/')"
-AREA_W="$(echo "$VIS" | sed -E 's/visible=\([0-9.]+, [0-9.]+, ([0-9.]+), .*/\1/' | cut -d. -f1)"
-HALF=$(( (AREA_W + 1) / 2 ))
 ctl "tile:$TE=left"; sleep 1.4
 ok "Left Half is half the usable width" 'near "$(tewidth)" "$HALF"'
 ok "and starts at its left edge" 'near "$(tex)" "$AREA_X"'
@@ -130,7 +140,9 @@ ok "a corner is a quarter of the screen" 'near "$(tewidth)" "$HALF" && near "$(t
 ctl set:gap=large; sleep 0.3; ctl tilefront:Left_Half; sleep 1.4
 ok "a gap keeps windows off the edges" 'near "$(tex)" "$((AREA_X + 16))" && near "$(tewidth)" "$((HALF - 24))"'
 ctl set:gap=none; sleep 0.3
+fi
 
+if want "Snapping"; then
 echo "Snapping"
 ctl tilefront:Centre; sleep 1.4
 X0="$(tex)"; Y0="$(tey)"
@@ -151,7 +163,9 @@ ctl "snap:drag=1,700"; sleep 0.3
 ok "a drag that doesn't move the window never snaps" '[[ "$(field snap)" == "held" ]]'
 ctl snap:up; sleep 0.3
 ctl tilefront:Left_Half; sleep 1.4
+fi
 
+if want "Look"; then
 echo "Look"
 W0="$(field width)"; R0="$(field row)"
 ctl set:width=wide; ctl set:density=compact; sleep 0.4
@@ -165,8 +179,13 @@ ctl "set:edge=$OTHER"; sleep 3
 ok "the other screen edge moves the dock there" '[[ "$(field edge)" == "$OTHER" && "$(dockx)" != "$X0" ]]'
 ctl "set:edge=$EDGE"; sleep 3
 ok "and back" '[[ "$(dockx)" == "$X0" ]]'
+fi
 
+if want "Layouts"; then
 echo "Layouts"
+# Only the scratch window is out, so the layout never holds one of yours.
+ctl set:solo=true; ctl "pick:$TE"; sleep 1.5; ctl set:solo=false
+ctl "tile:$TE=left"; sleep 1.2
 ctl savelayout:VDSmoke; sleep 1
 ok "saving a layout adds a row" 'has "\"VDSmoke\""'
 LAYOUT="$(grep -o 'layout:[A-F0-9-]*' "$DUMP" | tail -1)"
@@ -175,6 +194,7 @@ ok "Right Half moves it right" 'near "$(tex)" "$((AREA_X + HALF))"'
 ctl "pick:$LAYOUT"; sleep 4
 ok "opening the layout puts it back" 'near "$(tex)" "$AREA_X"'
 
+# Uses the layout above.
 echo "Dragging and menus"
 ctl savelayout:VDSmoke2; sleep 1
 dump; SECOND="$(grep -o 'layout:[A-F0-9-]*' "$DUMP" | tail -1)"
@@ -194,8 +214,11 @@ ctl close; sleep 0.4
 ctl "remove:$SECOND"; sleep 0.4
 ctl "remove:$LAYOUT"; sleep 0.5
 ok "removing the layouts removes their rows" '! has "\"VDSmoke"'
+fi
 
+if want "Side by side by dragging"; then
 echo "Side by side by dragging"
+ctl set:solo=true; ctl "pick:$TE"; sleep 1.2; ctl set:solo=false
 echo second > "$WORK/vd-smoke2.txt"
 open -a TextEdit "$WORK/vd-smoke2.txt"
 wins() { dump; grep 'win:[0-9]*  "vd-smoke' "$DUMP" | grep -o 'win:[0-9]*' | tr '\n' ' '; }
@@ -215,86 +238,95 @@ ok "dragging one window onto another puts them side by side" '{ near "$XA" "$ARE
 ctl close; sleep 0.3
 osascript -e 'tell application "TextEdit" to close (every window whose name contains "vd-smoke2") saving no' >/dev/null 2>&1
 for _ in 1 2 3 4 5 6; do sleep 0.5; [[ "$(wins | wc -w)" -lt 2 ]] && break; done
+fi
 
-echo "Solo: coming out together"
+if want "Splits"; then
+echo "Splits"
 CA="app:/System/Applications/Calculator.app"
 vis() { osascript -e "tell application \"System Events\" to get visible of process \"$1\"" 2>/dev/null; }
+geo() { osascript -e "tell application \"System Events\" to tell process \"$1\" to get {position, size} of window 1" 2>/dev/null | tr -d ' '; }
+g() { geo "$1" | cut -d, -f"$2"; }
+split() { dump; grep -o "splits=[^ ]*" "$DUMP" | cut -d= -f2 | tr '|' '\n' | grep "TextEdit"; }
+CARD() { dump; grep -B2 "TextEdit.app" "$DUMP" | grep -o 'split:[A-F0-9-]*' | tail -1; }
 WASROW="app:$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1].rstrip("/")))' "$(osascript -e "POSIX path of (path to application \"$WAS\")" 2>/dev/null)")"
+MID=$(( AREA_X + AREA_W / 2 ))
 ctl set:solo=true
-osascript -e 'tell application "TextEdit" to activate' >/dev/null 2>&1; sleep 1.2
 open -g -a Calculator
 for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; has "$CA" && break; done; sleep 0.5
 osascript -e 'tell application "TextEdit" to activate' >/dev/null 2>&1; sleep 1
-ctl "add:$CA"; sleep 1.5
-soon "⌥-click adds an app to the one in front, as a set" 'has "together=TextEdit+Calculator"'
-ctl "pick:$WASROW"; sleep 2
-soon "picking another app puts both away" '[[ "$(vis TextEdit)" == "false" && "$(vis Calculator)" == "false" ]]'
-ctl "pick:$TE"; sleep 2
-soon "picking one of the set brings both back" '[[ "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]]'
-ctl "menu:$TE"; sleep 0.2
-ok "its menu says so and offers Show Alone" 'has "menu=.*Comes_Out_with_Calculator|Show_Alone"'
-osascript -e 'tell application "System Events" to set visible of process "Calculator" to false' >/dev/null 2>&1
-soon "hiding one yourself takes it out of the set" 'has "together=$"'
-osascript -e 'tell application "System Events" to set visible of process "Calculator" to true' >/dev/null 2>&1; sleep 1
-ctl "pick:$TE"; sleep 2
-ctl set:arrangeSets=true
+osascript -e 'tell application "System Events" to tell process "TextEdit" to set position of window 1 to {420, 260}' -e 'tell application "System Events" to tell process "TextEdit" to set size of window 1 to {700, 520}' >/dev/null 2>&1; sleep 0.5
+BEFORE="$(geo TextEdit)"
+ctl "pick:$TE"; sleep 1.5
 ctl pointer:10,400; sleep 0.8
-ctl "drag:$CA>$TE=into"; sleep 2
-ctl pointer:; sleep 0.3
-soon "dragging an app onto another makes them a set" 'has "together=TextEdit+Calculator"'
-soon "and brings them out" '[[ "$(front)" == "TextEdit" && "$(vis Calculator)" == "true" ]]'
-cax() { osascript -e 'tell application "System Events" to tell process "Calculator" to get item 1 of (get position of window 1)' 2>/dev/null; }
-MID=$(( AREA_X + AREA_W / 2 ))
-soon "side by side: the one dropped on at the left" 'near "$(tex)" "$AREA_X"'
-soon "and the one that joined at the right" '[[ "$(cax)" -ge $(( MID - 3 )) ]]'
-ctl set:arrangeSets=false; ctl set:makeRoom=true
-ctl "tile:$TE=right"; sleep 1.5
-soon "put a window in the right half and the other one makes room on the left" '[[ "$(cax)" -lt "$MID" ]] && near "$(tex)" "$MID"'
-ctl set:makeRoom=false
+ctl "drag:$CA>$TE=into"; sleep 2.5
+ctl pointer:; sleep 0.5
+soon "dragging an app onto another makes a split of the two" '[[ "$(split)" == "TextEdit@0,0,50,100+Calculator@50,0,50,100" ]]'
+S="$(CARD)"
+ok "with a heading and a row for each pane" 'has "$S  \"Split_·_2_panes\"\|$S  \"Split · 2 panes\"" && has "TextEdit.app.*pane=0" && has "Calculator.app.*pane=1"'
+soon "the one dropped on is at the left" 'near "$(g TextEdit 1)" "$AREA_X" && near "$(g TextEdit 3)" "$HALF"'
+soon "and the other at the right, both out" '[[ "$(vis Calculator)" == "true" && "$(g Calculator 1)" -ge $(( MID - 3 )) ]]'
+ok "the card is marked while it's out" 'has "\[front\] *$S"'
+ctl "pick:$TE"; sleep 0.8
+soon "a pane's row brings it by itself" '[[ "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "false" && "$(front)" == "TextEdit" ]]'
+soon "where it was before it joined" '[[ "$(geo TextEdit)" == "$BEFORE" ]]'
+ok "and the card isn't marked then" 'has "\[none\] *$S"'
+osascript -e 'tell application "System Events" to tell process "TextEdit" to set position of window 1 to {500, 300}' >/dev/null 2>&1; sleep 0.4
+ctl "pick:$S"; sleep 0.8
+soon "the heading brings the split back, tiled" '[[ "$(vis Calculator)" == "true" ]] && near "$(g TextEdit 1)" "$AREA_X" && near "$(g TextEdit 3)" "$HALF"'
+ctl "pick:$TE"; sleep 0.8
+soon "a place it was moved to by itself is kept" '[[ "$(g TextEdit 1)" == "500" && "$(g TextEdit 2)" == "300" ]]'
+if [[ "$(defaults read dev.osama.verticaldock v2.back 2>/dev/null)" == "1" ]]; then
+    ctl "pick:$S"; sleep 3
+    ctl "pick:$WASROW"; sleep 0.8
+    soon "something else puts the split away" '[[ "$(vis TextEdit)" == "false" && "$(vis Calculator)" == "false" ]]'
+    ctl back; sleep 0.8
+    soon "Back brings the whole split out again" '[[ "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]] && near "$(g TextEdit 1)" "$AREA_X"'
+    ctl back; sleep 0.8
+    soon "and Back again leaves it" '[[ "$(front)" == "$WAS" ]]'
+fi
+ctl "pick:$S"; sleep 2.5
+ctl set:makeRoom=true
+X=$(( AREA_X + 200 )); Y=$(( AREA_Y + 300 ))
+ctl "snap:down=$X,$Y"; sleep 0.3
+osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to set size of window 1 to {$(( AREA_W * 6 / 10 )), $AREA_H}" >/dev/null 2>&1; sleep 0.3
+ctl snap:up; sleep 1.2
+soon "making one pane wider moves the one beside it" '[[ "$(split)" == "TextEdit@0,0,60,100+Calculator@60,0,40,100" ]] && [[ "$(g Calculator 1)" -ge $(( AREA_X + AREA_W * 6 / 10 - 3 )) ]]'
+ctl "evenout:$S"; sleep 1.2
+ctl "snap:down=$X,$Y"; sleep 0.3
+osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to set position of window 1 to {$(( AREA_X + 700 )), $(( AREA_Y + 40 ))}" >/dev/null 2>&1; sleep 0.3
+ctl "snap:drag=$(( MID + 300 )),$Y"; ctl snap:up; sleep 1.5
+soon "a pane dragged onto another changes places with it" '[[ "$(split)" == "Calculator@0,0,50,100+TextEdit@50,0,50,100" ]] && near "$(g TextEdit 1)" "$MID"'
 ctl "tile:$TE=left"; sleep 1.5
-ok "with making room off, only the window asked for moves" '[[ "$(cax)" -lt "$MID" ]] && near "$(tex)" "$AREA_X"'
+soon "a pane put in a half, and the other makes way" '[[ "$(split)" == "TextEdit@0,0,50,100+Calculator@50,0,50,100" ]] && near "$(g TextEdit 1)" "$AREA_X"'
+ctl set:makeRoom=false
+ctl switch; sleep 0.5
+ok "the switcher starts on what was out before the split" '[[ "$(field selected)" != "$S" && "$(field selected)" != *TextEdit.app && "$(field selected)" != *Calculator.app && "$(field selected)" != "-" ]]'
+ctl switchend; sleep 0.5
+osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+for _ in 1 2 3 4 5 6; do pgrep -xq Calculator || break; sleep 0.5; done; sleep 0.5
+ok "an app that quits keeps its pane" 'has "\[none\] *pane:.*\"Calculator\" pane=1"'
+ctl "pick:$S"; sleep 0.8
+soon "and the heading starts it again, in its tile" '[[ "$(vis Calculator)" == "true" && "$(g Calculator 1)" -ge $(( MID - 3 )) ]]'
+ctl "menu:$S"; sleep 0.2
+ok "the heading's menu" 'has "menu=Bring_Out|Even_Out|Rename…|Ungroup"'
+ctl "ungroup:$S"; sleep 0.8
+soon "ungrouped, each goes back to where it was by itself" '[[ -z "$(split)" && "$(g TextEdit 1)" == "500" && "$(g TextEdit 3)" == "700" ]]'
+ctl "pick:$TE"; sleep 2
+ctl "add:$CA"; sleep 0.8
+soon "⌥-click puts an app beside what's out" '[[ "$(split)" == "TextEdit@0,0,50,100+Calculator@50,0,50,100" && "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]]'
+ctl "takeout:$CA"; sleep 0.8
+soon "taking one out of two ends the split" '[[ -z "$(split)" ]]'
 dump; ok "running apps are above the list, under no heading" '[[ "$(grep -n "header:apps\|header:end" "$DUMP" | head -1 | cut -d: -f1)" -gt "$(grep -n "$TE" "$DUMP" | head -1 | cut -d: -f1)" ]]'
 ctl pointer:10,400; sleep 0.8
 ctl "drag:$CA>$TE=before"; sleep 1
-ctl pointer:; sleep 0.3
-ok "a running app can be dragged above another" '[[ "$(grep -n "$CA" "$DUMP" | head -1 | cut -d: -f1)" -lt "$(grep -n "$TE" "$DUMP" | head -1 | cut -d: -f1)" ]] || { dump; [[ "$(grep -n "$CA" "$DUMP" | head -1 | cut -d: -f1)" -lt "$(grep -n "$TE" "$DUMP" | head -1 | cut -d: -f1)" ]]; }'
-ok "the set shows in the dock: tied when side by side, named when apart" 'has "TextEdit.app  .*\(tie=\|with=+Calculator\)"'
-ctl switch; sleep 0.5
-ok "the switcher lists the set together" '[[ "$(grep -c "tie=" "$DUMP")" -ge 2 ]]'
-ok "and starts past it, on what was out before" '[[ "$(field selected)" == app:* && "$(field selected)" != *TextEdit.app && "$(field selected)" != *Calculator.app ]]'
-ctl switchend; sleep 0.5
-ctl "keepset:/System/Applications/TextEdit.app=VDSet"; sleep 1.5
-ok "a set can be kept in the dock by name" 'has "\"VDSet\""'
-ok "and its row is marked while the set is out" 'has "\[front\] *layout:[A-F0-9-]*  \"VDSet\""'
-SETROW="$(grep -o 'layout:[A-F0-9-]*  "VDSet"' "$DUMP" | head -1 | cut -d' ' -f1)"
-if [[ "$(defaults read dev.osama.verticaldock v2.back 2>/dev/null)" == "1" ]]; then
-    ctl "pick:$WASROW"; sleep 2.5
-    ctl "pick:$TE"; sleep 2.5
-    ctl back; sleep 2
-    soon "Back leaves the set for what was out before" '[[ "$(front)" == "$WAS" ]]'
-else
-    ctl "pick:$WASROW"; sleep 2
+ctl pointer:; sleep 0.5; dump
+ok "a running app can be dragged above another" '[[ "$(grep -n "$CA" "$DUMP" | head -1 | cut -d: -f1)" -lt "$(grep -n "$TE" "$DUMP" | head -1 | cut -d: -f1)" ]]'
+osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+osascript -e 'tell application "TextEdit" to activate' >/dev/null 2>&1
+ctl set:solo=false; sleep 0.5
 fi
-soon "with the set away" '[[ "$(vis TextEdit)" == "false" && "$(vis Calculator)" == "false" ]]'
-X1="$(tex)"
-ctl "pick:$SETROW"; sleep 2.5
-soon "picking the set's row brings it back" '[[ "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]]'
-ok "with its windows where they were left" 'near "$(tex)" "$X1"'
-ctl "menu:$SETROW"; sleep 0.2
-ok "its menu can put the windows back in place" 'has "menu=Open|Put_Windows_Back_in_Place"'
-ctl "pick:$WASROW"; sleep 2
-ctl "add:$SETROW"; sleep 4
-soon "a layout opens even when Solo had hidden its apps" '[[ "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]]'
-ctl "remove:$SETROW"; sleep 0.4
-osascript -e 'quit app "Calculator"' >/dev/null 2>&1
-for _ in 1 2 3 4 5 6; do pgrep -xq Calculator || break; sleep 0.5; done
-ctl "pick:$WASROW"; sleep 2
-ctl set:startSets=true; ctl "pick:$TE"; sleep 2
-soon "with the setting on, a pick starts the set's apps that aren't running" 'pgrep -xq Calculator'
-ctl set:startSets=false
-osascript -e 'quit app "Calculator"' >/dev/null 2>&1
-ctl "apart:/System/Applications/Calculator.app"; ctl set:solo=false; sleep 0.5
 
+if want "Switcher"; then
 echo "Switcher"
 ctl switch; sleep 0.4
 ok "the switcher opens the dock" '[[ "$(field switching)" == "true" && "$(field expanded)" == "true" ]]'
@@ -326,7 +358,9 @@ if [[ "$(field mode)" != "open" ]]; then
     ok "and lands when it leaves" 'has "Calculator.app"'
     osascript -e 'quit app "Calculator"' >/dev/null 2>&1
 fi
+fi
 
+if want "Search"; then
 echo "Search"
 ctl pointer:; sleep 0.5
 ctl search; sleep 0.5
@@ -335,6 +369,7 @@ ctl query:textedi; sleep 0.4
 ok "typing finds the app" "has '$TE'"
 ctl query:; ctl close; sleep 0.6
 ok "closing gives the keyboard back" '[[ "$(field key)" == "false" && "$(front)" == "TextEdit" ]]'
+fi
 
 if [[ "${1:-}" == "--crash" ]]; then
     echo "Crash safety"

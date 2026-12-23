@@ -261,141 +261,190 @@ struct Displays {
     }
 }
 
-struct Sets {
-    func appsBroughtOutTogetherComeBackTogether() {
-        var t = Together()
-        t.join("/A/Mail.app", with: "/A/Zen.app")
-        expect(t.companions(of: "/A/Zen.app") == ["/A/Mail.app"])
-        expect(t.companions(of: "/A/Mail.app") == ["/A/Zen.app"])
-        t.join("/A/Notes.app", with: "/A/Mail.app")
-        expect(Set(t.companions(of: "/A/Zen.app")) == ["/A/Mail.app", "/A/Notes.app"])
+private func run(_ pid: Int32, _ ref: AppRef, hidden: Bool = false, _ windows: [WindowInfo]) -> RunningApp {
+    RunningApp(pid: pid, path: ref.path, name: ref.name, hidden: hidden, windows: windows)
+}
+
+private func same(_ a: [CGRect], _ b: [CGRect]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { Arrange.close($0, $1, within: 0.005) } }
+
+private let wide: CGFloat = 1.78
+
+struct TilingRules {
+    func evenTilesReadLikeTheLittleMaps() {
+        expect(Tiling.even(2, aspect: wide) == [Arrange.left, Arrange.right])
+        expect(Tiling.even(3, aspect: wide) == [Arrange.left, Arrange.topRight, Arrange.bottomRight])
+        expect(Tiling.even(4, aspect: wide) == [Arrange.topLeft, Arrange.bottomLeft, Arrange.topRight, Arrange.bottomRight])
+        // On an upright screen the first cut is across.
+        expect(Tiling.even(2, aspect: 0.6) == [Arrange.top, Arrange.bottom])
+        for n in 1...Splits.most {
+            let area = Tiling.even(n, aspect: wide).reduce(0) { $0 + $1.width * $1.height }
+            expect(abs(area - 1) < 0.001)
+        }
     }
 
-    func anAppIsInOneSetAndASetNeedsTwo() {
-        var t = Together([["/A/Zen.app", "/A/Mail.app"], ["/A/Notes.app", "/A/Music.app"]])
-        t.join("/A/Mail.app", with: "/A/Notes.app")
-        expect(t.companions(of: "/A/Zen.app").isEmpty) // left alone, its set is gone
-        expect(Set(t.companions(of: "/A/Mail.app")) == ["/A/Notes.app", "/A/Music.app"])
-        t.leave("/A/Mail.app")
-        t.leave("/A/Music.app")
-        expect(t.sets.isEmpty)
-        t.join("/A/Zen.app", with: "/A/Zen.app")
-        expect(t.sets.isEmpty)
-        expect(Together([["/A/Zen.app"], []]).sets.isEmpty)
+    func theOnesBesideAClosedPaneTakeItsRoom() {
+        // The right column's bottom goes: its top grows. The left goes: the column does.
+        let three = [Arrange.left, Arrange.topRight, Arrange.bottomRight]
+        expect(same(Tiling.closing(2, in: three), [Arrange.left, Arrange.right]))
+        // Which would be two flat strips, so they're stood side by side.
+        expect(same(Tiling.closing(0, in: three), [Arrange.left, Arrange.right]))
+        expect(same(Tiling.closing(0, in: three, aspect: 1), [Arrange.top, Arrange.bottom]))
+        expect(same(Tiling.closing(0, in: [Arrange.left, Arrange.right]), [Arrange.full]))
     }
 
-    func anAppApartFromItsSetSaysWhoItComesWith() {
-        let sets = [["/A/Zen.app", "/A/Mail.app"]]
-        let rows = Compose.rows(entries: [Entry(app: AppRef(path: "/A/Zen.app"))], state: SystemState(),
-                                options: ComposeOptions(sets: sets))
-        let zen = rows.first { $0.id == "app:/A/Zen.app" }
-        expect(zen?.detail == "+ Mail")
-        expect(zen?.tie == nil)
-        // Pinned apart, with something between them: each says so, neither is tied.
-        let apart = Compose.rows(entries: [Entry(app: AppRef(path: "/A/Zen.app")), Entry(app: AppRef(path: "/A/Notes.app")),
-                                           Entry(app: AppRef(path: "/A/Mail.app"))],
-                                 state: SystemState(), options: ComposeOptions(sets: sets))
-        expect(apart.filter { $0.tie != nil }.isEmpty)
-        expect(apart.first { $0.id == "app:/A/Mail.app" }?.detail == "+ Zen")
-        expect(apart.first { $0.id == "app:/A/Notes.app" }?.detail == nil)
+    func resizingOnePaneMovesTheOnesInLine() {
+        let three = [Arrange.left, Arrange.topRight, Arrange.bottomRight]
+        let wider = CGRect(x: 0, y: 0, width: 0.6, height: 1)
+        let out = Tiling.resizing(0, to: wider, in: three)
+        expect(out.map { same($0, [wider, CGRect(x: 0.6, y: 0, width: 0.4, height: 0.5), CGRect(x: 0.6, y: 0.5, width: 0.4, height: 0.5)]) } == true)
+        // Never down to nothing.
+        expect(Tiling.resizing(0, to: CGRect(x: 0, y: 0, width: 0.95, height: 1), in: three) == nil)
     }
 
-    func appsOfASetNextToEachOtherAreTied() {
-        let zen = AppRef(path: "/A/Zen.app"), mail = AppRef(path: "/A/Mail.app"), notes = AppRef(path: "/A/Notes.app")
-        let state = SystemState(apps: [RunningApp(pid: 1, path: zen.path, name: "Zen", windows: [
-            WindowInfo(id: 10, pid: 1, title: "a", minimized: false), WindowInfo(id: 11, pid: 1, title: "b", minimized: false)])])
-        let rows = Compose.rows(entries: [Entry(app: zen), Entry(app: mail), Entry(app: notes)],
-                                state: SystemState(apps: state.apps + [RunningApp(pid: 2, path: mail.path, name: "Mail")]),
-                                options: ComposeOptions(sets: [[zen.path, mail.path]]))
-        // Zen, its two windows and Mail are one tie; the whole set is there, so nothing more is said.
-        expect(rows.filter { $0.tie == 0 }.map(\.id) == ["app:/A/Zen.app", "win:10", "win:11", "app:/A/Mail.app"])
-        expect(rows.allSatisfy { $0.detail == nil })
-        // A set of three with one elsewhere: the two are tied and still say there's more.
-        let three = Compose.rows(entries: [Entry(app: zen), Entry(app: mail)], state: SystemState(),
-                                 options: ComposeOptions(sets: [[zen.path, mail.path, "/A/Far.app"]]))
-        expect(three.first?.tie == 0 && three.first?.detail == "+2")
+    func theOthersTakeWhatIsLeft() {
+        expect(Tiling.around(Arrange.left, others: 1, aspect: wide) == [Arrange.right])
+        expect(Tiling.around(Arrange.left, others: 2, aspect: wide) == [Arrange.topRight, Arrange.bottomRight])
+        expect(same(Tiling.around(Arrange.rightThird, others: 1, aspect: wide), [Arrange.leftTwoThirds]))
+        expect(Tiling.around(Arrange.bottom, others: 2, aspect: wide) == [Arrange.topLeft, Arrange.topRight])
+        // A corner leaves the other half and the quarter by it.
+        expect(Tiling.around(Arrange.topLeft, others: 1, aspect: wide) == [Arrange.right])
+        expect(Tiling.around(Arrange.topLeft, others: 2, aspect: wide) == [Arrange.right, Arrange.bottomLeft])
+        expect(Tiling.around(Arrange.full, others: 1, aspect: wide).isEmpty)
+        expect(Tiling.around(Arrange.centre, others: 2, aspect: wide).isEmpty)
+        // Nobody crosses over who doesn't have to.
+        expect(Tiling.match([Arrange.right, Arrange.left], [Arrange.left, Arrange.right]) == [1, 0])
     }
 
-    func openAppsOfASetAreListedTogether() {
-        let apps = ["Zen", "Notes", "Mail"].enumerated().map { RunningApp(pid: Int32($0.offset + 1), path: "/A/\($0.element).app", name: $0.element) }
-        let rows = Compose.rows(entries: [], state: SystemState(apps: apps), options: ComposeOptions(sets: [["/A/Zen.app", "/A/Mail.app"]]))
-        let ids = rows.compactMap { row -> String? in if case .app = row.kind { return row.id } else { return nil } }
-        expect(ids == ["app:/A/Zen.app", "app:/A/Mail.app", "app:/A/Notes.app"])
-        expect(rows.filter { $0.tie == 0 }.count == 2)
+    func aPlaceReadsBackTheSameWithAGap() {
+        let area = CGRect(x: 54, y: 30, width: 2506, height: 1410)
+        for box in [Arrange.left, Arrange.right, Arrange.topRight, Arrange.leftThird] {
+            for gap in [CGFloat(0), 8, 16] {
+                expect(Arrange.close(Arrange.box(of: Arrange.frame(of: box, in: area, gap: gap), in: area, gap: gap), box, within: 0.002))
+            }
+        }
+    }
+}
+
+struct SplitRules {
+    func joiningDividesThePaneItIsPutBeside() {
+        var s = Splits()
+        let a = Pane(app: zen, window: 1, alone: CGRect(x: 5, y: 5, width: 700, height: 500)), b = Pane(app: mail, window: 2), c = Pane(app: notes, window: 3), d = Pane(app: term, window: 4)
+        let id = s.make(a, b)
+        expect(s[id]?.panes.map(\.box) == [Arrange.left, Arrange.right])
+        expect(s.join(c, to: id, aspect: wide))
+        expect(s[id]?.panes.map(\.box) == [Arrange.left, Arrange.topRight, Arrange.bottomRight])
+        expect(s.join(d, to: id, beside: a.id, aspect: wide))
+        expect(s.pane(a.id)?.box == Arrange.topLeft && s.pane(d.id)?.box == Arrange.bottomLeft)
+        // Where it was by itself is kept through all of it.
+        expect(s.pane(a.id)?.alone == a.alone)
+        s.swap(a.id, c.id)
+        expect(s.pane(a.id)?.box == Arrange.bottomRight && s.pane(c.id)?.box == Arrange.topLeft)
     }
 
-    func theSwitcherStepsFromSetToSet() {
-        let apps = ["Zen", "Notes", "Mail"].enumerated().map { RunningApp(pid: Int32($0.offset + 1), path: "/A/\($0.element).app", name: $0.element) }
-        let state = SystemState(apps: apps, frontPid: 1)
-        let sets = [["/A/Zen.app", "/A/Mail.app"]]
-        // Zen is in front, Notes was before it, Mail is out with Zen.
-        let rows = Compose.switcher(state: state, recent: [1, 2, 3], sets: sets)
-        expect(rows.map(\.title) == ["Zen", "Mail", "Notes"])
-        expect(Compose.switchStart(rows) == 2)
-        expect(Compose.switchStart(rows, backward: true) == 2)
-        // Without sets it starts on the app before, as ever.
+    func aWindowIsInOneSplitAndASplitNeedsTwo() {
+        var s = Splits()
+        let a = Pane(app: zen, window: 1), b = Pane(app: mail, window: 2), c = Pane(app: notes, window: 3)
+        let first = s.make(a, b)
+        let second = s.make(c, a)
+        expect(s[first] == nil && s[second] != nil && s.all.count == 1)
+        s.leave(a.id)
+        expect(s.all.isEmpty)
+        // Six is as many as fit.
+        let id = s.make(a, b)
+        for n in 3...6 { expect(s.join(Pane(app: notes, window: UInt32(n)), to: id, aspect: wide)) }
+        expect(!s.join(Pane(app: term, window: 9), to: id, aspect: wide))
+    }
+
+    func panesFindTheirWindowsAgain() {
+        var s = Splits()
+        let a = Pane(app: zen, window: 1, title: "Docs"), b = Pane(app: mail, window: 2)
+        let id = s.make(a, b)
+        // Zen quits: its pane waits for it.
+        s.bind(SystemState(apps: [run(2, mail, [win(2, 2, "Inbox")])]), existing: [2])
+        expect(s.pane(a.id)?.window == nil && s[id]?.panes.count == 2)
+        // Back with two windows: the one with its title is the one.
+        s.bind(SystemState(apps: [run(5, zen, [win(7, 5, "News"), win(8, 5, "Docs")]), run(2, mail, [win(2, 2, "Inbox")])]), existing: [2, 7, 8])
+        expect(s.pane(a.id)?.window == 8)
+        // That one is closed: the other isn't taken in its place.
+        s.bind(SystemState(apps: [run(5, zen, [win(7, 5, "News")]), run(2, mail, [win(2, 2, "Inbox")])]), existing: [2, 7])
+        expect(s.pane(a.id)?.window == nil)
+        // A window that's only on another desktop still exists.
+        s.bind(SystemState(apps: [run(5, zen, [win(7, 5, "News")]), run(2, mail, [])]), existing: [2, 7])
+        expect(s.pane(b.id)?.window == 2)
+    }
+
+    func aSplitIsACardOfItsPanes() {
+        var s = Splits()
+        let a = Pane(app: zen, window: 10), b = Pane(app: mail, window: 20)
+        let id = s.make(a, b)
+        let state = SystemState(apps: [run(1, notes, [win(30, 1, "N")]), run(2, zen, [win(10, 2, "Docs"), win(11, 2, "News")]), run(3, mail, [win(20, 3, "Inbox")])],
+                                frontPid: 2, frontWindow: 10)
+        let rows = Compose.rows(entries: [], state: state, options: ComposeOptions(splits: s.all, out: id))
+        // Zen has another window, so it has a row of its own for that one; Mail is only on the card.
+        expect(Array(ids(rows).prefix(5)) == ["app:\(notes.path)", "split:\(id)", "win:10", "app:\(mail.path)", "app:\(zen.path)"])
+        expect(rows[1].title == "Split · 2 panes" && rows[1].mark == .front)
+        expect(rows[2].pane?.index == 0 && rows[3].pane?.index == 1 && rows[2].card == id)
+        expect(rows[3].detail == "Inbox")
+        expect(rows[4].soleWindow?.id == 11 && rows[4].pane == nil && rows[4].mark == .running)
+        // Out by itself, the pane is marked and the card isn't.
+        let alone = Compose.rows(entries: [], state: state, options: ComposeOptions(splits: s.all))
+        expect(alone[1].mark == .none && alone[2].mark == .front)
+    }
+
+    func aSplitWithNothingRunningIsOneRowToStartItBy() {
+        var s = Splits()
+        let id = s.make(Pane(app: zen), Pane(app: mail, window: 20))
+        let rows = Compose.rows(entries: [.app(zen)], state: SystemState(), options: ComposeOptions(splits: s.all))
+        expect(Array(ids(rows).prefix(2)) == ["split:\(id)", "app:\(zen.path)"])
+        expect(rows[0].title == "Zen + Mail" && rows[0].card == nil)
+        // One of them running: a card, the other waiting on it.
+        let one = Compose.rows(entries: [.app(zen)], state: SystemState(apps: [run(3, mail, [win(20, 3, "In")])]), options: ComposeOptions(splits: s.all))
+        expect(one[0].card == id && one[1].mark == .none && one[2].id == "app:\(mail.path)")
+        expect(Set(ids(one)).count == one.count)
+    }
+
+    func anOpenedLayoutIsItsSplit() {
+        let e = Entry.layout("Work", SavedLayout(slots: [.init(app: zen, box: Arrange.left), .init(app: mail, box: Arrange.right)]))
+        let split = Split(id: e.id, name: "Work", panes: [Pane(app: zen, box: Arrange.left), Pane(app: mail, box: Arrange.right)])
+        let state = SystemState(apps: [run(1, zen, [win(1, 1, "A")])])
+        expect(ids(Compose.rows(entries: [e], state: state)).contains("layout:\(e.id)"))
+        let rows = Compose.rows(entries: [e], state: state, options: ComposeOptions(splits: [split]))
+        expect(rows[0].title == "Work" && !ids(rows).contains("layout:\(e.id)"))
+    }
+
+    func theSwitcherStepsFromSplitToSplit() {
+        var s = Splits()
+        let id = s.make(Pane(app: zen, window: 1), Pane(app: mail, window: 3))
+        let state = SystemState(apps: [run(1, zen, [win(1, 1, "A")]), run(2, notes, [win(2, 2, "B")]), run(3, mail, [win(3, 3, "C")])], frontPid: 1, frontWindow: 1)
+        let rows = Compose.switcher(state: state, recent: [1, 2, 3], splits: s.all, out: id)
+        expect(ids(rows) == ["split:\(id)", "app:\(zen.path)", "app:\(mail.path)", "app:\(notes.path)"])
+        expect(Compose.stops(rows) == [0, 3])
+        expect(Compose.switchStart(rows) == 3)
         let plain = Compose.switcher(state: state, recent: [1, 2, 3])
-        expect(plain.map(\.title) == ["Zen", "Notes", "Mail"])
-        expect(Compose.switchStart(plain) == 1)
-        // When everything running is the one set, it steps inside it.
-        let only = Compose.switcher(state: SystemState(apps: [apps[0], apps[2]], frontPid: 1), recent: [1, 3], sets: sets)
-        expect(Compose.switchStart(only) == 1)
+        expect(plain.map(\.title) == ["Zen", "Notes", "Mail"] && Compose.switchStart(plain) == 1)
         expect(Compose.switchStart([]) == nil)
     }
-}
 
-struct MakingRoom {
-    func theOtherWindowTakesWhatIsLeft() {
-        expect(Arrange.rest(of: Arrange.left, others: 1) == [Arrange.right])
-        expect(Arrange.rest(of: Arrange.rightThird, others: 1) == [Arrange.leftTwoThirds])
-        expect(Arrange.rest(of: Arrange.top, others: 1) == [Arrange.bottom])
-    }
-
-    func twoShareItAndMoreAreLeftAlone() {
-        expect(Arrange.rest(of: Arrange.left, others: 2) == [Arrange.topRight, Arrange.bottomRight])
-        expect(Arrange.rest(of: Arrange.bottom, others: 2) == [Arrange.topLeft, Arrange.topRight])
-        expect(Arrange.rest(of: Arrange.left, others: 3).isEmpty)
-        expect(Arrange.rest(of: Arrange.left, others: 0).isEmpty)
-    }
-
-    func placesThatLeaveNoStripMoveNobody() {
-        for box in [Arrange.full, Arrange.topLeft, Arrange.middleThird, Arrange.centre] {
-            expect(Arrange.rest(of: box, others: 1).isEmpty)
-        }
-    }
-}
-
-struct SetsAndBack {
-    func backSkipsTheAppsOutTogetherWithThisOne() {
+    func backTellsASplitFromOneOfItsWindows() {
         var t = Trail()
-        let zen = Trail.Stop(pid: 1, window: 10), mail = Trail.Stop(pid: 2, window: 20), notes = Trail.Stop(pid: 3, window: 30)
-        t.note(notes, at: 0); t.note(zen, at: 2); t.note(mail, at: 4)
-        // Zen and Mail are out together: from Mail, Back is Notes, not Zen.
-        expect(t.target == zen)
-        expect(t.target(skipping: { $0.pid == 1 }) == notes)
-        expect(t.back(at: 6, skipping: { $0.pid == 1 }) == notes)
-        // And back again returns to the set, at the app you left it on.
-        expect(t.back(at: 8) == mail)
+        let split = UUID()
+        let together = Trail.Stop(pid: 1, window: 10, split: split), alone = Trail.Stop(pid: 1, window: 10), mate = Trail.Stop(pid: 2, window: 20, split: split)
+        let other = Trail.Stop(pid: 3, window: 30)
+        t.note(other, at: 0); t.note(together, at: 2); t.note(mate, at: 4)
+        // From one pane of the split, Back leaves it.
+        expect(t.back(at: 6, skipping: { $0.split == split }) == other)
+        expect(t.back(at: 8) == mate)
+        t.note(alone, at: 10)
+        expect(t.target == mate)
     }
 
-    func aLayoutIsInFrontWhileItsAppsAreWhatsOut() {
-        let zenRef = AppRef(path: "/A/Zen.app"), mailRef = AppRef(path: "/A/Mail.app")
-        let layout = SavedLayout(slots: [.init(app: zenRef, box: Arrange.left), .init(app: mailRef, box: Arrange.right)])
-        let entries = [Entry.layout("Writing", layout)]
-        func mark(_ state: SystemState, solo: Bool = true) -> Mark? {
-            Compose.rows(entries: entries, state: state, options: ComposeOptions(solo: solo)).first { if case .layout = $0.kind { return true } else { return false } }?.mark
-        }
-        let w = { (id: UInt32, pid: Int32) in WindowInfo(id: id, pid: pid, title: "w", minimized: false) }
-        let both = SystemState(apps: [RunningApp(pid: 1, path: "/A/Zen.app", name: "Zen", windows: [w(10, 1)]),
-                                      RunningApp(pid: 2, path: "/A/Mail.app", name: "Mail", windows: [w(20, 2)])], frontPid: 1, frontWindow: 10)
-        expect(mark(both) == .front)
-        expect(mark(both, solo: false) == Mark.none)
-        var oneHidden = both
-        oneHidden.apps[1].hidden = true
-        expect(mark(oneHidden) == Mark.none)
-        var elsewhere = both
-        elsewhere.frontPid = 9
-        expect(mark(elsewhere) == Mark.none)
+    func splitsSurviveARoundTrip() throws {
+        var s = Splits()
+        _ = s.make(Pane(app: zen, window: 1, title: "A", alone: CGRect(x: 1, y: 2, width: 3, height: 4)), Pane(app: mail))
+        let back = Splits(try JSONDecoder().decode([Split].self, from: JSONEncoder().encode(s.all)))
+        expect(back == s)
+        s.update(pane: s.all[0].panes[0].id) { $0.title = "B" }
+        expect(back != s && back.sameBut(titlesOf: s))
     }
 }
 
@@ -597,28 +646,34 @@ func runAll() {
     try! Editing().theFileSurvivesARoundTripAndMissingFields()
     current = "Displays.aWindowBelongsToTheDisplayItOverlapsMost"
     Displays().aWindowBelongsToTheDisplayItOverlapsMost()
-    current = "Sets.appsBroughtOutTogetherComeBackTogether"
-    Sets().appsBroughtOutTogetherComeBackTogether()
-    current = "Sets.anAppIsInOneSetAndASetNeedsTwo"
-    Sets().anAppIsInOneSetAndASetNeedsTwo()
-    current = "Sets.anAppApartFromItsSetSaysWhoItComesWith"
-    Sets().anAppApartFromItsSetSaysWhoItComesWith()
-    current = "Sets.appsOfASetNextToEachOtherAreTied"
-    Sets().appsOfASetNextToEachOtherAreTied()
-    current = "Sets.openAppsOfASetAreListedTogether"
-    Sets().openAppsOfASetAreListedTogether()
-    current = "Sets.theSwitcherStepsFromSetToSet"
-    Sets().theSwitcherStepsFromSetToSet()
-    current = "MakingRoom.theOtherWindowTakesWhatIsLeft"
-    MakingRoom().theOtherWindowTakesWhatIsLeft()
-    current = "MakingRoom.twoShareItAndMoreAreLeftAlone"
-    MakingRoom().twoShareItAndMoreAreLeftAlone()
-    current = "MakingRoom.placesThatLeaveNoStripMoveNobody"
-    MakingRoom().placesThatLeaveNoStripMoveNobody()
-    current = "SetsAndBack.backSkipsTheAppsOutTogetherWithThisOne"
-    SetsAndBack().backSkipsTheAppsOutTogetherWithThisOne()
-    current = "SetsAndBack.aLayoutIsInFrontWhileItsAppsAreWhatsOut"
-    SetsAndBack().aLayoutIsInFrontWhileItsAppsAreWhatsOut()
+    current = "TilingRules.evenTilesReadLikeTheLittleMaps"
+    TilingRules().evenTilesReadLikeTheLittleMaps()
+    current = "TilingRules.theOnesBesideAClosedPaneTakeItsRoom"
+    TilingRules().theOnesBesideAClosedPaneTakeItsRoom()
+    current = "TilingRules.resizingOnePaneMovesTheOnesInLine"
+    TilingRules().resizingOnePaneMovesTheOnesInLine()
+    current = "TilingRules.theOthersTakeWhatIsLeft"
+    TilingRules().theOthersTakeWhatIsLeft()
+    current = "TilingRules.aPlaceReadsBackTheSameWithAGap"
+    TilingRules().aPlaceReadsBackTheSameWithAGap()
+    current = "SplitRules.joiningDividesThePaneItIsPutBeside"
+    SplitRules().joiningDividesThePaneItIsPutBeside()
+    current = "SplitRules.aWindowIsInOneSplitAndASplitNeedsTwo"
+    SplitRules().aWindowIsInOneSplitAndASplitNeedsTwo()
+    current = "SplitRules.panesFindTheirWindowsAgain"
+    SplitRules().panesFindTheirWindowsAgain()
+    current = "SplitRules.aSplitIsACardOfItsPanes"
+    SplitRules().aSplitIsACardOfItsPanes()
+    current = "SplitRules.aSplitWithNothingRunningIsOneRowToStartItBy"
+    SplitRules().aSplitWithNothingRunningIsOneRowToStartItBy()
+    current = "SplitRules.anOpenedLayoutIsItsSplit"
+    SplitRules().anOpenedLayoutIsItsSplit()
+    current = "SplitRules.theSwitcherStepsFromSplitToSplit"
+    SplitRules().theSwitcherStepsFromSplitToSplit()
+    current = "SplitRules.backTellsASplitFromOneOfItsWindows"
+    SplitRules().backTellsASplitFromOneOfItsWindows()
+    current = "SplitRules.splitsSurviveARoundTrip"
+    try! SplitRules().splitsSurviveARoundTrip()
     current = "Searching.matchesRankPrefixWordInitialsThenInside"
     Searching().matchesRankPrefixWordInitialsThenInside()
     current = "Searching.appsComeFirstRunningOnesAheadThenWindowsByTitle"

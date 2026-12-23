@@ -63,7 +63,6 @@ private struct SettingsView: View {
                 LabeledContent("New window of an app", value: "⌘-click")
                 LabeledContent("Close a window", value: "Middle-click")
                 LabeledContent("Force quit", value: "Right-click, then hold ⌥")
-                LabeledContent("Two windows side by side", value: "Drag one onto the other")
                 LabeledContent("Arrange windows", value: "Right-click a window or the dock")
             }
             }
@@ -78,18 +77,15 @@ private struct SettingsView: View {
                 }
                 Toggle(isOn: $settings.solo) {
                     Text("Solo")
-                    Text("Picking something hides every other app. ⌥-click an app, or drag it onto another, and the two are a set: they come back together.")
+                    Text("Picking something hides every other app, so what you pick is what's on screen. ⌥-click to put an app beside what's out, as a split.")
                 }
-                Toggle(isOn: $settings.arrangeSets) {
-                    Text("Put a new set side by side")
-                    Text("When a second app joins, the two are placed left and right. After that they come back where you leave them.")
-                }
-                .disabled(!settings.solo)
-                Toggle(isOn: $settings.startSets) {
-                    Text("Start a set's apps that aren't running")
-                    Text("Picking one app of a set also opens the others.")
-                }
-                .disabled(!settings.solo)
+            }
+            Section("Splits") {
+                LabeledContent("Make one", value: "Drag a row onto another")
+                LabeledContent("Bring it out", value: "Click its heading")
+                LabeledContent("One window by itself", value: "Click its row")
+                LabeledContent("Swap two panes", value: "Drag one onto the other")
+                LabeledContent("Take one out", value: "Drag it off the card")
             }
             Section("Arranging") {
                 Toggle(isOn: $settings.snap) {
@@ -98,7 +94,7 @@ private struct SettingsView: View {
                 }
                 Toggle(isOn: $settings.makeRoom) {
                     Text("Other windows make room")
-                    Text("Put a window in a half or a third and the other window on screen takes the rest; two share it. More than two are left alone. Hold ⌥ while dragging to move only that window.")
+                    Text("Put a window in a half or a third and the other window on screen takes the rest; two share it. In a split all of them do, and resizing one resizes the ones beside it. Hold ⌥ to move only that window.")
                 }
                 Toggle(isOn: $settings.arrangeKeys) {
                     Text("Keys for the window in front")

@@ -10,14 +10,16 @@ APP="$PWD/dist/VerticalDock.app"
 # Signing. macOS ties the Accessibility permission to who signed the app. With
 # the same identity every build, you allow it once. Unsigned ("ad-hoc"), every
 # build is a stranger and macOS asks again.
-# Order: $VERTICALDOCK_SIGNING_IDENTITY, an Apple Development certificate, the
-# local self-signed "PicPocket Local Signing" certificate, then ad-hoc.
+# Order: $VERTICALDOCK_SIGNING_IDENTITY; whoever signed the copy that's
+# installed, since that's who you allowed; an Apple Development certificate;
+# the local self-signed one; then ad-hoc.
 IDENTITY="${VERTICALDOCK_SIGNING_IDENTITY:-}"
+HAVE="$(security find-identity -v -p codesigning | sed -n 's/.*"\(.*\)"/\1/p')"
 if [[ -z "$IDENTITY" ]]; then
-    IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development:.*\)"/\1/p' | head -1)"
-fi
-if [[ -z "$IDENTITY" ]] && security find-identity -v -p codesigning | grep -q "PicPocket Local Signing"; then
-    IDENTITY="PicPocket Local Signing"
+    BEFORE="$(codesign -dvv /Applications/VerticalDock.app 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+    for name in "$BEFORE" "$(grep '^Apple Development:' <<< "$HAVE" | head -1)" "PicPocket Local Signing"; do
+        if [[ -n "$name" ]] && grep -qxF "$name" <<< "$HAVE"; then IDENTITY="$name"; break; fi
+    done
 fi
 IDENTITY="${IDENTITY:--}"
 

@@ -36,7 +36,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Store.shared.load()
         Scanner.shared.onState = { Store.shared.update($0) }
         Scanner.shared.onActivate = { Store.shared.appActivated($0) }
-        Scanner.shared.onHide = { Store.shared.appHidden($0) }
         DockController.shared.start()
         Scanner.shared.start()
         AppIndex.shared.refresh()

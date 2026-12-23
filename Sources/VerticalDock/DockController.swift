@@ -317,18 +317,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func scrollToRow(_ i: Int) {
-        // Rows are laid out top down in a flipped view, so their frames can be asked for directly.
-        let m = settings.metrics
-        var y: CGFloat = 6
-        for (j, row) in store.shown.enumerated() where j < i {
-            switch row.kind {
-            case .window: y += m.windowRow
-            case .divider: y += 13
-            case .header(let t): y += t.isEmpty ? 13 : 24
-            default: y += m.row
-            }
-        }
-        list.scrollToVisible(NSRect(x: 0, y: y - 4, width: 10, height: m.row + 8))
+        list.scrollTo(row: i)
     }
 
     // MARK: Opening and closing
@@ -582,7 +571,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 }
                 break
             }
-            add(pid == nil ? "Open" : "Show") { [store] in if let row { store.pick(row, Store.Modifiers(option: true)) } }
+            add(pid == nil ? "Open" : (row?.pane == nil ? "Show" : "Show by Itself")) { [store] in if let row { store.pick(row, Store.Modifiers(showOnly: true)) } }
+            addSplitting(row, to: menu)
             if let pid {
                 add("New Window") { [store] in if let row { store.pick(row, Store.Modifiers(command: true)) } }
                 add("Hide") { [store] in store.hide(pid: pid) }
@@ -592,20 +582,6 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 force.keyEquivalentModifierMask = .option
                 force.isAlternate = true
                 menu.addItem(force)
-                let with = store.companions(of: ref.path)
-                if !with.isEmpty {
-                    menu.addItem(.separator())
-                    let names = with.map { AppRef(path: $0).name }.joined(separator: ", ")
-                    let header = NSMenuItem(title: "Comes Out with \(names)", action: nil, keyEquivalent: "")
-                    header.isEnabled = false
-                    menu.addItem(header)
-                    add("Show Alone") { [store] in if let row { store.showAlone(row) } }
-                    add("Keep Set in Dock…") { [weak self] in
-                        guard let self else { return }
-                        let suggested = ([ref.name] + with.map { AppRef(path: $0).name }).joined(separator: " + ")
-                        if let name = self.ask("Set name", suggested) { self.store.keepSet(of: ref.path, named: name) }
-                    }
-                }
             }
             menu.addItem(.separator())
             if let entry {
@@ -622,7 +598,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 addArranging(sole, to: menu)
             }
         case .window(let w, _):
-            add("Show") { [store] in if let row { store.pick(row, Store.Modifiers(option: true)) } }
+            add(row?.pane == nil ? "Show" : "Show by Itself") { [store] in if let row { store.pick(row, Store.Modifiers(showOnly: true)) } }
+            addSplitting(row, to: menu)
             add("Minimize") { [store] in store.minimize(w) }
             add("Close") { [store] in store.close(w) }
             menu.addItem(.separator())
@@ -630,12 +607,19 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .layout(let id, let name, _):
             anchor = id
             add("Open") { [store] in if let row { store.pick(row) } }
-            if settings.solo { add("Put Windows Back in Place") { [store] in store.arrange(layout: id) } }
             add("Update to the Windows Out Now") { [store] in store.updateLayout(id) }
             add("Rename…") { [weak self] in
                 if let new = self?.ask("Layout name", name) { self?.store.rename(id, to: new) }
             }
             add("Remove Layout") { [store] in store.remove(id) }
+        case .split(let id, _, _):
+            add("Bring Out") { [store] in store.bringOut(split: id) }
+            add("Even Out") { [store] in store.evenOut(id) }
+            add("Rename…") { [weak self] in
+                guard let self else { return }
+                if let new = self.ask("Split name", self.store.splits[id]?.contents ?? "") { self.store.rename(split: id, to: new) }
+            }
+            add("Ungroup") { [store] in store.ungroup(id) }
         case .folder(let id, let name, _, _):
             anchor = id
             add("Rename…") { [weak self] in
@@ -674,6 +658,17 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         menu.addItem(solo)
         add("Settings…") { SettingsWindow.show() }
         return menu
+    }
+
+    /// Into the split that's out (as ⌥-click), or out of its own.
+    private func addSplitting(_ row: Row?, to menu: NSMenu) {
+        guard let row else { return }
+        if let place = row.pane {
+            menu.addItem(ActionItem("Bring Out the Split") { [store] in store.bringOut(split: place.split, focus: place.pane) })
+            menu.addItem(ActionItem("Take Out of Split") { [store] in store.takeOut(place.pane) })
+        } else if settings.solo, row.mark != .front {
+            menu.addItem(ActionItem("Add Beside What's Out") { [store] in store.pick(row, Store.Modifiers(option: true)) })
+        }
     }
 
     /// Left Half, Right Half, Fill, and Side by Side with another window.
@@ -730,12 +725,15 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                    "access=\(AX.trusted) dockChanged=\(SystemDock.shared.isChanged) holdsSpace=\(SystemDock.shared.holdsSpace)",
                    "query=\"\(store.query)\" selection=\(store.selection.map(String.init) ?? "-") apps=\(store.state.apps.count) front=\(store.state.frontPid ?? 0)/\(store.state.frontWindow ?? 0)"]
         out.append("snap=\(Snapper.shared.describe) gap=\(settings.gap.rawValue) width=\(Int(settings.metrics.fullWidth)) row=\(Int(settings.metrics.row)) translucent=\(settings.translucent) edge=\(settings.edge.rawValue)")
-        out.append("together=\(store.together.sets.map { $0.map { AppRef(path: $0).name.replacingOccurrences(of: " ", with: "_") }.joined(separator: "+") }.joined(separator: ","))")
+let tiles = store.splits.all.map { split in
+            split.inOrder.map { p in "\(p.app.name.replacingOccurrences(of: " ", with: "_"))@\(Int((p.box.minX * 100).rounded())),\(Int((p.box.minY * 100).rounded())),\(Int((p.box.width * 100).rounded())),\(Int((p.box.height * 100).rounded()))" }.joined(separator: "+")
+        }
+        out.append("splits=\(tiles.joined(separator: "|")) out=\(store.splitOut?.uuidString ?? "-")")
         out.append("selected=\(store.selection.flatMap { $0 < store.shown.count ? store.shown[$0].id : nil } ?? "-")")
         if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
             let hint = store.hints[row.id].map { String($0) } ?? " "
-            out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")\(row.tie.map { " tie=\($0)" } ?? "")\(row.detail.map { " with=\($0.replacingOccurrences(of: " ", with: ""))" } ?? "")")
+            out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")\(row.pane.map { " pane=\($0.index)" } ?? "")")
         }
         return out.joined(separator: "\n")
     }
@@ -752,11 +750,9 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }), case .window(let w, _) = row.kind {
                 if parts[0] == "minimize" { store.minimize(w) } else { store.close(w) }
             }
-        case "keepset": // keepset:<app path>=<name>
-            let kv = (parts.count > 1 ? parts[1] : "").components(separatedBy: "=")
-            if kv.count == 2 { store.keepSet(of: kv[0], named: kv[1]) }
-        case "apart": if parts.count > 1 { store.leaveSet(parts[1]) } // apart:<app path> — no longer in a set
-        case "alone": if parts.count > 1, let row = store.shown.first(where: { $0.id == parts[1] }) { store.showAlone(row) }
+        case "takeout": if parts.count > 1, let place = store.rows.first(where: { $0.id == parts[1] })?.pane { store.takeOut(place.pane) }
+        case "ungroup": if parts.count > 1, let id = UUID(uuidString: String(parts[1].dropFirst(6))) { store.ungroup(id) }
+        case "evenout": if parts.count > 1, let id = UUID(uuidString: String(parts[1].dropFirst(6))) { store.evenOut(id) }
         case "back": store.goBack()
         case "say": say(parts.count > 1 ? parts[1] : "Hello")
         case "savelayout": store.saveLayout(named: parts.count > 1 ? parts[1] : "Layout")
@@ -807,10 +803,13 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             let kv = (parts.count > 1 ? parts[1] : "").components(separatedBy: "=")
             let xy = (kv.count > 1 ? kv[1] : "").split(separator: ",").compactMap { Double($0) }
             let p = xy.count == 2 ? CGPoint(x: xy[0], y: xy[1]) : .zero
+            if xy.count == 2 { Snapper.pointerForChecks = p }
             switch kv[0] {
             case "down": Snapper.shared.down(at: p)
             case "drag": Snapper.shared.dragged(to: p)
-            default: Snapper.shared.up()
+            default:
+                Snapper.shared.up()
+                Snapper.pointerForChecks = nil
             }
         case "drag":
             // drag:<row>><row>=before|after|into — a real press, drag and let-go through the window.
@@ -849,8 +848,6 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "snap": settings.snap = kv[1] == "true"
             case "hover": settings.openOnHover = kv[1] == "true"
             case "makeRoom": settings.makeRoom = kv[1] == "true"
-            case "arrangeSets": settings.arrangeSets = kv[1] == "true"
-            case "startSets": settings.startSets = kv[1] == "true"
             case "edge": settings.edge = DockEdge(rawValue: kv[1]) ?? .left
             case "gap": settings.gap = Gap(rawValue: kv[1]) ?? .none
             case "density": settings.density = Density(rawValue: kv[1]) ?? .regular

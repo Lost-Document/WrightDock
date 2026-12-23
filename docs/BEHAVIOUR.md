@@ -9,8 +9,8 @@ icons. Every row has a name, every row has a letter, and a click never
 surprises you.
 
 It's also a simple stage manager. With Solo, what you pick is what's on
-screen; apps you bring out together come back together; windows put in a
-half make room for each other. So the dock is laid out by what's going on:
+screen; windows you put together are a split that comes back tiled; one of
+them picked by itself comes back as it was before. So the dock is laid out by what's going on:
 what's running is at the top, brightest where it's on screen, and what you
 could start is below.
 
@@ -32,13 +32,13 @@ frozen app can't freeze the dock.
 ### 1. The list
 
 - 1a. Top to bottom: **the running apps**, under no heading; then **Apps**,
-  your list of what isn't running (apps, folders, dividers, saved sets, kept
+  your list of what isn't running (apps, folders, dividers, splits and layouts, kept
   files) in the order you put it; then **Show desktop**; then **Trash**.
 - 1b. An app moves up when it starts and back to its place in your list when
   it quits. One that isn't in your list just goes.
 - 1b½. Running apps keep their order: the one you gave them by dragging;
   else those from your list in its order, then the rest as they started.
-  Nothing reorders by use. Apps of a set (4e) sit together.
+  Nothing reorders by use. A split (4½) sits where the first of its apps would.
 - 1c. An app with two or more windows on this desktop lists them under it,
   oldest first. With one window, the app's row stands for that window.
 - 1d. **A folder is a shelf of things to start.** Closed, it's one row with
@@ -100,41 +100,53 @@ frozen app can't freeze the dock.
   to sit through, and a click on a hidden app brings all of it back.
 - 4d. Only a pick in the dock hides anything. Windows that come out some
   other way stay until the next pick.
-- 4e. **Sets.** Apps you bring out together come back together. ⌥-click
-  adds an app to the one in front, and from then on the two are a set:
-  picking either shows both and hides the rest, each window where it was
-  left (hiding never moves a window). A third app joins the same way.
-  With **Put a new set side by side**, a setting that's on to begin with,
-  the first two are placed left and right as the second joins, once both
-  are out; after that they come back wherever you leave them.
-  Side by Side and opening a layout make sets too.
-- 4f. Only what you ask for makes a set. An app that turns up by itself (a
-  link opening the browser) joins nothing, and is hidden at the next pick.
-- 4g. **A set shows in the dock.** Its running apps sit together and share
-  one outline, darker while they're what's out. An app whose set isn't all
-  there beside it (one of them isn't running) says who it comes with after
-  its name: "+ Mail", or "+2".
-- 4h. An app is in one set. It leaves when you put it away yourself (⌘H,
-  Hide, or a click on it while it's in front), when it's added to another
-  set, or with **Show Alone** in its right-click menu. A set of one is no
-  set. Quitting an app doesn't take it out, and sets are kept between runs;
-  an app in a set that isn't running is not started.
-- 4j. Dragging an app's row onto the middle of another app's row makes the
-  two a set and brings them out. (Dropped between rows, it moves, as ever.)
-- 4k. **Keep Set in Dock…**, in the menu of an app that's in a set, saves
-  the set as a row with a name: a layout (W2), made of the set's windows as
-  they are now. Under Solo a layout is a set with a name:
-  - its row is marked in front while its apps are what's out;
-  - picking it while its apps are running and still a set brings them back
-    as you left them, and nothing is moved;
-  - otherwise it opens as saved: apps are started, windows placed;
-  - **Put Windows Back in Place** in its menu always does the latter.
-- 4l. **Start a set's apps that aren't running**, a setting, off to begin
-  with: a pick also opens the set's other apps, behind the one picked.
-- 4m. Back (7½) goes to what was out before, not to another app of the set
-  that's out now. Back again returns to the set, on the app you left it on.
+- 4e. ⌥-click puts an app beside what's out: the two are a split (4½).
+
 - 4i. **Solo** is also in the dock's right-click menu, to switch it on and
   off without opening Settings.
+
+### 4½. Splits
+
+- S1. **A split is windows that come out together, tiled.** In the dock it's
+  a card: a heading ("Split · 2 panes", or the name you gave it) with a row
+  for each pane, read left to right, then top to bottom. Each row starts
+  with a little map of the split, its own tile lit.
+- S2. **The heading brings out the split**; with Solo, everything else is
+  hidden. Every window goes to its tile. An app that isn't running is
+  started, and one with no window is asked for one.
+- S3. **A row brings that window by itself**, where it was before it joined.
+  It's still in the split. A window has two places, then: its tile, and its
+  own. Each is noted when you move on to something else, so both are kept as
+  you left them. (Something zoomed to the whole screen, or carried to
+  another display, doesn't change its tile.)
+- S4. The card is brighter while the split is out, not while one of its
+  windows is out by itself.
+- S5. **Making one**: drag a row onto the middle of another; ⌥-click under
+  Solo; or **Side by Side with** in a window's menu. The one dropped on
+  keeps the left. Dropped on a pane, a row joins that split and takes half
+  of that pane, along its longer side; dropped on a heading, half of the
+  biggest one. Six panes at most.
+- S6. **Panes make way** (with "Other windows make room" on). Resizing one
+  moves the edges in line with it, once you let go. Dragging a window onto
+  another pane swaps the two. Putting one in a half, a third or a corner
+  shares what's left among the others, however many. ⌥ moves only that one.
+- S7. **Leaving**: drag a pane's row off the card, or **Take Out of Split**.
+  It goes back to where it was by itself and the panes beside it take its
+  room. With one left there's no split. **Ungroup** sends them all back.
+- S8. A pane is a window, not an app: an app's other windows keep a row of
+  their own, and two windows of one app can be in two splits. A window is in
+  one split at most. Hiding is macOS's and is by app, so an app's other
+  windows come out behind it.
+- S9. Splits are kept until you take them apart. An app that quits keeps its
+  pane, greyed; a window is found again by its title, or by being the only
+  one. Closing a window leaves its pane waiting too, and no other window of
+  the app is taken for it until you bring the split out. With nothing of it
+  running, a split is one row under Apps, and a click starts it all.
+- S10. A saved layout (W2), opened, becomes a split under its name; its row
+  is back when that's ungrouped.
+- S11. Dropping one pane's row on another of the same card swaps them.
+  Dragging the heading moves the card among the running apps. **Even Out**
+  shares the screen evenly again. Splits are on the main display.
 
 ### 5. Show desktop
 
@@ -201,11 +213,9 @@ frozen app can't freeze the dock.
   its windows, starting on the app you were in before. Tab and ⇧Tab (or ← →)
   step apps, ↑ ↓ step every row, Q quits, H hides, Escape cancels. Letting go
   picks. A quick tap switches without the dock opening at all.
-- B2½. Under Solo the switcher goes set by set: a set's apps are listed
-  together, outlined as in the dock, where its most recently used app is,
-  and it starts on the first app that isn't out with the one in front. So
-  one press changes what's out, as Back does (4m). The apps of the set
-  you're in are still there to step to.
+- B2½. A split is one stop, its heading, so one press changes what's out.
+  ↑ ↓ still reach its panes. Back does the same: from a split it goes to
+  what was out before it, and Back to a split brings all of it.
 - B3. Its rows don't change while it's up. The dock never takes the
   keyboard for it: the app you're in keeps it until you let go.
 - B4. ⌘Tab replaces macOS's own only once the dock's is in place, and macOS's
@@ -265,19 +275,16 @@ Only ever because you asked. The dock never watches where windows are.
   without changing size snaps, so resizing, or dragging something inside a
   window, never does.
 - W1c½. **Other windows make room**, a setting, on to begin with. Put a
-  window in a half, a third or two thirds (by dragging, a key, or the menu)
-  and the other window on screen takes what's left; two others share it,
-  one above the other, keeping the order they were in. Top and bottom
-  halves work the same way, sideways. A corner, the middle, Fill and Centre
-  move nobody, and neither does anything when three or more other windows
-  are out. Which windows are on screen is read at that moment, because you
-  asked. Holding ⌥ while dragging moves only that window.
+  window in a half, a third, two thirds or a corner (by dragging, a key, or
+  the menu) and the other window on screen takes what's left; two others
+  share it, each going to the place nearest where it is. Fill and Centre
+  move nobody, and neither does anything when three or more others are out,
+  unless they're a split (S6). Which windows are on screen is read at that
+  moment, because you asked. ⌥ while dragging moves only that window.
 - W1d. **Gap**, a setting (None, Small, Large): space left around windows
   the dock arranges, one gap between two side by side. Saved layouts keep
   the places they were saved with.
-- W1e. Dragging a window's row onto another window's row (or onto an app
-  with one window) puts the two side by side: the one dropped on keeps the
-  left, the dragged one takes the right.
+- W1e. Dragging a window's row onto another's makes a split of them (4½).
 - W1f. A window is arranged on the display it's on. With a second display
   attached, the menu also has **Move to Other Display**, which keeps the
   window's place and share of the screen. Snapping by dragging and saved
@@ -288,13 +295,12 @@ Only ever because you asked. The dock never watches where windows are.
 - W3. Clicking a layout starts its apps that aren't running, waits until each
   has a window (it looks for the window, not a guessed time; an app that
   never shows one is named on the notice line), brings minimized windows
-  out, puts every window in its place, and brings them forward with the
-  first one in front. With Solo, every other app is then hidden; ⌥-click adds.
+  out, puts every window in its place, and brings them forward. With Solo,
+  every other app is then hidden. It's a split from then on (S10).
 - W4. A layout slot takes the window with the title it was saved with, else
   a window that's out before a minimized one.
-- W5. A layout is a command, not a state: it isn't "open" or "closed", and
-  moving a window afterwards changes nothing in the dock. **Update to the
-  Windows Out Now** re-saves it.
+- W5. A layout is a command, not a state. **Update to the Windows Out Now**
+  re-saves it.
 - W6. Windows are read back after being placed and set again until they're
   there, since some apps apply a size late. Full-screen windows are left alone.
 - W7. A layout's icon is a small map of its windows, so two layouts can be
@@ -345,7 +351,7 @@ Only ever because you asked. The dock never watches where windows are.
 
 | Left out | Why |
 |---|---|
-| Snap groups, hybrid arrangements, "visiting", adoption offers | Inferred from window positions on a timer: about half the old code and nearly all of its timing bugs. Layouts and Side by Side cover the need by asking. |
+| Groups made by guessing, hybrid arrangements, "visiting", adoption offers | Inferred from window positions on a timer: about half the old code and nearly all of its timing bugs. Splits cover the need by asking. |
 | Smooth motion | Needed Screen Recording and wrapped every action. Solo hides instead of minimizing, so there's no animation to cover. |
 | Undo | Dropped for good: not worth its weight. Nothing the dock does destroys anything, and a put-away window is always a row. |
 | Later, Make space | A minimized window is already a row under its app, which is most of what Later was. Add only if missed. |

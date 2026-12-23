@@ -25,7 +25,7 @@ final class Snapper {
 
     /// On while the setting is on. Needs Accessibility to place the window.
     func sync() {
-        let want = Settings.shared.snap
+        let want = Settings.shared.snap || Settings.shared.makeRoom
         if want, monitors.isEmpty {
             let add = { (mask: NSEvent.EventTypeMask, action: @escaping () -> Void) in
                 self.monitors.append(NSEvent.addGlobalMonitorForEvents(matching: mask) { _ in action() } as Any)
@@ -39,6 +39,9 @@ final class Snapper {
             cancel()
         }
     }
+
+    /// Where a check from Terminal says the pointer is.
+    static var pointerForChecks: CGPoint?
 
     /// The pointer with the top left of the main display as origin, as windows are measured.
     private static func pointer() -> CGPoint {
@@ -74,7 +77,7 @@ final class Snapper {
     }
 
     func dragged(to p: CGPoint) {
-        guard let held else { return }
+        guard let held, Settings.shared.snap else { return }
         guard let target = Arrange.snap(pointer: p, screen: Self.screenFrame()) else {
             if box != nil { box = nil; outline.hide() }
             return
@@ -92,13 +95,25 @@ final class Snapper {
 
     func up() {
         defer { cancel() }
-        guard let held, let box else { return }
+        guard let held else { return }
+        let only = NSEvent.modifierFlags.contains(.option)
+        guard let box else {
+            // Not snapped, but a pane of the split that's out may have been
+            // resized, or dragged onto another. Looked at once, when the app
+            // has had a moment to finish.
+            guard !only else { return }
+            let pointer = Self.pointerForChecks ?? Self.pointer()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                guard let end = Self.bounds(of: held.id), end != held.start else { return }
+                Store.shared.windowLetGo(held.id, from: held.start, to: end, at: pointer)
+            }
+            return
+        }
         let window = WindowInfo(id: held.id, pid: held.pid, title: "", minimized: false)
         Store.shared.noteInput()
         // The app is still finishing its own drag: placing reads the window
         // back and sets it again until it's there. Holding ⌥ moves only this window.
-        let room = NSEvent.modifierFlags.contains(.option) ? [] : Store.shared.windowsToMakeRoom(for: window)
-        Placer.tile([(window, box)], in: Placer.usableArea(), room: room, raise: false) { Scanner.shared.request() }
+        Store.shared.tile(window, box, alone: only, snapped: true)
     }
 
     private func cancel() {

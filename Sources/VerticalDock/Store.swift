@@ -61,7 +61,7 @@ final class Store {
     // MARK: Loading and saving
 
     func load() {
-        together = Together(UserDefaults.standard.array(forKey: "v2.together") as? [[String]] ?? [])
+        loadSplits()
         let data = try? Data(contentsOf: file)
         if let data, let saved = try? JSONDecoder().decode([Entry].self, from: data) {
             entries = Paths.canonical(saved)
@@ -112,14 +112,17 @@ final class Store {
     func update(_ new: SystemState) {
         guard new != state else { return }
         state = new
+        var bound = splits
+        bound.bind(new, existing: Scanner.shared.existingWindows.map { Set($0.map { UInt32($0) }) })
+        splits = bound
         if let front = new.frontPid {
-            trail.note(Trail.Stop(pid: front, window: new.frontWindow), at: ProcessInfo.processInfo.systemUptime)
+            trail.note(Trail.Stop(pid: front, window: new.frontWindow, split: splitOut(front: front, window: new.frontWindow)),
+                       at: ProcessInfo.processInfo.systemUptime)
             if recent.first != front {
                 recent.removeAll { $0 == front }
                 recent.insert(front, at: 0)
             }
         }
-        arrangePairIfOut()
         // A started app has arrived, or has had long enough to.
         let here = Set(new.apps.map(\.path))
         launching = launching.filter { !here.contains($0.key) && Date().timeIntervalSince($0.value) < 20 }
@@ -146,8 +149,7 @@ final class Store {
         let options = ComposeOptions(showWindows: Settings.shared.showWindows, desktopCleared: !desktopCleared.isEmpty,
                                      needsAccess: !Settings.shared.accessAllowed, back: Settings.shared.back ? backTitle : nil,
                                      launching: Set(launching.keys),
-                                     sets: Settings.shared.solo ? together.sets : [],
-                                     solo: Settings.shared.solo, order: order)
+                                     splits: splits.all, out: splitOut, order: order)
         var newRows = Compose.rows(entries: entries, state: state, options: options)
         if pointerOnDock, !rows.isEmpty, Date().timeIntervalSince(lastInput) > 2.5,
            let held = Compose.holding(old: rows, new: newRows) {
@@ -205,10 +207,17 @@ final class Store {
         default: break
         }
         switch row.kind {
-        case .app(let ref, let pid, _):
-            pickApp(ref, pid: pid, sole: row.soleWindow, mark: row.mark, mods)
-        case .window(let w, let ref):
-            pickWindow(w, app: ref, isFront: row.mark == .front, mods)
+        case .split(let id, _, _):
+            if row.mark == .front, Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly { putAway(split: id) } else { bringOut(split: id) }
+        case .app, .window:
+            // ⌥ with Solo on: it joins what's out.
+            if mods.option, !mods.command, joinWhatsOut(row) { break }
+            if !mods.command, let pane = pane(of: row) { bringOut(pane: pane, mark: row.mark, mods); break }
+            settle { [self] in
+                if !mods.command { stage = nil }
+                if case .app(let ref, let pid, _) = row.kind { pickApp(ref, pid: pid, sole: row.soleWindow, mark: row.mark, mods) }
+                if case .window(let w, let ref) = row.kind { pickWindow(w, app: ref, isFront: row.mark == .front, mods) }
+            }
         case .folder(let id, _, _, _):
             setEntries(DockList.updating(id, in: entries) { $0.isOpen.toggle() })
         case .action(.showDesktop, _), .action(.bringBack, _):
@@ -221,8 +230,7 @@ final class Store {
         case .action(.trash, _):
             NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/.Trash"))
         case .layout(let id, _, _):
-            if Settings.shared.solo, !mods.option, bringBack(layout: id) { break }
-            openLayout(id, solo: Settings.shared.solo && !mods.option)
+            openLayout(id)
         case .divider, .header:
             break
         }
@@ -230,7 +238,6 @@ final class Store {
 
     private func pickApp(_ ref: AppRef, pid: pid_t?, sole: WindowInfo?, mark: Mark, _ mods: Modifiers) {
         guard let pid, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
-            if mods.option, ref.isApp { bringTogether(ref.path) }
             launch(ref, solo: Settings.shared.solo && !mods.option)
             return
         }
@@ -240,11 +247,10 @@ final class Store {
         }
         // Already in front: with "Click again puts it away", it goes.
         if mark == .front, Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly {
-            app.hide() // put away by you: it leaves its set (see appHidden)
+            app.hide()
             Scanner.shared.request()
             return
         }
-        if mods.option { bringTogether(ref.path) }
         wantSolo(app, mods)
         let hasWindows = state.apps.first { $0.pid == pid }.map { !$0.windows.isEmpty } ?? true
         AX.actions.async {
@@ -266,7 +272,6 @@ final class Store {
             }
             return
         }
-        if mods.option { bringTogether(ref.path) }
         wantSolo(app, mods)
         AX.actions.async {
             AX.show(w)
@@ -334,37 +339,46 @@ final class Store {
 
     // MARK: Back
 
-    /// Under Solo, Back goes to what was out before, not to another app of the set that's out now.
+    /// From a split, Back goes to what was out before it, not to another of its panes.
     /// Worked out before the trail is asked, since it's asked while it changes.
     private func outWithCurrent() -> (Trail.Stop) -> Bool {
-        guard Settings.shared.solo, let now = trail.current,
-              let a = state.apps.first(where: { $0.pid == now.pid })?.path else { return { _ in false } }
-        let with = Set(together.companions(of: a))
-        let pids = Set(state.apps.filter { with.contains($0.path) }.map(\.pid))
-        return { pids.contains($0.pid) }
+        guard let split = trail.current?.split else { return { _ in false } }
+        return { $0.split == split }
     }
 
     /// "Obsidian — Notes": where Back would go. Empty when there's nowhere yet.
     private var backTitle: String {
         guard let stop = trail.target(skipping: outWithCurrent()), let app = state.apps.first(where: { $0.pid == stop.pid }) else { return "" }
+        if let id = stop.split, let split = splits[id] { return split.contents }
         if app.windows.count > 1, let w = app.windows.first(where: { $0.id == stop.window }) { return "\(app.name) — \(w.title)" }
         return app.name
     }
 
-    /// ⌥` or the Back row: to the window you were in before. Again flips back.
+    /// ⌥` or the Back row: to what you were in before. Again flips back.
     func goBack() {
         let skip = outWithCurrent()
         guard Settings.shared.back, let stop = trail.back(at: ProcessInfo.processInfo.systemUptime, skipping: skip),
               let app = NSRunningApplication(processIdentifier: stop.pid) else { return }
         noteInput()
-        wantSolo(app, Modifiers())
-        AX.actions.async {
-            if let id = stop.window, AX.trusted {
-                AX.show(WindowInfo(id: id, pid: stop.pid, title: "", minimized: false))
-            } else {
-                AX.show(app: app)
+        let path = state.apps.first { $0.pid == stop.pid }?.path ?? ""
+        let pane = splits.pane(window: stop.window, app: path)
+        if let id = stop.split, splits[id] != nil {
+            bringOut(split: id, focus: pane?.id)
+        } else if let pane {
+            bringOut(pane: pane.id, mark: .none, Modifiers(showOnly: true))
+        } else {
+            settle { [self] in
+                stage = nil
+                wantSolo(app, Modifiers())
+                AX.actions.async {
+                    if let id = stop.window, AX.trusted {
+                        AX.show(WindowInfo(id: id, pid: stop.pid, title: "", minimized: false))
+                    } else {
+                        AX.show(app: app)
+                    }
+                    DispatchQueue.main.async { Scanner.shared.request() }
+                }
             }
-            DispatchQueue.main.async { Scanner.shared.request() }
         }
         recompose()
     }
@@ -375,7 +389,7 @@ final class Store {
     /// going backward). False if there's nothing to switch between.
     func beginSwitch(backward: Bool) -> Bool {
         let list = Compose.switcher(state: state, recent: recent, showWindows: Settings.shared.showWindows,
-                                    sets: Settings.shared.solo ? together.sets : [])
+                                    splits: splits.all, out: splitOut)
         guard let start = Compose.switchStart(list, backward: backward) else { return false }
         switcher = list
         selection = start
@@ -383,13 +397,13 @@ final class Store {
         return true
     }
 
-    /// Tab: to the next app's row, wherever the selection is among its windows.
+    /// Tab: to the next split or app, wherever the selection is among its rows.
     func stepApp(_ step: Int) {
         guard let list = switcher else { return }
-        let apps = list.indices.filter { if case .app = list[$0].kind { return true } else { return false } }
-        guard !apps.isEmpty else { return }
-        let at = apps.lastIndex { $0 <= (selection ?? 0) } ?? 0
-        selection = apps[(at + step + apps.count) % apps.count]
+        let stops = Compose.stops(list)
+        guard !stops.isEmpty else { return }
+        let at = stops.lastIndex { $0 <= (selection ?? 0) } ?? 0
+        selection = stops[(at + step + stops.count) % stops.count]
     }
 
     func endSwitch(confirm: Bool) {
@@ -438,9 +452,43 @@ final class Store {
 
     // MARK: Arranging windows
 
-    func tile(_ window: WindowInfo, _ box: CGRect) {
+    func tile(_ window: WindowInfo, _ box: CGRect, alone: Bool = false, snapped: Bool = false) {
         noteInput()
-        Placer.tile([(window, box)], room: windowsToMakeRoom(for: window)) { Scanner.shared.request() }
+        // In the split that's out, the other panes make way, however many.
+        if !alone, let id = splitOut, let split = splits[id], let me = split.panes.first(where: { $0.window == window.id }) {
+            let others = split.panes.filter { $0.id != me.id }
+            let places = Tiling.around(box, others: others.count, aspect: Placer.aspect())
+            if places.count == others.count {
+                let match = Tiling.match(others.map(\.box), places)
+                splits.update(pane: me.id) { $0.box = box }
+                for (i, other) in others.enumerated() { splits.update(pane: other.id) { $0.box = places[match[i]] } }
+                placeAgain(id)
+                return
+            }
+        }
+        // Snapping is for the main display, and the window is already in front.
+        Placer.tile([(window, box)], in: snapped ? Placer.usableArea() : nil, room: alone ? [] : windowsToMakeRoom(for: window), raise: !snapped) { Scanner.shared.request() }
+    }
+
+    /// You resized a pane of the split that's out: the ones in line with it follow.
+    /// Or dragged it onto another: they change places.
+    func windowLetGo(_ id: UInt32, from start: CGRect, to end: CGRect, at pointer: CGPoint) {
+        guard Settings.shared.makeRoom, let out = splitOut, let split = splits[out],
+              let i = split.panes.firstIndex(where: { $0.window == id }) else { return }
+        let area = Placer.usableArea()
+        let resized = abs(start.width - end.width) > 3 || abs(start.height - end.height) > 3
+        if resized {
+            let box = Arrange.box(of: end, in: area, gap: Settings.shared.gap.points)
+            guard let boxes = Tiling.resizing(i, to: box, in: split.panes.map(\.box)) else { return }
+            splits.update(out) { for k in $0.panes.indices { $0.panes[k].box = boxes[k] } }
+        } else {
+            guard start.origin != end.origin else { return }
+            let p = Arrange.fraction(of: CGRect(origin: pointer, size: .zero), in: area).origin
+            guard let other = split.panes.first(where: { $0.window != id && $0.box.contains(p) }) else { return }
+            splits.swap(split.panes[i].id, other.id)
+        }
+        noteInput()
+        placeAgain(out)
     }
 
     /// The other windows on screen, which make room for one being put in a
@@ -459,38 +507,22 @@ final class Store {
     func setOrder(_ paths: [String]) { order = paths; recompose() }
 
     /// A running app dragged above or below another.
-    func reorder(_ path: String, beside other: String, after: Bool) {
-        guard path != other else { return }
+    /// A split's card moves as one: all its apps.
+    func reorder(_ paths: [String], beside other: String, after: Bool) {
+        guard !paths.contains(other) else { return }
         var seen = Set<String>()
         var list = rows.compactMap { row -> String? in
-            if case .app(let ref, _, _) = row.kind, row.mark != .none { return ref.path } else { return nil }
-        }.filter { seen.insert($0).inserted && $0 != path }
+            switch row.kind {
+            case .app(let ref, _, _) where row.mark != .none || row.card != nil: return ref.path
+            case .window(_, let ref): return ref.path
+            default: return nil
+            }
+        }.filter { seen.insert($0).inserted && !paths.contains($0) }
         guard let i = list.firstIndex(of: other) else { return }
-        list.insert(path, at: after ? i + 1 : i)
-        order = list + order.filter { !seen.contains($0) && $0 != path }
+        list.insert(contentsOf: paths, at: after ? i + 1 : i)
+        order = list + order.filter { !seen.contains($0) && !paths.contains($0) }
         noteInput()
         recompose()
-    }
-
-    /// Two apps that have just become a set, to be put side by side once both are out.
-    private var pair: (left: String, right: String, front: String, until: Date)?
-
-    private func wantSideBySide(_ joined: String, with other: String, front: String) {
-        guard Settings.shared.arrangeSets, together.companions(of: joined) == [other] else { return }
-        pair = (other, joined, front, Date().addingTimeInterval(15))
-    }
-
-    private func arrangePairIfOut() {
-        guard let p = pair else { return }
-        guard Date() < p.until, together.companions(of: p.right) == [p.left] else { pair = nil; return }
-        func window(_ path: String) -> WindowInfo? {
-            guard let app = state.apps.first(where: { $0.path == path }), !app.hidden else { return nil }
-            return app.windows.first { $0.id == state.frontWindow && !$0.minimized } ?? app.windows.sorted { $0.id < $1.id }.first { !$0.minimized }
-        }
-        guard let l = window(p.left), let r = window(p.right) else { return }
-        pair = nil
-        let placed = [(l, Arrange.left), (r, Arrange.right)]
-        Placer.tile(p.front == p.right ? placed.reversed() : placed) { Scanner.shared.request() }
     }
 
     /// The window in front, to a half or the whole usable screen.
@@ -520,14 +552,14 @@ final class Store {
         }
     }
 
+    /// "Side by Side with", or one window's row dropped on another's: a split of the two.
     func sideBySide(left: WindowInfo, right: WindowInfo) {
-        noteInput()
-        if Settings.shared.solo, let a = state.apps.first(where: { $0.pid == left.pid })?.path,
-           let b = state.apps.first(where: { $0.pid == right.pid })?.path {
-            together.join(b, with: a)
-            stage = a
+        func member(_ w: WindowInfo) -> Pane? {
+            guard let app = state.apps.first(where: { $0.windows.contains { $0.id == w.id } }) else { return nil }
+            return splits.pane(window: w.id, app: app.path) ?? Pane(app: AppRef(path: app.path, name: app.name), window: w.id, title: w.title)
         }
-        Placer.tile([(right, Arrange.right), (left, Arrange.left)]) { Scanner.shared.request() }
+        guard let l = member(left), let r = member(right) else { return }
+        put(r, with: l)
     }
 
     /// To the next display, keeping its place and share of the screen.
@@ -567,135 +599,373 @@ final class Store {
         }
     }
 
-    /// Under Solo a layout is a set with a name. While its apps are running
-    /// and still a set, picking it brings them back as you left them; nothing
-    /// is moved. False when it has to be opened as saved instead.
-    private func bringBack(layout id: UUID) -> Bool {
-        guard let layout = DockList.find(id, in: entries)?.layout, let first = layout.slots.first?.app.path else { return false }
-        let paths = Set(layout.slots.map(\.app.path))
-        // Running is all that can be asked: a hidden app's windows aren't listed.
-        let apps = paths.compactMap { p in state.apps.first { $0.path == p } }
-        guard apps.count == paths.count, paths.subtracting([first]).isSubset(of: together.companions(of: first)),
-              let lead = apps.first(where: { $0.path == first }), let app = NSRunningApplication(processIdentifier: lead.pid) else { return false }
-        wantSolo(app, Modifiers())
+    /// Opens a layout: it becomes a split, with its card, until it's ungrouped.
+    private func openLayout(_ id: UUID) {
+        guard let entry = DockList.find(id, in: entries), let layout = entry.layout else { return }
+        settle { [self] in
+            if layout.slots.count >= 2 {
+                splits.add(Split(id: id, name: entry.folderName, panes: layout.slots.map { Pane(app: $0.app, title: $0.title, box: $0.box) }))
+                bringOut(split: id)
+                return
+            }
+            stage = nil
+            soloWaiting = nil
+            picks += 1
+            let pick = picks
+            Placer.open(layout) { [self] missing, out in
+                if !missing.isEmpty { onNotice?("No window from \(missing.joined(separator: ", "))") }
+                if pick == picks, !out.isEmpty { hideAll(but: out) }
+                Scanner.shared.request()
+            }
+        }
+    }
+
+    // MARK: Splits
+
+    private let splitsFile = Store.directory.appendingPathComponent("splits.json")
+
+    /// Windows that come out together, tiled (see `Splits`). Kept between runs.
+    private(set) var splits = Splits() {
+        didSet {
+            guard splits != oldValue else { return }
+            if !splits.sameBut(titlesOf: oldValue) { saveSplits() }
+        }
+    }
+
+    /// What the dock last brought out, if it was a split or a pane of one.
+    private enum Stage { case split(UUID), pane(UUID) }
+    private var stage: Stage? { didSet { recompose() } }
+
+    /// Where each tiled window really ended up: an app can have its own idea
+    /// of its size. Only a window that has moved since was moved by you.
+    private var placed: [UInt32: CGRect] = [:]
+
+    /// Counts picks, so a slow one can tell it's been overtaken.
+    private var picks = 0
+
+    var splitOut: UUID? { if case .split(let id) = stage, splits[id] != nil { return id } else { return nil } }
+
+    /// The split that's out, if what's in front is one of its panes.
+    private func splitOut(front pid: pid_t, window: UInt32?) -> UUID? {
+        guard let id = splitOut, let path = state.apps.first(where: { $0.pid == pid })?.path,
+              splits[id]?.panes.contains(where: { $0.app.path == path && ($0.window == window || window == nil) }) == true else { return nil }
+        return id
+    }
+
+    private func loadSplits() {
+        if let data = try? Data(contentsOf: splitsFile), let saved = try? JSONDecoder().decode([Split].self, from: data) {
+            splits = Splits(saved)
+        } else if let old = UserDefaults.standard.array(forKey: "v2.together") as? [[String]] {
+            // Sets, as they were before splits.
+            var made = Splits()
+            for set in old where set.count >= 2 {
+                let boxes = Tiling.even(min(set.count, Splits.most), aspect: Placer.aspect())
+                made.add(Split(panes: zip(set, boxes).map { Pane(app: AppRef(path: $0), box: $1) }))
+            }
+            splits = made
+            saveSplits()
+        }
+        UserDefaults.standard.removeObject(forKey: "v2.together")
+    }
+
+    private func saveSplits() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            try encoder.encode(splits.all).write(to: splitsFile, options: .atomic)
+        } catch {
+            NSLog("VerticalDock: couldn't save the splits: \(error.localizedDescription)")
+        }
+    }
+
+    /// The pane a row stands for, on a card or not (a search result, say).
+    private func pane(of row: Row) -> UUID? {
+        if let place = row.pane { return place.pane }
+        switch row.kind {
+        case .window(let w, let ref): return splits.pane(window: w.id, app: ref.path)?.id
+        case .app(let ref, _, _):
+            if let w = row.soleWindow { return splits.pane(window: w.id, app: ref.path)?.id }
+            guard rows.first(where: { $0.id == row.id })?.pane != nil else { return nil }
+            return splits.pane(window: nil, app: ref.path)?.id
+        default: return nil
+        }
+    }
+
+    /// Before something else comes out: notes where what's out now was left,
+    /// so it comes back the way you had it. A split's windows are noted as
+    /// tiles; a pane that was out by itself, as its own place.
+    private func settle(then go: @escaping () -> Void) {
+        let watched: [(pane: UUID, window: WindowInfo)]
+        let single: Bool
+        func info(_ p: Pane) -> (UUID, WindowInfo)? {
+            guard let id = p.window, let app = state.apps.first(where: { $0.path == p.app.path }) else { return nil }
+            return (p.id, app.windows.first { $0.id == id } ?? WindowInfo(id: id, pid: app.pid, title: "", minimized: false))
+        }
+        switch stage {
+        case .split(let id): (watched, single) = ((splits[id]?.panes ?? []).compactMap(info), false)
+        case .pane(let id): (watched, single) = (splits.pane(id).flatMap(info).map { [$0] } ?? [], true)
+        case nil: (watched, single) = ([], false)
+        }
+        guard !watched.isEmpty else { go(); return }
+        let area = Placer.usableArea(), gap = Settings.shared.gap.points
         AX.actions.async {
-            AX.show(app: app)
+            let frames = watched.map { AX.restingFrame(of: $0.window) }
+            DispatchQueue.main.async { [self] in
+                var now = splits
+                for (i, item) in watched.enumerated() {
+                    guard let f = frames[i] else { continue }
+                    if single { now.update(pane: item.pane) { $0.alone = f }; continue }
+                    if let was = placed[item.window.id], abs(was.minX - f.minX) <= 3, abs(was.minY - f.minY) <= 3,
+                       abs(was.width - f.width) <= 3, abs(was.height - f.height) <= 3 { continue }
+                    let box = Arrange.box(of: f, in: area, gap: gap)
+                    // Zoomed to the whole screen, or carried to another display: its tile stays its tile.
+                    guard box.width * box.height < 0.95, area.insetBy(dx: -40, dy: -40).contains(CGPoint(x: f.midX, y: f.midY)) else { continue }
+                    now.update(pane: item.pane) { $0.box = box }
+                }
+                splits = now
+                go()
+            }
+        }
+    }
+
+    /// The whole split: its apps are started if need be, every window goes to
+    /// its tile, and with Solo everything else is hidden.
+    func bringOut(split id: UUID, focus: UUID? = nil) {
+        noteInput()
+        settle { [self] in
+            guard let split = splits[id] else { return }
+            soloWaiting = nil
+            stage = .split(id)
+            picks += 1
+            let pick = picks
+            let first = focus ?? split.panes.first { $0.window != nil && $0.window == state.frontWindow }?.id ?? split.inOrder.first?.id
+            Placer.present(split, front: first, taken: splits.windows(except: id), solo: Settings.shared.solo,
+                           wanted: { DispatchQueue.main.sync { self.picks == pick } }) { [self] shown in
+                var now = splits
+                for (pane, r) in shown {
+                    // A layout just opened can want a window that's in another split.
+                    if let other = now.all.flatMap(\.panes).first(where: { $0.window == r.window.id && $0.id != pane }) { now.leave(other.id) }
+                    now.update(pane: pane) {
+                        $0.window = r.window.id
+                        $0.closed = nil
+                        if $0.alone == nil { $0.alone = r.before }
+                    }
+                    placed[r.window.id] = r.after
+                }
+                splits = now
+                let missing = split.panes.filter { shown[$0.id] == nil }.map(\.app.name)
+                if !missing.isEmpty { onNotice?("No window from \(Set(missing).sorted().joined(separator: ", "))") }
+                if pick == picks, !shown.isEmpty { hideAll(but: Set(shown.values.map(\.window.pid))) }
+                Scanner.shared.request()
+                recompose()
+            }
+        }
+    }
+
+    /// One pane by itself, where it was before it joined.
+    private func bringOut(pane id: UUID, mark: Mark, _ mods: Modifiers) {
+        guard let pane = splits.pane(id) else { return }
+        if mark == .front, splitOut == nil, Settings.shared.clickAgainPutsAway, !mods.showOnly {
+            state.apps.first { $0.path == pane.app.path }.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.hide()
+            Scanner.shared.request()
+            return
+        }
+        settle { [self] in
+            guard let pane = splits.pane(id) else { return }
+            stage = .pane(id)
+            picks += 1
+            guard let info = state.apps.first(where: { $0.path == pane.app.path }),
+                  let app = NSRunningApplication(processIdentifier: info.pid), !app.isTerminated else {
+                launch(pane.app, solo: Settings.shared.solo)
+                return
+            }
+            let window = pane.window.map { w in info.windows.first { $0.id == w } ?? WindowInfo(id: w, pid: info.pid, title: "", minimized: false) }
+            wantSolo(app, Modifiers())
+            AX.actions.async {
+                if let window {
+                    if let alone = pane.alone { AX.move(window, to: alone) }
+                    AX.show(window)
+                } else {
+                    AX.show(app: app)
+                    if info.windows.isEmpty { DispatchQueue.main.async { self.reopen(pane.app) } }
+                }
+                DispatchQueue.main.async { Scanner.shared.request() }
+            }
+        }
+    }
+
+    private func putAway(split id: UUID) {
+        guard let split = splits[id] else { return }
+        let paths = Set(split.panes.map(\.app.path))
+        for app in state.apps where paths.contains(app.path) { NSRunningApplication(processIdentifier: app.pid)?.hide() }
+        Scanner.shared.request()
+    }
+
+    private func hideAll(but keep: Set<pid_t>) {
+        guard Settings.shared.solo else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        for other in NSWorkspace.shared.runningApplications
+        where other.activationPolicy == .regular && !keep.contains(other.processIdentifier) && other.processIdentifier != me && !other.isHidden {
+            other.hide()
+        }
+    }
+
+    /// The split that's out, after its tiles changed. Nothing is raised or hidden.
+    private func placeAgain(_ id: UUID) {
+        guard let split = splits[id] else { return }
+        Placer.place(split, state: state) { [self] frames in
+            placed.merge(frames) { $1 }
+            Scanner.shared.request()
+        }
+    }
+
+    /// Panes that have left: back where they were by themselves.
+    private func restore(_ panes: [Pane]) {
+        let items = panes.compactMap { p -> (WindowInfo, CGRect)? in
+            guard let id = p.window, let f = p.alone, let app = state.apps.first(where: { $0.path == p.app.path }) else { return nil }
+            let w = app.windows.first { $0.id == id } ?? WindowInfo(id: id, pid: app.pid, title: "", minimized: false)
+            return w.minimized ? nil : (w, f)
+        }
+        AX.actions.async {
+            for (w, f) in items { AX.move(w, to: f) }
             DispatchQueue.main.async { Scanner.shared.request() }
+        }
+    }
+
+    /// What a row would bring to a split: its pane if it has one already.
+    private func member(_ row: Row) -> Pane? {
+        if let id = pane(of: row) { return splits.pane(id) }
+        switch row.kind {
+        case .window(let w, let ref): return Pane(app: ref, window: w.id, title: w.title)
+        case .app(let ref, _, _):
+            guard ref.isApp else { return nil }
+            let taken = splits.windows()
+            let free = state.apps.first { $0.path == ref.path }?.windows.filter { !taken.contains($0.id) } ?? []
+            let w = row.soleWindow ?? free.first { $0.id == state.frontWindow } ?? free.first { !$0.minimized } ?? free.first
+            return Pane(app: ref, window: w?.id, title: w?.title)
+        default: return nil
+        }
+    }
+
+    /// One row dropped on another: they're a split. On a card, it joins that
+    /// split beside the pane it was dropped on; within a card, the two change places.
+    func join(_ dragged: Row, onto target: Row) {
+        guard let new = member(dragged) else { return }
+        noteInput()
+        if case .split(let id, _, _) = target.kind { put(new, in: id); return }
+        guard let there = member(target), there.id != new.id else { return }
+        if let split = splits.holding(pane: there.id), split.panes.contains(where: { $0.id == new.id }) {
+            settle { [self] in
+                splits.swap(new.id, there.id)
+                if splitOut == split.id { placeAgain(split.id) }
+                recompose()
+            }
+            return
+        }
+        put(new, with: there)
+    }
+
+    private func put(_ new: Pane, with there: Pane) {
+        settle { [self] in
+            let new = splits.pane(new.id) ?? new, there = splits.pane(there.id) ?? there
+            if let split = splits.holding(pane: there.id) {
+                join(new, split.id, beside: there.id)
+            } else {
+                stage = nil
+                bringOut(split: splits.make(there, new), focus: there.id)
+            }
+        }
+    }
+
+    private func put(_ new: Pane, in id: UUID) {
+        settle { [self] in join(splits.pane(new.id) ?? new, id, beside: nil) }
+    }
+
+    private func join(_ new: Pane, _ id: UUID, beside: UUID?) {
+        // Its tiles were noted just now: what comes next mustn't note them again half done.
+        stage = nil
+        guard splits.join(new, to: id, beside: beside, aspect: Placer.aspect()) else {
+            onNotice?("A split holds \(Splits.most) windows at most")
+            return
+        }
+        bringOut(split: id, focus: new.id)
+    }
+
+    /// ⌥-click with Solo on: it joins the window in front, or the split that's out.
+    private func joinWhatsOut(_ row: Row) -> Bool {
+        guard Settings.shared.solo, let new = member(row) else { return false }
+        if let id = splitOut, state.frontPid.map({ splitOut(front: $0, window: state.frontWindow) }) == id {
+            if splits[id]?.panes.contains(where: { $0.id == new.id }) == true { return false }
+            put(new, in: id)
+            return true
+        }
+        guard let app = state.apps.first(where: { $0.pid == state.frontPid }), !app.hidden,
+              let w = app.windows.first(where: { $0.id == state.frontWindow }) ?? app.windows.first(where: { !$0.minimized }), w.id != new.window else { return false }
+        let front = splits.pane(window: w.id, app: app.path) ?? Pane(app: AppRef(path: app.path, name: app.name), window: w.id, title: w.title)
+        // By itself on screen: the two make a split of their own.
+        let there = splits.holding(pane: front.id) == nil || splitOut != nil ? front : Pane(app: front.app, window: front.window, title: front.title, alone: front.alone)
+        settle { [self] in
+            var there = there
+            if let now = splits.pane(front.id) { there.alone = now.alone; splits.leave(now.id) }
+            stage = nil
+            let new = splits.pane(new.id) ?? new
+            bringOut(split: splits.make(there, new), focus: new.id)
         }
         return true
     }
 
-    /// The layout's windows back where they were saved, whatever has moved since.
-    func arrange(layout id: UUID) { noteInput(); openLayout(id, solo: Settings.shared.solo) }
-
-    /// Keeps a set in the dock as a row with a name: its windows as they are now.
-    func keepSet(of path: String, named name: String) {
-        let paths = Set(together.companions(of: path) + [path])
-        Placer.capture(state, only: paths) { [self] layout in
-            guard !layout.slots.isEmpty else { onNotice?("None of the set's windows are out to keep"); return }
-            setEntries(DockList.inserting(.layout(name, layout), at: .end, in: entries))
-        }
-    }
-
-    /// An app dropped on another app's row: the two come out together from now on.
-    func makeSet(_ ref: AppRef, with row: Row) {
-        guard Settings.shared.solo, case .app(let target, _, _) = row.kind, target.path != ref.path else { return }
+    /// Out of its split and back to where it was; the others take its room.
+    func takeOut(_ pane: UUID, then: @escaping () -> Void = {}) {
+        guard let split = splits.holding(pane: pane) else { return }
         noteInput()
-        together.join(ref.path, with: target.path)
-        putBeside(ref.path, target.path)
-        wantSideBySide(ref.path, with: target.path, front: target.path)
-        stage = target.path
-        onNotice?("\(ref.name) and \(target.name) come out together")
-        pick(row, Modifiers(showOnly: true))
+        settle { [self] in
+            guard let before = splits[split.id] else { return }
+            let wasOut = splitOut == split.id
+            splits.leave(pane, aspect: Placer.aspect())
+            if splits[split.id] != nil {
+                restore(before.panes.filter { $0.id == pane })
+                if wasOut { stage = nil; bringOut(split: split.id) }
+            } else {
+                stage = nil
+                restore(before.panes)
+            }
+            then()
+            recompose()
+        }
     }
 
-    private func openLayout(_ id: UUID, solo: Bool) {
-        guard let layout = DockList.find(id, in: entries)?.layout else { return }
-        soloWaiting = nil
-        if solo, let first = layout.slots.first?.app.path {
-            // A layout's apps are out together from here on.
-            for slot in layout.slots.dropFirst() { together.join(slot.app.path, with: first) }
-            stage = first
+    /// The split comes apart: every window back where it was by itself.
+    func ungroup(_ id: UUID) {
+        noteInput()
+        settle { [self] in
+            guard let split = splits[id] else { return }
+            if splitOut == id { stage = nil }
+            splits.remove(id)
+            restore(split.panes)
+            recompose()
         }
-        let me = ProcessInfo.processInfo.processIdentifier
-        if solo {
-            // The layout hides the rest itself; those aren't you putting them away.
-            for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app.processIdentifier != me && !app.isHidden {
-                hiddenByDock.insert(app.processIdentifier)
-            }
-        }
-        Placer.open(layout, solo: solo) { [self] missing in
-            if !missing.isEmpty { onNotice?("No window from \(missing.joined(separator: ", "))") }
-            Scanner.shared.request()
-        }
+    }
+
+    /// Even tiles again, in the order they're in.
+    func evenOut(_ id: UUID) {
+        noteInput()
+        guard let split = splits[id] else { return }
+        let even = Split(panes: Tiling.even(split.panes.count, aspect: Placer.aspect()).map { Pane(app: AppRef(path: ""), box: $0) }).inOrder.map(\.box)
+        for (pane, box) in zip(split.inOrder, even) { splits.update(pane: pane.id) { $0.box = box } }
+        if splitOut == id { placeAgain(id) }
+        recompose()
+    }
+
+    func rename(split id: UUID, to name: String) {
+        splits.update(id) { $0.name = name }
+        if DockList.find(id, in: entries) != nil { rename(id, to: name) }
+        recompose()
     }
 
     // MARK: Solo
 
     /// The app a Solo pick is waiting on to come forward.
     private var soloWaiting: (pid: pid_t, at: Date)?
-
-    /// Apps that come out together (see `Together`). Kept between runs.
-    private(set) var together = Together() {
-        didSet {
-            guard together != oldValue else { return }
-            UserDefaults.standard.set(together.sets, forKey: "v2.together")
-            recompose()
-        }
-    }
-    /// The app last brought out by a pick: what ⌥-click adds to.
-    private var stage: String?
-    /// Apps the dock itself is hiding, so their hiding isn't taken for yours.
-    private var hiddenByDock: Set<pid_t> = []
-
-    private func path(of app: NSRunningApplication) -> String? {
-        state.apps.first { $0.pid == app.processIdentifier }?.path ?? app.bundleURL.map { Paths.canonical($0) }
-    }
-
-    /// ⌥-click with Solo on: the app joins what's out, and comes back with it.
-    private func bringTogether(_ path: String) {
-        guard Settings.shared.solo else { return }
-        func out(_ app: RunningApp) -> Bool { !app.hidden && app.windows.contains { !$0.minimized } }
-        // What you're looking at; with nothing in front (the desktop), what was last picked.
-        let anchor = state.apps.first { $0.pid == state.frontPid && $0.path != path && out($0) } ?? state.apps.first { $0.path == stage && out($0) }
-        guard let anchor, anchor.path != path else { return }
-        together.join(path, with: anchor.path)
-        putBeside(path, anchor.path)
-        wantSideBySide(path, with: anchor.path, front: path)
-        stage = anchor.path
-    }
-
-    /// An app that joins a set moves to sit under its set in your list, when
-    /// both are kept in the same place (the list itself, or one folder).
-    private func putBeside(_ path: String, _ other: String) {
-        guard let a = DockList.entry(forPath: path, in: entries), let b = DockList.entry(forPath: other, in: entries),
-              DockList.parent(of: a, in: entries) == DockList.parent(of: b, in: entries) else { return }
-        let siblings = DockList.parent(of: b, in: entries).flatMap { DockList.find($0, in: entries)?.children } ?? entries
-        let mates = Set(together.companions(of: path))
-        // After the last of the set's apps that follow `other` directly.
-        guard var i = siblings.firstIndex(where: { $0.id == b }) else { return }
-        while i + 1 < siblings.count, let p = siblings[i + 1].app?.path, mates.contains(p) { i += 1 }
-        guard siblings[i].id != a else { return }
-        setEntries(DockList.moving(a, to: .after(siblings[i].id), in: entries))
-    }
-
-    /// An app was hidden. By the dock, that's Solo at work; by you (⌘H, or
-    /// a click on the app in front), it's put away and leaves its set.
-    func appHidden(_ app: NSRunningApplication) {
-        if hiddenByDock.remove(app.processIdentifier) != nil { return }
-        if let path = path(of: app) { together.leave(path) }
-    }
-
-    /// Just this app, and no longer with the ones it came out with.
-    func showAlone(_ row: Row) {
-        guard case .app(let ref, _, _) = row.kind else { return }
-        together.leave(ref.path)
-        pick(row, Modifiers(showOnly: true))
-    }
-
-    func leaveSet(_ path: String) { together.leave(path) }
-
-    func companions(of path: String) -> [String] { Settings.shared.solo ? together.companions(of: path) : [] }
 
     /// Solo: once the picked app is in front, every other app is hidden.
     /// Nothing is hidden before that, so the desktop never shows empty, and
@@ -713,7 +983,6 @@ final class Store {
             recent.removeAll { $0 == pid }
             recent.insert(pid, at: 0)
         }
-        hiddenByDock.remove(pid)
         soloIfFront(app)
     }
 
@@ -722,32 +991,7 @@ final class Store {
         guard Date().timeIntervalSince(waiting.at) < 10 else { soloWaiting = nil; return }
         guard app.isActive, NSEvent.pressedMouseButtons == 0 else { return }
         soloWaiting = nil
-        let me = ProcessInfo.processInfo.processIdentifier
-        let picked = path(of: app)
-        let with = Set(picked.map { together.companions(of: $0) } ?? [])
-        stage = picked
-        for other in NSWorkspace.shared.runningApplications
-        where other.activationPolicy == .regular && other.processIdentifier != app.processIdentifier
-            && other.processIdentifier != me {
-            if let p = path(of: other), with.contains(p) {
-                // Its set comes out with it, each window where it was left.
-                if other.isHidden { other.unhide() }
-            } else if !other.isHidden {
-                hiddenByDock.insert(other.processIdentifier)
-                other.hide()
-            }
-        }
-        if Settings.shared.startSets {
-            // The set's apps that aren't running are started behind the pick.
-            let running = Set(NSWorkspace.shared.runningApplications.compactMap { path(of: $0) })
-            for p in with where !running.contains(p) && FileManager.default.fileExists(atPath: p) {
-                let config = NSWorkspace.OpenConfiguration()
-                config.activates = false
-                NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: p), configuration: config) { _, _ in
-                    DispatchQueue.main.async { Scanner.shared.request() }
-                }
-            }
-        }
+        hideAll(but: [app.processIdentifier])
         Scanner.shared.request()
     }
 
@@ -766,7 +1010,7 @@ final class Store {
                 $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isHidden
             }
             desktopFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            apps.forEach { hiddenByDock.insert($0.processIdentifier); $0.hide() }
+            apps.forEach { $0.hide() }
             desktopSeenHidden = []
             desktopCleared = apps.map(\.processIdentifier)
         } else {
