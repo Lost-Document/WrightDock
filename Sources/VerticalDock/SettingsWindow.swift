@@ -33,7 +33,7 @@ private struct SettingsView: View {
                 if settings.mode == .strip {
                     Toggle(isOn: $settings.openOnHover) {
                         Text("Open when pointed at")
-                        Text("Off, the strip stays a column of icons. Clicks, drags and right-clicks work on it as they are; ⌥Space and the switcher still open the dock.")
+                        Text("Off, the strip stays a column of icons, and pointing at one shows its name. Clicks, drags and right-clicks work on it as they are; ⌥Space and the switcher still open the dock.")
                     }
                 }
                 Picker("Screen edge", selection: $settings.edge) {
@@ -74,6 +74,10 @@ private struct SettingsView: View {
                 Toggle(isOn: $settings.clickAgainPutsAway) {
                     Text("Click again puts it away")
                     Text("Clicking the app in front hides it; clicking the window in front minimizes it.")
+                }
+                Toggle(isOn: $settings.redQuits) {
+                    Text("Red button quits an app with its last window")
+                    Text("Not Finder, an app with a menu bar icon, or one that's using sound. ⌘W only closes the window. Right-click an app in the dock to decide for that one.")
                 }
                 Toggle(isOn: $settings.solo) {
                     Text("Solo")

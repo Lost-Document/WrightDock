@@ -269,6 +269,32 @@ private func same(_ a: [CGRect], _ b: [CGRect]) -> Bool { a.count == b.count && 
 
 private let wide: CGFloat = 1.78
 
+struct RedButtonRules {
+    private func says(_ f: LastWindow.Facts, _ on: Bool = true, _ rule: LastWindow.Rule? = nil) -> LastWindow.Verdict {
+        LastWindow.verdict(f, setting: on, rule: rule)
+    }
+
+    func quitsOnlyWithTheLastWindow() {
+        expect(says(.init()) == .quit)
+        expect(says(.init(windowsLeft: 1)) == .keep(because: nil))
+        expect(says(.init(), false) == .keep(because: nil))
+        // Even an app you said to quit has to be out of windows first.
+        expect(says(.init(windowsLeft: 2), true, .quit) == .keep(because: nil))
+    }
+
+    func appsThatWorkWithoutAWindowStay() {
+        expect(says(.init(inMenuBar: true)) == .keep(because: nil))
+        expect(says(.init(usingAudio: true)) != .quit)
+        expect(says(.init(isFinder: true), true, .quit) == .keep(because: nil))
+    }
+
+    func whatYouSayAboutOneAppWins() {
+        expect(says(.init(inMenuBar: true, usingAudio: true), true, .quit) == .quit)
+        expect(says(.init(), false, .quit) == .quit)
+        expect(says(.init(), true, .keep) == .keep(because: nil))
+    }
+}
+
 struct TilingRules {
     func evenTilesReadLikeTheLittleMaps() {
         expect(Tiling.even(2, aspect: wide) == [Arrange.left, Arrange.right])
@@ -386,6 +412,11 @@ struct SplitRules {
         expect(rows[2].pane?.index == 0 && rows[3].pane?.index == 1 && rows[2].card == id)
         expect(rows[3].detail == "Inbox")
         expect(rows[4].soleWindow?.id == 11 && rows[4].pane == nil && rows[4].mark == .running)
+        // Put away: every pane is hidden, and the card says so too.
+        var gone = state
+        for i in gone.apps.indices where gone.apps[i].path != notes.path { gone.apps[i].hidden = true }
+        gone.frontPid = 1
+        expect(Compose.rows(entries: [], state: gone, options: ComposeOptions(splits: s.all, out: id))[1].mark == .away)
         // Out by itself, the pane is marked and the card isn't.
         let alone = Compose.rows(entries: [], state: state, options: ComposeOptions(splits: s.all))
         expect(alone[1].mark == .none && alone[2].mark == .front)
@@ -646,6 +677,12 @@ func runAll() {
     try! Editing().theFileSurvivesARoundTripAndMissingFields()
     current = "Displays.aWindowBelongsToTheDisplayItOverlapsMost"
     Displays().aWindowBelongsToTheDisplayItOverlapsMost()
+    current = "RedButtonRules.quitsOnlyWithTheLastWindow"
+    RedButtonRules().quitsOnlyWithTheLastWindow()
+    current = "RedButtonRules.appsThatWorkWithoutAWindowStay"
+    RedButtonRules().appsThatWorkWithoutAWindowStay()
+    current = "RedButtonRules.whatYouSayAboutOneAppWins"
+    RedButtonRules().whatYouSayAboutOneAppWins()
     current = "TilingRules.evenTilesReadLikeTheLittleMaps"
     TilingRules().evenTilesReadLikeTheLittleMaps()
     current = "TilingRules.theOnesBesideAClosedPaneTakeItsRoom"

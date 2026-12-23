@@ -129,6 +129,41 @@ enum AX {
         return windowID(w)
     }
 
+    // MARK: The red button
+
+    /// The red button under this point, with the window it closes. Asks the
+    /// app that's there, so not on the main thread.
+    static func closeButton(at p: CGPoint) -> (pid_t, CGWindowID, CGRect)? {
+        let all = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(all, 0.3)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(all, Float(p.x), Float(p.y), &hit) == .success, let hit,
+              string(hit, kAXSubroleAttribute as String) == kAXCloseButtonSubrole as String,
+              let window = element(hit, kAXWindowAttribute as String) ?? element(hit, kAXParentAttribute as String),
+              let id = windowID(window), let button = frame(hit) else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(window, &pid) == .success else { return nil }
+        return (pid, id, button)
+    }
+
+    /// Every window the app still has: on this desktop, minimized, or on
+    /// another one. Nil if the app doesn't answer: that's not the same as none.
+    static func windowsLeft(pid: pid_t) -> Set<CGWindowID>? {
+        var list: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app(pid, timeout: 1), kAXWindowsAttribute as CFString, &list) == .success,
+              let elsewhere = Spaces.windowsElsewhere(pid: pid) else { return nil }
+        let here = (list as? [AXUIElement] ?? []).filter {
+            let kind = string($0, kAXSubroleAttribute as String)
+            return kind == kAXStandardWindowSubrole as String || kind == kAXDialogSubrole as String
+        }
+        return Set(here.compactMap(windowID)).union(elsewhere)
+    }
+
+    /// Whether the app has an icon at the right of the menu bar.
+    static func hasMenuBarItem(pid: pid_t) -> Bool {
+        element(app(pid), "AXExtrasMenuBar").map { !children($0).isEmpty } ?? false
+    }
+
     // MARK: Finding a window again
 
     private static let lock = NSLock()
@@ -158,7 +193,8 @@ enum AX {
     /// Brings one window forward, out of the Dock first if it's there, then
     /// its app. The window's real state is read now, not taken from a list
     /// that may be a moment old.
-    static func show(_ window: WindowInfo) {
+    /// `wanted`: false once you've picked something else; then it isn't asked again.
+    static func show(_ window: WindowInfo, wanted: () -> Bool = { true }) {
         guard let app = NSRunningApplication(processIdentifier: window.pid) else { return }
         let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
         guard let w = element(for: window) else { activate(app); return }
@@ -172,7 +208,7 @@ enum AX {
         }
         raise()
         activate(app)
-        confirmFront(app, before: before, again: raise)
+        confirmFront(app, before: before, wanted: wanted, again: raise)
     }
 
     static func setMinimized(_ window: WindowInfo, _ minimized: Bool) {
@@ -203,15 +239,18 @@ enum AX {
     /// if it was still busy. Stops as soon as it's in front. `before` is the
     /// app that was in front when the pick was made: if some other app has
     /// come forward since, you've moved on, and asking again would pull you back.
-    static func confirmFront(_ app: NSRunningApplication, before: pid_t?, again: (() -> Void)? = nil) {
+    static func confirmFront(_ app: NSRunningApplication, before: pid_t?, wanted: () -> Bool = { true }, again: (() -> Void)? = nil) {
+        var wasOut = false
         // An app that's busy (still starting, or opening a document) can let
         // a request go by, so it's asked up to three more times.
         for _ in 0..<3 {
             for _ in 0..<4 {
                 Thread.sleep(forTimeInterval: 0.08)
                 if app.isTerminated || app.isActive { return }
+                // It came out and was hidden since: put away on purpose.
+                if !app.isHidden { wasOut = true } else if wasOut { return }
             }
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == before else { return }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == before, wanted() else { return }
             again?()
             activate(app)
         }

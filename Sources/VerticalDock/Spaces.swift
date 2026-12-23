@@ -1,12 +1,10 @@
 import AppKit
 
-/// Which macOS Space (desktop) is in front, and which apps have windows on it.
+/// Which macOS Space (desktop) is in front, and which windows are on it.
 ///
-/// A Space is named by the id macOS keeps for it across restarts ("main" for
-/// the first desktop, which macOS gives an empty id). macOS has no public way
-/// to read this, so it uses the window server's own functions, as Spaces tools
-/// do. They're looked up when the app runs: if a future macOS removes them,
-/// `currentKey()` returns nil and the dock uses one shared pinned list.
+/// macOS has no public way to read this, so it uses the window server's own
+/// functions, as Spaces tools do. They're looked up when the app runs: if a
+/// future macOS removes them, windows on every desktop are listed.
 ///
 /// Which apps have windows on screen comes from a public call that needs no
 /// permission (window owners and positions, never their titles or contents).
@@ -24,9 +22,6 @@ enum Spaces {
     private static let mainConnection = function("CGSMainConnectionID", as: MainConnection.self)
     private static let activeSpace = function("CGSGetActiveSpace", as: ActiveSpace.self)
     private static let copyDisplaySpaces = function("CGSCopyManagedDisplaySpaces", as: CopyDisplaySpaces.self)
-
-    /// "main" for the first desktop, whose id macOS leaves empty.
-    static func key(forID id: String) -> String { id.isEmpty ? "main" : id }
 
     private static func displays() -> [[String: Any]] {
         guard let connection = mainConnection, let copy = copyDisplaySpaces,
@@ -66,14 +61,6 @@ enum Spaces {
         return nil
     }
 
-    /// The Space in front, or nil if macOS won't say.
-    static func currentKey() -> String? {
-        guard let connection = mainConnection, let active = activeSpace else { return nil }
-        let id = active(connection())
-        guard let space = allSpaces().first(where: { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value == id }) else { return nil }
-        return key(forID: space["uuid"] as? String ?? "")
-    }
-
     /// Whether the Space in front is a full-screen app's (or a tiled pair's)
     /// rather than a desktop.
     static func currentIsFullScreen() -> Bool {
@@ -82,13 +69,6 @@ enum Spaces {
         let id = active(connection())
         guard let space = allSpaces().first(where: { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value == id }) else { return false }
         return (space["type"] as? NSNumber)?.intValue != 0
-    }
-
-    /// Every desktop that exists now (not full-screen apps).
-    static func desktopKeys() -> [String] {
-        allSpaces()
-            .filter { ($0["type"] as? NSNumber)?.intValue == 0 }
-            .map { key(forID: $0["uuid"] as? String ?? "") }
     }
 
     /// A window as the window server reports it: enough to decide if it's real.
@@ -150,6 +130,17 @@ enum Spaces {
         stored.merge(seen) { _, new in new }
         seenLock.unlock()
         return found
+    }
+
+    /// The app's windows on desktops that aren't in front. Nil if macOS won't say.
+    static func windowsElsewhere(pid: pid_t) -> Set<CGWindowID>? {
+        guard let connection = mainConnection, let spacesFor = spacesForWindows, let here = frontSpaces() else { return nil }
+        let cid = connection()
+        return Set(realWindows(screenWindows(onScreenOnly: false)).filter { w in
+            guard w.pid == pid else { return false }
+            let spaces = (spacesFor(cid, 7, [NSNumber(value: w.id)] as CFArray)?.takeRetainedValue() as? [NSNumber]) ?? []
+            return !spaces.isEmpty && !spaces.contains { here.contains($0.uint64Value) }
+        }.map(\.id))
     }
 
     /// The Space each window was last seen on. A minimized window belongs to

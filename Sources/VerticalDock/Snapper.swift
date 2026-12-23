@@ -44,7 +44,7 @@ final class Snapper {
     static var pointerForChecks: CGPoint?
 
     /// The pointer with the top left of the main display as origin, as windows are measured.
-    private static func pointer() -> CGPoint {
+    static func pointer() -> CGPoint {
         let p = NSEvent.mouseLocation
         return CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - p.y)
     }

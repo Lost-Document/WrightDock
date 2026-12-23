@@ -261,7 +261,8 @@ enum Placer {
                 let ordered = split.panes.filter { $0.id != front } + split.panes.filter { $0.id == front }
                 let present = ordered.compactMap { found[$0.id] }
                 for (i, (w, e)) in present.enumerated() {
-                    if i == present.count - 1 || !solo { AX.show(w); continue }
+                    guard wanted() else { break }
+                    if i == present.count - 1 || !solo { AX.show(w, wanted: wanted); continue }
                     // The rest will be hidden: these only need to be out.
                     NSRunningApplication(processIdentifier: w.pid)?.unhide()
                     AXUIElementPerformAction(e, kAXRaiseAction as CFString)

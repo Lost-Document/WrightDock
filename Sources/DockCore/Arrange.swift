@@ -178,7 +178,7 @@ public struct Trail: Sendable {
     public var target: Stop? { target(skipping: { _ in false }) }
 
     /// Where Back goes when some stops don't count as somewhere else: the
-    /// apps out together with the current one.
+    /// windows of the split the current one is in.
     public func target(skipping skip: (Stop) -> Bool) -> Stop? { stops.first { $0 != current && !skip($0) } }
 
     /// Call whenever what's in front is read. `time` in seconds.

@@ -47,11 +47,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.syncBackKey()
             self.syncArrangeKeys()
             Snapper.shared.sync()
+            RedButton.shared.sync()
             Store.shared.recompose()
         }
         syncBackKey()
         syncArrangeKeys()
         Snapper.shared.sync()
+        RedButton.shared.sync()
 
         HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { DockController.shared.toggleSearch() }
 
@@ -71,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let allowed = AX.trusted
             guard allowed != Settings.shared.accessAllowed else { return }
             Settings.shared.accessAllowed = allowed
+            RedButton.shared.sync()
+            DockController.shared.coverStrip()
             Store.shared.recompose()
             Scanner.shared.request()
         }

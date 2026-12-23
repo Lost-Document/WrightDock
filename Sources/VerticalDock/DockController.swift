@@ -106,6 +106,10 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let noticePanel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private let notice = NSTextField(labelWithString: "")
 
+    /// The name of the icon under the pointer, beside the strip.
+    private let tagPanel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    private let tag = NSTextField(labelWithString: "")
+
     private let store = Store.shared
     private let settings = Settings.shared
 
@@ -159,27 +163,31 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         list.controller = self
         root.addSubview(scroll)
 
-        notice.font = .systemFont(ofSize: 12)
-        notice.textColor = .labelColor
-        notice.lineBreakMode = .byTruncatingTail
-        noticePanel.level = panel.level
-        noticePanel.collectionBehavior = panel.collectionBehavior
-        noticePanel.isOpaque = false
-        noticePanel.backgroundColor = .clear
-        noticePanel.hasShadow = true
-        noticePanel.ignoresMouseEvents = true
-        let bubble = NSVisualEffectView()
-        bubble.material = .hudWindow
-        bubble.state = .active
-        bubble.wantsLayer = true
-        bubble.layer?.cornerRadius = 9
-        bubble.addSubview(notice)
-        noticePanel.contentView = bubble
+        for (panel, label) in [(noticePanel, notice), (tagPanel, tag)] {
+            label.font = .systemFont(ofSize: 12)
+            label.textColor = .labelColor
+            label.lineBreakMode = .byTruncatingTail
+            panel.level = self.panel.level
+            panel.collectionBehavior = self.panel.collectionBehavior
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.ignoresMouseEvents = true
+            panel.animationBehavior = .none
+            let bubble = NSVisualEffectView()
+            bubble.material = .hudWindow
+            bubble.state = .active
+            bubble.wantsLayer = true
+            bubble.layer?.cornerRadius = 9
+            bubble.addSubview(label)
+            panel.contentView = bubble
+        }
     }
 
     func start() {
         store.onChange = { [weak self] in self?.reload() }
         store.onNotice = { [weak self] in self?.say($0) }
+        StripShield.shared.onMove = { [weak self] in self?.pointerMoved() }
 
         let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseUp]
         monitors.append(NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] _ in self?.pointerMoved() } as Any)
@@ -193,9 +201,14 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } as Any)
 
         let center = NotificationCenter.default
-        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in self?.menuOpen = true }
+        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.menuOpen = true
+            self?.coverStrip()
+            self?.showTag()
+        }
         center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
             self?.menuOpen = false
+            self?.coverStrip()
             self?.pointerMoved()
         }
         for name in [NSApplication.didChangeScreenParametersNotification, Settings.changed, SystemDock.changed] {
@@ -223,6 +236,35 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         store.recompose()
         layout(animated: false)
         reload()
+        coverStrip()
+    }
+
+    /// Over the strip, the macOS Dock underneath isn't to notice the pointer.
+    /// A menu of ours can reach over it and needs the moves itself.
+    func coverStrip() {
+        guard SystemDock.shared.holdsSpace, !menuOpen, let strip = closedFrame, let top = screen?.frame.maxY else {
+            StripShield.shared.cover(nil)
+            return
+        }
+        StripShield.shared.cover(CGRect(x: strip.minX, y: top - strip.maxY, width: strip.width, height: strip.height))
+    }
+
+    /// The strip alone doesn't say what an icon is: pointing at one does.
+    private func showTag() {
+        let p = pretendPointer ?? NSEvent.mouseLocation
+        guard !expanded, !settings.openOnHover, !menuOpen, !list.isDragging, NSEvent.pressedMouseButtons == 0, let strip = closedFrame, strip.contains(p),
+              let (row, y) = list.row(atScreen: p), let name = store.fullName(of: row) else {
+            tag.stringValue = ""
+            tagPanel.orderOut(nil)
+            return
+        }
+        guard name != tag.stringValue || abs(tagPanel.frame.midY - y) > 1 || !tagPanel.isVisible else { return }
+        tag.stringValue = name
+        tag.sizeToFit()
+        let w = min(tag.frame.width, 360), h = tag.frame.height
+        tag.frame = NSRect(x: 10, y: 5, width: w, height: h)
+        tagPanel.setFrame(NSRect(x: onRight ? strip.minX - 8 - w - 20 : strip.maxX + 8, y: (y - (h + 10) / 2).rounded(), width: w + 20, height: h + 10), display: true)
+        tagPanel.orderFrontRegardless()
     }
 
     // MARK: Where the dock sits
@@ -313,17 +355,16 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func reload() {
         list.set(rows: store.shown, hints: store.showHints ? store.hints : [:], selection: store.selection, metrics: settings.metrics)
         sizeList()
-        if let s = store.selection, s < store.shown.count { scrollToRow(s) }
-    }
-
-    private func scrollToRow(_ i: Int) {
-        list.scrollTo(row: i)
+        if let s = store.selection, s < store.shown.count { list.scrollTo(row: s) }
+        if tagPanel.isVisible { showTag() }
     }
 
     // MARK: Opening and closing
 
     private func pointerMoved() {
         store.setPointerOnDock(isPointerInside && panel.isVisible)
+        list.refreshHover()
+        defer { showTag() }
         if expanded {
             if isPointerInside {
                 pointerVisited = true
@@ -593,6 +634,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 add("Keep in Dock") { [store] in store.pin(ref) }
             }
             add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ref.path)]) }
+            if !ref.path.hasSuffix("/Finder.app") { menu.addItem(whenClosed(ref)) }
             if let sole = row?.soleWindow {
                 menu.addItem(.separator())
                 addArranging(sole, to: menu)
@@ -660,6 +702,21 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return menu
     }
 
+    /// What the red button on this app's last window does.
+    private func whenClosed(_ ref: AppRef) -> NSMenuItem {
+        let item = NSMenuItem(title: "When Its Last Window Closes", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        let now = RedButton.shared.rule(for: ref.path)
+        for (title, rule) in [("As in Settings (\(settings.redQuits ? "Quit" : "Keep Running"))", nil), ("Quit", LastWindow.Rule.quit), ("Keep Running", .keep)] {
+            let choice = ActionItem(title) { RedButton.shared.setRule(rule, for: ref.path) }
+            choice.state = now == rule ? .on : .off
+            sub.addItem(choice)
+        }
+        item.submenu = sub
+        return item
+    }
+
     /// Into the split that's out (as ⌥-click), or out of its own.
     private func addSplitting(_ row: Row?, to menu: NSMenu) {
         guard let row else { return }
@@ -725,11 +782,13 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                    "access=\(AX.trusted) dockChanged=\(SystemDock.shared.isChanged) holdsSpace=\(SystemDock.shared.holdsSpace)",
                    "query=\"\(store.query)\" selection=\(store.selection.map(String.init) ?? "-") apps=\(store.state.apps.count) front=\(store.state.frontPid ?? 0)/\(store.state.frontWindow ?? 0)"]
         out.append("snap=\(Snapper.shared.describe) gap=\(settings.gap.rawValue) width=\(Int(settings.metrics.fullWidth)) row=\(Int(settings.metrics.row)) translucent=\(settings.translucent) edge=\(settings.edge.rawValue)")
-let tiles = store.splits.all.map { split in
+        let tiles = store.splits.all.map { split in
             split.inOrder.map { p in "\(p.app.name.replacingOccurrences(of: " ", with: "_"))@\(Int((p.box.minX * 100).rounded())),\(Int((p.box.minY * 100).rounded())),\(Int((p.box.width * 100).rounded())),\(Int((p.box.height * 100).rounded()))" }.joined(separator: "+")
         }
         out.append("splits=\(tiles.joined(separator: "|")) out=\(store.splitOut?.uuidString ?? "-")")
         out.append("selected=\(store.selection.flatMap { $0 < store.shown.count ? store.shown[$0].id : nil } ?? "-")")
+        out.append("tag=\(tagPanel.isVisible ? tag.stringValue.replacingOccurrences(of: " ", with: "_") : "-")")
+        out.append("redbutton=\(RedButton.shared.decided)")
         if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
             let hint = store.hints[row.id].map { String($0) } ?? " "
@@ -846,6 +905,7 @@ let tiles = store.splits.all.map { split in
             case "switcher": settings.switcher = SwitcherKey(rawValue: kv[1]) ?? .off
             case "arrangeKeys": settings.arrangeKeys = kv[1] == "true"
             case "snap": settings.snap = kv[1] == "true"
+            case "redQuits": settings.redQuits = kv[1] == "true"
             case "hover": settings.openOnHover = kv[1] == "true"
             case "makeRoom": settings.makeRoom = kv[1] == "true"
             case "edge": settings.edge = DockEdge(rawValue: kv[1]) ?? .left

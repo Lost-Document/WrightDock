@@ -88,6 +88,14 @@ final class DockListView: NSView {
 
     private func index(at p: NSPoint) -> Int? { frames.firstIndex { $0.contains(p) } }
 
+    /// The row at a point on screen, and its middle there, for its name tag.
+    func row(atScreen p: NSPoint) -> (Row, CGFloat)? {
+        guard let window else { return nil }
+        let q = convert(window.convertPoint(fromScreen: p), from: nil)
+        guard visibleRect.contains(q), let i = index(at: q) else { return nil }
+        return (rows[i], window.convertPoint(toScreen: convert(NSPoint(x: 0, y: frames[i].midY), to: nil)).y)
+    }
+
     func scrollTo(row i: Int) {
         guard i < frames.count else { return }
         scrollToVisible(frames[i].insetBy(dx: 0, dy: -4))

@@ -95,6 +95,8 @@ final class Settings: ObservableObject {
 
     @Published var mode: DockMode { didSet { save("mode", mode.rawValue) } }
     @Published var openOnHover: Bool { didSet { save("openOnHover", openOnHover) } }
+    /// Closing an app's last window with its red button quits the app.
+    @Published var redQuits: Bool { didSet { save("redQuits", redQuits) } }
     @Published var edge: DockEdge { didSet { save("edge", edge.rawValue) } }
     @Published var textSize: TextSize { didSet { save("textSize", textSize.rawValue) } }
     @Published var showWindows: Bool { didSet { save("showWindows", showWindows) } }
@@ -128,6 +130,7 @@ final class Settings: ObservableObject {
             "v2.snap": true, "v2.makeRoom": true, "v2.openOnHover": true,
         ])
         mode = DockMode(rawValue: d.string(forKey: "v2.mode") ?? "") ?? .strip
+        redQuits = d.bool(forKey: "v2.redQuits")
         openOnHover = d.bool(forKey: "v2.openOnHover")
         edge = DockEdge(rawValue: d.string(forKey: "v2.edge") ?? "") ?? .left
         textSize = TextSize(rawValue: d.string(forKey: "v2.textSize") ?? "") ?? .regular

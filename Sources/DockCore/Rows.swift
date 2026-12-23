@@ -335,7 +335,10 @@ struct Cards {
             row.pane = PanePlace(split: split.id, pane: pane.id, boxes: boxes, index: i)
             out.append(row)
         }
-        if self.out == split.id { heading.mark = out.contains { $0.mark == .front } ? .front : .running }
+        if self.out == split.id {
+            // Put away, it waits like its panes do.
+            heading.mark = out.contains { $0.mark == .front } ? .front : out.contains { $0.mark == .running } ? .running : .away
+        }
         return [heading] + out
     }
 

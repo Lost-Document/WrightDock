@@ -123,6 +123,7 @@ final class Store {
                 recent.insert(front, at: 0)
             }
         }
+        RedButton.shared.look()
         // A started app has arrived, or has had long enough to.
         let here = Set(new.apps.map(\.path))
         launching = launching.filter { !here.contains($0.key) && Date().timeIntervalSince($0.value) < 20 }
@@ -176,6 +177,16 @@ final class Store {
         onChange?()
     }
 
+    /// What a row is, in full, for a name tag. Nil for what isn't anything to pick.
+    func fullName(of row: Row) -> String? {
+        switch row.kind {
+        case .split(let id, let name, _): return splits[id]?.contents ?? name
+        case .window(let w, let ref): return "\(ref.name) — \(w.title)"
+        case .app(let ref, _, _): return row.pane != nil ? row.detail.map { "\(ref.name) — \($0)" } ?? ref.name : ref.name
+        default: return row.isPickable ? row.title : nil
+        }
+    }
+
     /// Moves the arrow-key selection to the next row that can be picked.
     func moveSelection(_ step: Int) {
         let list = shown
@@ -203,12 +214,17 @@ final class Store {
         var mods = mods
         if !query.isEmpty { mods.showOnly = true }
         switch row.kind {
+        case .folder, .divider, .header: break
+        case .split: picks += 1
+        default: picks += 1; asked = nil
+        }
+        switch row.kind {
         case .app, .window: desktopCleared = [] // picking something ends "Bring windows back"
         default: break
         }
         switch row.kind {
         case .split(let id, _, _):
-            if row.mark == .front, Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly { putAway(split: id) } else { bringOut(split: id) }
+            if isOut(split: id, mark: row.mark), Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly { putAway(split: id) } else { bringOut(split: id) }
         case .app, .window:
             // ⌥ with Solo on: it joins what's out.
             if mods.option, !mods.command, joinWhatsOut(row) { break }
@@ -247,8 +263,7 @@ final class Store {
         }
         // Already in front: with "Click again puts it away", it goes.
         if mark == .front, Settings.shared.clickAgainPutsAway, !mods.option, !mods.showOnly {
-            app.hide()
-            Scanner.shared.request()
+            putAway([ref.path])
             return
         }
         wantSolo(app, mods)
@@ -357,8 +372,23 @@ final class Store {
     /// ⌥` or the Back row: to what you were in before. Again flips back.
     func goBack() {
         let skip = outWithCurrent()
-        guard Settings.shared.back, let stop = trail.back(at: ProcessInfo.processInfo.systemUptime, skipping: skip),
-              let app = NSRunningApplication(processIdentifier: stop.pid) else { return }
+        guard Settings.shared.back, let stop = trail.back(at: ProcessInfo.processInfo.systemUptime, skipping: skip) else { return }
+        go(to: stop)
+    }
+
+    /// An app's last window was closed. With Solo everything else may be
+    /// hidden, which would leave an empty screen: what was out before comes back.
+    func leftEmpty(by pid: pid_t) {
+        guard Settings.shared.solo, desktopCleared.isEmpty,
+              !state.apps.contains(where: { $0.pid != pid && !$0.hidden && $0.windows.contains { !$0.minimized } }),
+              let stop = trail.back(at: ProcessInfo.processInfo.systemUptime, skipping: { $0.pid == pid }) else { return }
+        go(to: stop)
+    }
+
+    private func go(to stop: Trail.Stop) {
+        picks += 1
+        asked = nil
+        guard let app = NSRunningApplication(processIdentifier: stop.pid) else { return }
         noteInput()
         let path = state.apps.first { $0.pid == stop.pid }?.path ?? ""
         let pane = splits.pane(window: stop.window, app: path)
@@ -643,6 +673,23 @@ final class Store {
     /// Counts picks, so a slow one can tell it's been overtaken.
     private var picks = 0
 
+    /// What you last asked of a split. Windows take a moment to come and go,
+    /// so until they have, a click turns this around, not what was last read.
+    private var asked: (split: UUID, out: Bool, until: Date)?
+
+    private func isOut(split id: UUID, mark: Mark) -> Bool {
+        if let asked, asked.split == id, asked.until > Date() { return asked.out }
+        return mark == .front
+    }
+
+    /// It's done: the next reading of the windows is about to say the same.
+    private func answered(_ pick: Int) {
+        if pick == picks { asked?.until = Date().addingTimeInterval(1) }
+    }
+
+    /// Splits on their way out: their windows are between places.
+    private var presenting = 0
+
     var splitOut: UUID? { if case .split(let id) = stage, splits[id] != nil { return id } else { return nil } }
 
     /// The split that's out, if what's in front is one of its panes.
@@ -655,17 +702,7 @@ final class Store {
     private func loadSplits() {
         if let data = try? Data(contentsOf: splitsFile), let saved = try? JSONDecoder().decode([Split].self, from: data) {
             splits = Splits(saved)
-        } else if let old = UserDefaults.standard.array(forKey: "v2.together") as? [[String]] {
-            // Sets, as they were before splits.
-            var made = Splits()
-            for set in old where set.count >= 2 {
-                let boxes = Tiling.even(min(set.count, Splits.most), aspect: Placer.aspect())
-                made.add(Split(panes: zip(set, boxes).map { Pane(app: AppRef(path: $0), box: $1) }))
-            }
-            splits = made
-            saveSplits()
         }
-        UserDefaults.standard.removeObject(forKey: "v2.together")
     }
 
     private func saveSplits() {
@@ -706,7 +743,7 @@ final class Store {
         case .pane(let id): (watched, single) = (splits.pane(id).flatMap(info).map { [$0] } ?? [], true)
         case nil: (watched, single) = ([], false)
         }
-        guard !watched.isEmpty else { go(); return }
+        guard !watched.isEmpty, presenting == 0 else { go(); return }
         let area = Placer.usableArea(), gap = Settings.shared.gap.points
         AX.actions.async {
             let frames = watched.map { AX.restingFrame(of: $0.window) }
@@ -732,15 +769,19 @@ final class Store {
     /// its tile, and with Solo everything else is hidden.
     func bringOut(split id: UUID, focus: UUID? = nil) {
         noteInput()
+        picks += 1
+        let pick = picks
+        asked = (id, true, .distantFuture)
         settle { [self] in
-            guard let split = splits[id] else { return }
+            guard pick == picks, let split = splits[id] else { return }
             soloWaiting = nil
             stage = .split(id)
-            picks += 1
-            let pick = picks
+            presenting += 1
             let first = focus ?? split.panes.first { $0.window != nil && $0.window == state.frontWindow }?.id ?? split.inOrder.first?.id
             Placer.present(split, front: first, taken: splits.windows(except: id), solo: Settings.shared.solo,
                            wanted: { DispatchQueue.main.sync { self.picks == pick } }) { [self] shown in
+                presenting -= 1
+                answered(pick)
                 var now = splits
                 for (pane, r) in shown {
                     // A layout just opened can want a window that's in another split.
@@ -766,8 +807,7 @@ final class Store {
     private func bringOut(pane id: UUID, mark: Mark, _ mods: Modifiers) {
         guard let pane = splits.pane(id) else { return }
         if mark == .front, splitOut == nil, Settings.shared.clickAgainPutsAway, !mods.showOnly {
-            state.apps.first { $0.path == pane.app.path }.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.hide()
-            Scanner.shared.request()
+            putAway([pane.app.path])
             return
         }
         settle { [self] in
@@ -796,17 +836,76 @@ final class Store {
 
     private func putAway(split id: UUID) {
         guard let split = splits[id] else { return }
-        let paths = Set(split.panes.map(\.app.path))
-        for app in state.apps where paths.contains(app.path) { NSRunningApplication(processIdentifier: app.pid)?.hide() }
-        Scanner.shared.request()
+        asked = (id, false, .distantFuture)
+        putAway(Set(split.panes.map(\.app.path)))
     }
 
+    /// Hides these apps, and sees to it that they are hidden. When the app in
+    /// front hides, macOS brings the next one forward, which shows it again
+    /// even if it was just told to hide. So the one in front goes last, and
+    /// they're watched until all have stayed hidden for a moment.
+    ///
+    /// macOS also won't hide the last app that's showing. With nothing else
+    /// out (Solo, mostly), Finder comes forward first: that's the desktop.
+    private func putAway(_ paths: Set<String>) {
+        soloWaiting = nil
+        picks += 1
+        let pick = picks
+        let apps = NSWorkspace.shared.runningApplications.filter { a in
+            a.activationPolicy == .regular && a.bundleURL.map { paths.contains(Paths.canonical($0)) } == true
+        }
+        let start = Date()
+        var quietSince: Date?
+        let me = ProcessInfo.processInfo.processIdentifier
+        var desktopAsked = false
+        func toDesktop() {
+            desktopAsked = true
+            guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first,
+                  !apps.contains(finder) else { return }
+            DispatchQueue.global(qos: .userInteractive).async { AX.activate(finder) }
+        }
+        if !NSWorkspace.shared.runningApplications.contains(where: {
+            $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != me && !apps.contains($0)
+        }) { toDesktop() }
+        func look() {
+            guard pick == picks else { return }
+            let now = Date()
+            let out = apps.filter { !$0.isTerminated && !$0.isHidden }
+            if out.isEmpty {
+                if quietSince == nil { quietSince = now; Scanner.shared.request() }
+            } else {
+                quietSince = nil
+                if !desktopAsked, now.timeIntervalSince(start) > 0.5 { toDesktop() }
+                let behind = out.filter { !$0.isActive }
+                // One that won't hide doesn't keep the front one out.
+                (behind.isEmpty || now.timeIntervalSince(start) > 0.3 ? out : behind).forEach { $0.hide() }
+            }
+            if let q = quietSince, now.timeIntervalSince(q) > 0.4 { answered(pick); return }
+            guard now.timeIntervalSince(start) < 2 else { answered(pick); Scanner.shared.request(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { look() }
+        }
+        look()
+    }
+
+    /// Solo: everything else goes. Looked at again for a moment, since an app
+    /// that was only just coming out can still show after being told to hide.
     private func hideAll(but keep: Set<pid_t>) {
         guard Settings.shared.solo else { return }
         let me = ProcessInfo.processInfo.processIdentifier
-        for other in NSWorkspace.shared.runningApplications
-        where other.activationPolicy == .regular && !keep.contains(other.processIdentifier) && other.processIdentifier != me && !other.isHidden {
-            other.hide()
+        let others = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !keep.contains($0.processIdentifier) && $0.processIdentifier != me
+        }
+        others.filter { !$0.isHidden }.forEach { $0.hide() }
+        let pick = picks
+        for wait in [0.15, 0.4, 0.8] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [self] in
+                // You've gone to something else since: leave it be.
+                guard pick == picks, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, keep.contains(front) else { return }
+                let late = others.filter { !$0.isTerminated && !$0.isHidden }
+                guard !late.isEmpty else { return }
+                late.forEach { $0.hide() }
+                Scanner.shared.request()
+            }
         }
     }
 
@@ -983,6 +1082,9 @@ final class Store {
             recent.removeAll { $0 == pid }
             recent.insert(pid, at: 0)
         }
+        // You went elsewhere by other means: what's read counts again.
+        if let a = asked, a.until != .distantFuture, let path = app.bundleURL.map(Paths.canonical),
+           splits[a.split]?.panes.contains(where: { $0.app.path == path }) != a.out { asked = nil }
         soloIfFront(app)
     }
 
@@ -1037,6 +1139,7 @@ final class Store {
 
     func close(_ w: WindowInfo) {
         noteInput()
+        RedButton.shared.willClose(w.id, of: w.pid) // closing here is pressing it
         AX.actions.async {
             AX.close(w)
             DispatchQueue.main.async { Scanner.shared.request() }

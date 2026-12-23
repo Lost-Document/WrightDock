@@ -114,13 +114,20 @@ frozen app can't freeze the dock.
 - S2. **The heading brings out the split**; with Solo, everything else is
   hidden. Every window goes to its tile. An app that isn't running is
   started, and one with no window is asked for one.
+- S2½. **Clicked again, all of it goes**, with "Click again puts it away" on,
+  and again, all of it comes back, however fast you click: a click turns
+  around what you last asked for, even if the windows are still on their way.
+  Hiding an app makes macOS bring the next one forward, which shows it again,
+  so the pane in front is hidden last and all are watched until they stay
+  hidden. macOS never hides the last app that's showing, so with nothing else
+  out, Finder comes forward first, with its windows if it has any open.
 - S3. **A row brings that window by itself**, where it was before it joined.
   It's still in the split. A window has two places, then: its tile, and its
   own. Each is noted when you move on to something else, so both are kept as
   you left them. (Something zoomed to the whole screen, or carried to
   another display, doesn't change its tile.)
 - S4. The card is brighter while the split is out, not while one of its
-  windows is out by itself.
+  windows is out by itself. Put away, it's dimmed like its panes.
 - S5. **Making one**: drag a row onto the middle of another; ⌥-click under
   Solo; or **Side by Side with** in a window's menu. The one dropped on
   keeps the left. Dropped on a pane, a row joins that split and takes half
@@ -148,6 +155,26 @@ frozen app can't freeze the dock.
   Dragging the heading moves the card among the running apps. **Even Out**
   shares the screen evenly again. Splits are on the main display.
 
+### 4¾. The red button
+
+- R1. **Red button quits an app with its last window**, a setting, off to
+  begin with. It answers a click on a window's red button, and closing a
+  window from the dock. ⌘W isn't one: it closes the window and no more.
+- R2. Nothing happens until the window is really gone, so an app can ask to
+  save and you can cancel. A moment later its windows are counted again, on
+  every desktop, minimized and hidden ones too. Any left, or no answer: it
+  stays.
+- R3. Then it's asked to quit, never forced.
+- R4. These stay: Finder, an app with a menu bar icon (it works without a
+  window), and one that's playing or recording, which the dock tells you.
+- R5. **When Its Last Window Closes**, in an app's right-click menu, decides
+  for that app whatever the setting says: As in Settings, Quit, Keep Running.
+- R6. Where it goes is what quitting always does: in your list, back to its
+  place under Apps; not in it, gone; in a split, its pane waits, greyed.
+  One that stays running keeps its row among the running apps.
+- R7. With Solo, if that leaves nothing on screen, what was out before comes
+  back.
+
 ### 5. Show desktop
 
 - 5a. Hides every app. The row becomes **Bring windows back**, which shows
@@ -165,7 +192,8 @@ frozen app can't freeze the dock.
 - 6a½. **Open when pointed at**, a setting for the icon strip, on to begin
   with. Off, the strip stays a column of icons under the pointer: clicks,
   drags and right-clicks work on it as it is, and ⌥Space, the switcher and
-  ⌥ letters still open the dock.
+  ⌥ letters still open the dock. Pointing at an icon shows its name beside
+  the strip.
 - 6b. The pointer has to stay a tenth of a second, so passing by doesn't
   open it. Dragging a window past doesn't either.
 - 6c. It closes a quarter second after the pointer leaves. Never while a
@@ -316,6 +344,10 @@ Only ever because you asked. The dock never watches where windows are.
   to exactly the strip's width and sits underneath it. Only the macOS Dock
   can reserve screen space, so windows, zoom and tiling tools then stay
   clear of the strip without the dock moving anything.
+- 9c. The macOS Dock follows the pointer even through a window on top of it,
+  and would show the names of its own icons beside ours. So moves of the
+  pointer over the strip are kept from other apps and go only to the dock.
+  Clicks, drags and scrolling aren't touched.
 
 ### 10. Permissions
 
@@ -345,7 +377,7 @@ Only ever because you asked. The dock never watches where windows are.
 - macOS ties the Accessibility permission to who signed the app. Built with
   a stable signing identity you allow it once; built unsigned, macOS asks
   again after every build. `scripts/build.sh` warns when that happens.
-- The dock is on the main display's left edge only.
+- The dock is on the main display only, at its left or right edge.
 
 ## Still left out
 

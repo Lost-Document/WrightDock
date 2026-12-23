@@ -23,7 +23,7 @@ if [[ -z "$APP" ]]; then echo "Vertical Dock isn't running."; exit 1; fi
 DUMP="$HOME/Library/Caches/VerticalDock-dump.txt"
 WORK="$(mktemp -d)"
 TE="app:/System/Applications/TextEdit.app"
-PASS=0; FAIL=0
+PASS=0; FAIL=0; CA=""
 
 ctl() { "$APP" --ctl "$1"; }
 dump() { rm -f "$DUMP"; ctl dump; for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$DUMP" ]] && break; sleep 0.1; done; }
@@ -47,6 +47,7 @@ WIDTH="$(defaults read dev.osama.verticaldock v2.width 2>/dev/null || echo regul
 DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo regular)"
 EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo left)"
 HOVER="$(defaults read dev.osama.verticaldock v2.openOnHover 2>/dev/null || echo 1)"
+RED="$(defaults read dev.osama.verticaldock v2.redQuits 2>/dev/null || echo 0)"
 ROOM="$(defaults read dev.osama.verticaldock v2.makeRoom 2>/dev/null || echo 1)"
 ORDER="$(defaults export dev.osama.verticaldock - | python3 -c "import plistlib,sys;print('|'.join(plistlib.load(sys.stdin.buffer).get('v2.order',[])))" 2>/dev/null)"
 WAS="$(front)"
@@ -62,6 +63,7 @@ cleanup() {
     [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
     [[ "$SNAP" == "1" ]] && ctl set:snap=true || ctl set:snap=false
     [[ "$HOVER" == "1" ]] && ctl set:hover=true || ctl set:hover=false
+    [[ "$RED" == "1" ]] && ctl set:redQuits=true || ctl set:redQuits=false
     [[ "$ROOM" == "1" ]] && ctl set:makeRoom=true || ctl set:makeRoom=false
     ctl "order:$ORDER"
     ctl "set:gap=$GAP"; ctl "set:width=$WIDTH"; ctl "set:density=$DENSITY"; ctl "set:edge=$EDGE"
@@ -369,6 +371,112 @@ ctl query:textedi; sleep 0.4
 ok "typing finds the app" "has '$TE'"
 ctl query:; ctl close; sleep 0.6
 ok "closing gives the keyboard back" '[[ "$(field key)" == "false" && "$(front)" == "TextEdit" ]]'
+fi
+
+if want "Show and hide"; then
+echo "Show and hide"
+CA="app:/System/Applications/Calculator.app"
+# Both panes' apps at once: "true true" is all out, "false false" is all away.
+both() { osascript -e 'tell application "System Events" to return ((visible of process "TextEdit") as text) & " " & ((visible of process "Calculator") as text)' 2>/dev/null; }
+ctl set:solo=true; ctl set:clickAgain=true
+open -g -a Calculator
+for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; has "$CA" && break; done; sleep 0.5
+ctl pointer:10,400; sleep 0.8; ctl "drag:$CA>$TE=into"; sleep 2.5; ctl pointer:; sleep 1
+S="$(dump; grep -B2 "TextEdit.app" "$DUMP" | grep -o 'split:[A-F0-9-]*' | tail -1)"
+ok "a split of two to click on" '[[ -n "$S" && "$(both)" == "true true" ]]'
+# It's out now. Clicks turn by turn put it away and bring it out, however
+# fast they come; what's left standing after the last one is what counts.
+for GAPS in 1 0.3 0.1; do
+    BAD=""; WANT="true true"
+    for CLICKS in 1 1 3 2 5; do
+        for ((i = 0; i < CLICKS; i++)); do
+            ctl "pick:$S"; sleep "$GAPS"
+            [[ "$WANT" == "true true" ]] && WANT="false false" || WANT="true true"
+        done
+        sleep 1.4
+        GOT="$(both)"
+        # From here on, count from where it really is.
+        [[ "$GOT" == "$WANT" ]] || { BAD="$BAD $CLICKS:${GOT// /,}"; WANT="$GOT"; }
+    done
+    ok "clicked every $GAPS s, all of it goes and all of it comes back${BAD:+ (wrong after$BAD)}" '[[ -z "$BAD" ]]'
+    [[ "$(both)" == "true true" ]] || { ctl "pick:$S"; sleep 2; }
+done
+ctl "ungroup:$S"; sleep 1
+ctl set:solo=false; ctl set:clickAgain=false
+osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+fi
+
+# These two use the real pointer for a few seconds, and put it back.
+if want "Names" || want "Red button"; then
+cat > "$WORK/mouse.swift" <<'SWIFT'
+import AppKit
+import ApplicationServices
+let a = CommandLine.arguments
+func post(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap); usleep(60_000) }
+let was = CGEvent(source: nil)!.location
+switch a[1] {
+case "click":
+    let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
+    post(.mouseMoved, p); post(.leftMouseDown, p); usleep(120_000); post(.leftMouseUp, p); post(.mouseMoved, was)
+default: // "sweep": down the strip; prints what the macOS Dock takes to be pointed at
+    let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first!
+    var kids: CFTypeRef?, picked: CFTypeRef?
+    AXUIElementCopyAttributeValue(AXUIElementCreateApplication(dock.processIdentifier), kAXChildrenAttribute as CFString, &kids)
+    let list = (kids as! [AXUIElement]).first!, h = CGDisplayBounds(CGMainDisplayID()).height
+    var found = 0
+    for y in stride(from: h * 0.15, to: h * 0.85, by: 24) {
+        post(.mouseMoved, CGPoint(x: Double(a[2])!, y: y))
+        if AXUIElementCopyAttributeValue(list, kAXSelectedChildrenAttribute as CFString, &picked) == .success, let n = picked as? [AXUIElement], !n.isEmpty { found += 1 }
+    }
+    post(.mouseMoved, was)
+    print(found)
+}
+SWIFT
+swiftc -o "$WORK/mouse" "$WORK/mouse.swift" 2>/dev/null
+fi
+
+if want "Names"; then
+echo "Names"
+ctl pointer:; ctl set:hover=false; sleep 0.6
+read -r MIDX MIDY <<< "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); var f=$.NSScreen.screens.objectAtIndex(0).frame.size; f.width+" "+f.height')"
+X=20; [[ "$EDGE" == "right" ]] && X=$((MIDX - 20))
+NAMED=""
+for Y in 900 860 820 780 740 700 660 620 580 540; do ctl "pointer:$X,$Y"; sleep 0.15; N="$(field tag)"; [[ "$N" == TextEdit* ]] && NAMED="$N"; done
+ok "pointing at an icon on the strip shows its own name" '[[ "$NAMED" == TextEdit* ]]'
+ctl pointer:; sleep 0.3
+[[ "$(defaults read dev.osama.verticaldock v2.hideSystemDock 2>/dev/null)" == "1" ]] &&
+    ok "the macOS Dock underneath doesn't notice the pointer" '[[ "$("$WORK/mouse" sweep $X)" == "0" ]]'
+ctl set:hover=true
+fi
+
+if want "Red button"; then
+echo "Red button"
+red() { local at; at="$(osascript -e 'tell application "System Events" to tell process "TextEdit"
+set b to first button of window 1 whose subrole is "AXCloseButton"
+set {x, y} to position of b
+set {w, h} to size of b
+return ((x + w div 2) as text) & " " & ((y + h div 2) as text)
+end tell')"; "$WORK/mouse" click $at; }
+running() { pgrep -xq TextEdit; }
+# Its files open as windows, not tabs: the red button closes a window with all its tabs.
+file() { open -a TextEdit "$WORK/$1" --args -AppleWindowTabbingMode manual; sleep 1.5; }
+# The dock's own decisions are what's checked, not only whether TextEdit is
+# running: other utilities can quit an app with its last window too.
+N() { field redbutton | cut -d: -f1; }
+ctl set:redQuits=true
+osascript -e 'quit app "TextEdit" saving no' >/dev/null 2>&1; sleep 1
+file vd-smoke.txt; echo two > "$WORK/vd-two.txt"; file vd-two.txt
+WAS_N="$(N)"; red
+soon "with another window left, the app stays" '[[ "$(field redbutton)" == "$((WAS_N + 1)):windows" ]] && running'
+WAS_N="$(N)"
+# Through TextEdit's own menu: a typed ⌘W goes to whatever is in front, which may be yours.
+osascript -e 'tell application "System Events" to tell process "TextEdit" to click (first menu item of menu 1 of menu bar item 3 of menu bar 1 whose value of attribute "AXMenuItemCmdChar" is "W" and value of attribute "AXMenuItemCmdModifiers" is 0)' >/dev/null; sleep 2
+ok "⌘W on the last window isn't taken for the red button" '[[ "$(N)" == "$WAS_N" ]]'
+file vd-smoke.txt; WAS_N="$(N)"; red
+soon "the red button on the last window quits the app" '[[ "$(field redbutton)" == "$((WAS_N + 1)):quit" ]] && ! running'
+ctl set:redQuits=false
+file vd-smoke.txt; WAS_N="$(N)"; red; sleep 2
+ok "with the setting off, nothing is decided" '[[ "$(N)" == "$WAS_N" ]]'
 fi
 
 if [[ "${1:-}" == "--crash" ]]; then
