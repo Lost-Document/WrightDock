@@ -1152,12 +1152,15 @@ final class Store {
     /// macOS also won't hide the last app that's showing. With nothing else
     /// out (Solo, mostly), Finder comes forward first: that's the desktop.
     private func putAway(_ paths: Set<String>) {
+        putAway(NSWorkspace.shared.runningApplications.filter { a in
+            a.activationPolicy == .regular && a.bundleURL.map { paths.contains(Paths.canonical($0)) } == true
+        })
+    }
+
+    private func putAway(_ apps: [NSRunningApplication]) {
         soloWaiting = nil
         picks += 1
         let pick = picks
-        let apps = NSWorkspace.shared.runningApplications.filter { a in
-            a.activationPolicy == .regular && a.bundleURL.map { paths.contains(Paths.canonical($0)) } == true
-        }
         let start = Date()
         var quietSince: Date?
         let me = ProcessInfo.processInfo.processIdentifier
@@ -1438,25 +1441,66 @@ final class Store {
     private var desktopCleared: [pid_t] = [] { didSet { if desktopCleared.isEmpty != oldValue.isEmpty { recompose() } } }
     private var desktopFront: pid_t?
     private var desktopSeenHidden: Set<pid_t> = []
+    /// Finder can't be hidden with everything else: macOS keeps one app out,
+    /// and that's the one. So its windows are minimized, and these come back.
+    private var desktopFinder: (windows: [WindowInfo], wasHidden: Bool) = ([], false)
 
     private func toggleDesktop() {
         soloWaiting = nil
+        let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
         if desktopCleared.isEmpty {
             let me = ProcessInfo.processInfo.processIdentifier
             let apps = NSWorkspace.shared.runningApplications.filter {
-                $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isHidden
+                $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isHidden && $0 != finder
             }
+            desktopFinder = ([], finder?.isHidden ?? false)
             desktopFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            apps.forEach { $0.hide() }
             desktopSeenHidden = []
-            desktopCleared = apps.map(\.processIdentifier)
+            // Finder stands for itself when it's all there is.
+            desktopCleared = apps.isEmpty ? [finder?.processIdentifier].compactMap { $0 } : apps.map(\.processIdentifier)
+            putAway(apps)
+            let pick = picks
+            guard let finder else { return }
+            AX.actions.async {
+                // A hidden app doesn't minimize, or say what windows it has:
+                // Finder has to be out first. Looked at a few times, as it's
+                // only just coming.
+                let until = Date().addingTimeInterval(1.2)
+                while Date() < until, DispatchQueue.main.sync(execute: { pick == self.picks }) {
+                    if !finder.isHidden {
+                        let here = Set(Spaces.windowsOnThisSpace().map(\.id))
+                        let left = AX.windows(pid: finder.processIdentifier, appName: "Finder", onSpace: here, here: Spaces.frontSpaces(), seen: Spaces.lastSeenSpace)
+                            .map(\.0).filter { !$0.minimized }
+                        if !left.isEmpty { DispatchQueue.main.sync { self.desktopFinder.windows += left.filter { w in !self.desktopFinder.windows.contains { $0.id == w.id } } } }
+                        for w in left { AX.setMinimized(w, true) }
+                    }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+                DispatchQueue.main.async { Scanner.shared.request() }
+            }
         } else {
-            let pids = desktopCleared
-            let front = desktopFront
+            let pids = desktopCleared, front = desktopFront, wasHidden = desktopFinder.wasHidden
+            // What's read while they come out one by one isn't panes going away.
+            if let id = splitOut {
+                asked = (id, true, .distantFuture)
+                answered(picks)
+            }
             desktopCleared = []
             for pid in pids where pid != front { NSRunningApplication(processIdentifier: pid)?.unhide() }
-            if let front, let app = NSRunningApplication(processIdentifier: front) {
-                AX.actions.async { AX.activate(app) }
+            AX.actions.async {
+                let windows = DispatchQueue.main.sync { self.desktopFinder.windows }
+                if !wasHidden { for w in windows { AX.setMinimized(w, false) } }
+                if let front, let app = NSRunningApplication(processIdentifier: front) {
+                    AX.activate(app)
+                    AX.confirmFront(app, before: finder?.processIdentifier)
+                }
+                if wasHidden, let finder {
+                    // Out of sight as it was, with its windows as they were.
+                    finder.hide()
+                    for w in windows { AX.setMinimized(w, false) }
+                    finder.hide()
+                }
+                DispatchQueue.main.async { Scanner.shared.request() }
             }
         }
         Scanner.shared.request()

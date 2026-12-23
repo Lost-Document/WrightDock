@@ -206,6 +206,8 @@ frozen app can't freeze the dock.
 
 - 5a. Hides every app. The row becomes **Bring windows back**, which shows
   them again with the same app in front.
+  macOS won't hide the last app that's showing, so Finder stays, and its
+  windows are minimized instead; they come back with the rest.
 - 5b. Picking something else, or one of those apps being shown again some
   other way, ends that offer.
 - 5c. **Trash**: a click opens it in Finder. Files dropped on it go to the

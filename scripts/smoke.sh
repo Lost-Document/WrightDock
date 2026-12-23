@@ -477,6 +477,32 @@ osascript -e 'quit app "Calculator"' -e 'quit app "Dictionary"' >/dev/null 2>&1
 fi
 fi
 
+if want "Show desktop"; then
+echo "Show desktop"
+out() { osascript -e 'tell application "System Events" to get name of every process whose visible is true and background only is false and name is not "Finder"' 2>/dev/null; }
+fwin() { osascript -e 'tell application "System Events" to tell process "Finder" to get value of attribute "AXMinimized" of (first window whose name is "vd-desk")' 2>/dev/null; }
+ctl set:solo=false
+mkdir -p "$WORK/vd-desk"; open -g "$WORK/vd-desk"; open -g -a Calculator; CA="app:/System/Applications/Calculator.app"; sleep 2
+osascript -e 'tell application "TextEdit" to activate'; sleep 1
+OUT="$(out)"
+for N in 1 2; do
+    ctl pick:action:desktop
+    soon "everything is hidden ($N)" '[[ -z "$(out)" ]]'
+    ok "and stays hidden, Finder's windows put away too" 'sleep 1; [[ -z "$(out)" && "$(fwin)" == "true" ]]'
+    ctl pick:action:desktop
+    soon "and all of it comes back, with the same app in front" '[[ "$(out)" == "$OUT" && "$(fwin)" == "false" && "$(front)" == "TextEdit" ]]'
+done
+# Hidden to begin with, as Solo leaves it.
+fvis() { osascript -e 'tell application "System Events" to get visible of process "Finder"' 2>/dev/null; }
+osascript -e 'tell application "System Events" to set visible of process "Finder" to false'; sleep 1
+ctl pick:action:desktop
+soon "with Finder hidden before, its windows don't show up" '[[ -z "$(out)" && "$(fwin)" == "true" ]]'
+sleep 0.6; ctl pick:action:desktop; sleep 1.5
+soon "and it's hidden again after, its windows as they were" '[[ "$(out)" == "$OUT" && "$(fvis)" == "false" && "$(fwin)" == "false" && "$(front)" == "TextEdit" ]]'
+osascript -e 'tell application "Finder" to close (every window whose name is "vd-desk")' >/dev/null 2>&1
+osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+fi
+
 # These two use the real pointer for a few seconds, and put it back.
 if want "Names" || want "Red button"; then
 cat > "$WORK/mouse.swift" <<'SWIFT'
