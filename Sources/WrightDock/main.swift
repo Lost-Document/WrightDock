@@ -19,7 +19,7 @@ if CommandLine.arguments.contains("--restore-switcher") {
 }
 
 #if DEMO
-if Demo.run() { exit(0) }
+Demo.run()
 #endif
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

@@ -91,7 +91,7 @@ final class Scanner {
         reading = true
         lastRead = Date()
         let me = ProcessInfo.processInfo.processIdentifier
-        let seeds: [AppSeed] = NSWorkspace.shared.runningApplications.compactMap { app in
+        let seeds: [AppSeed] = Home.runningApps.compactMap { app in
             guard app.activationPolicy == .regular, app.processIdentifier != me, !app.isTerminated,
                   let url = app.bundleURL else { return nil }
             return AppSeed(pid: app.processIdentifier, path: Paths.canonical(url),

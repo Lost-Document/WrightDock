@@ -30,13 +30,13 @@ final class RedButton {
 
     // MARK: What you've said about single apps
 
-    private(set) var rules: [String: String] = UserDefaults.standard.dictionary(forKey: "v2.whenClosed") as? [String: String] ?? [:]
+    private(set) var rules: [String: String] = Home.defaults.dictionary(forKey: "v2.whenClosed") as? [String: String] ?? [:]
 
     func rule(for path: String) -> LastWindow.Rule? { rules[path].flatMap(LastWindow.Rule.init) }
 
     func setRule(_ rule: LastWindow.Rule?, for path: String) {
         rules[path] = rule?.rawValue
-        UserDefaults.standard.set(rules, forKey: "v2.whenClosed")
+        Home.defaults.set(rules, forKey: "v2.whenClosed")
         sync()
     }
 

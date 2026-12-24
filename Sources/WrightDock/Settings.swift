@@ -91,7 +91,7 @@ final class Settings: ObservableObject {
     static let shared = Settings()
     static let changed = Notification.Name("WrightDockSettingsChanged")
 
-    private let defaults = UserDefaults.standard
+    private let defaults = Home.defaults
 
     @Published var mode: DockMode { didSet { save("mode", mode.rawValue) } }
     @Published var openOnHover: Bool { didSet { save("openOnHover", openOnHover) } }

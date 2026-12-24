@@ -11,7 +11,7 @@ final class Store {
 
     static let directory: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("VerticalDock/v2", isDirectory: true) // The app's first name; kept, so nobody's dock is lost.
+            .appendingPathComponent(Home.folder, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -853,8 +853,8 @@ final class Store {
     }
 
     /// Running apps in the order you've put them. Kept between runs, so an app comes back to its place.
-    private(set) var order: [String] = UserDefaults.standard.stringArray(forKey: "v2.order") ?? [] {
-        didSet { if order != oldValue { UserDefaults.standard.set(order, forKey: "v2.order") } }
+    private(set) var order: [String] = Home.defaults.stringArray(forKey: "v2.order") ?? [] {
+        didSet { if order != oldValue { Home.defaults.set(order, forKey: "v2.order") } }
     }
 
     /// For checks from Terminal: the order as it was.
@@ -1181,7 +1181,7 @@ final class Store {
     /// macOS also won't hide the last app that's showing. With nothing else
     /// out (Solo, mostly), Finder comes forward first: that's the desktop.
     private func putAway(_ paths: Set<String>) {
-        putAway(NSWorkspace.shared.runningApplications.filter { a in
+        putAway(Home.runningApps.filter { a in
             a.activationPolicy == .regular && a.bundleURL.map { paths.contains(Paths.canonical($0)) } == true
         })
     }
@@ -1200,7 +1200,7 @@ final class Store {
                   !apps.contains(finder) else { return }
             DispatchQueue.global(qos: .userInteractive).async { AX.activate(finder) }
         }
-        if !NSWorkspace.shared.runningApplications.contains(where: {
+        if !Home.runningApps.contains(where: {
             $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != me && !apps.contains($0)
         }) { toDesktop() }
         func look() {
@@ -1228,7 +1228,7 @@ final class Store {
     private func hideAll(but keep: Set<pid_t>) {
         guard Settings.shared.solo else { return }
         let me = ProcessInfo.processInfo.processIdentifier
-        let others = NSWorkspace.shared.runningApplications.filter {
+        let others = Home.runningApps.filter {
             $0.activationPolicy == .regular && !keep.contains($0.processIdentifier) && $0.processIdentifier != me
         }
         others.filter { !$0.isHidden }.forEach { $0.hide() }
@@ -1522,7 +1522,7 @@ final class Store {
         let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
         if desktopCleared.isEmpty {
             let me = ProcessInfo.processInfo.processIdentifier
-            let apps = NSWorkspace.shared.runningApplications.filter {
+            let apps = Home.runningApps.filter {
                 $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isHidden && $0 != finder
             }
             desktopFinder = ([], finder?.isHidden ?? false)
@@ -1735,7 +1735,7 @@ final class AppIndex {
                 for item in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !item.hasPrefix(".") {
                     if item.hasSuffix(".app") {
                         let path = Paths.canonical(dir + "/" + item)
-                        if seen.insert(path).inserted { found.append(AppRef(path: path, name: Self.displayName(path))) }
+                        if Home.finds(path), seen.insert(path).inserted { found.append(AppRef(path: path, name: Self.displayName(path))) }
                     } else if depth < 1 {
                         let path = dir + "/" + item
                         var isDir: ObjCBool = false

@@ -16,46 +16,74 @@ Free and open source, for macOS 14 and later, Apple silicon and Intel.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="The dock open at the right of the screen, with a split of Safari, Notes and Calendar tiled beside it">
+  <img src="docs/images/hero-light.png" alt="The dock open at the right of the screen, listing a split of Safari, TextEdit and Finder that's tiled on screen">
 </picture>
 
 It rests as a strip of icons, on the right or the left. Point at it and it opens into a list: what's
 running on top, your own apps, folders and files below.
 
-## Windows that stay together
+## Solo: one thing at a time
 
-Drag one app onto another and they become a **split**. One click brings all of
-it out, one click puts it away. ⌥-click another app to add it, drag the bars
-to change sizes, drag a window out to let it go.
+Turn on **Solo** and what you pick is what's on screen. Everything else is
+hidden, not closed, and one click brings it back. ⌥-click to add an app beside
+what's already out.
 
-![Bringing out a split, adding a third app, resizing the panes, and putting it all away](docs/images/splits.gif)
+![Picking Preview, then Safari, from a crowded screen: each time everything else goes away. An ⌥-click then puts TextEdit beside Safari](docs/images/solo.gif)
+
+## Splits: windows that stay together
+
+Drag one app onto another and they become a **split**, tiled side by side. Drag
+in a third, or up to six. Pull the bars between them to change sizes. One click
+on the split puts all of it away, one click brings all of it back, and dragging
+a window out lets it go.
+
+![Dragging TextEdit onto Safari, adding Finder, resizing with the bar between them, then hiding and showing the whole split](docs/images/splits.gif)
 
 ## Everything a key away
 
-⌥Space and type. Or hold ⌥ and press the letter beside a row.
+⌥Space and type, then Return. Or keep ⌥ held and every row shows a letter:
+press it to go there.
 
-![Searching for Calendar, then picking Mail by its letter](docs/images/search.gif)
+![Searching for Dictionary and opening it, then going to Safari by its letter](docs/images/search.gif)
+
+If you'd rather Tab, the dock can be your **⌥Tab or ⌘Tab** too. ⌥\` goes back
+to the window you were in before.
+
+![Holding ⌥ and pressing Tab to step through the running apps in the dock](docs/images/switcher.gif)
 
 ## Snapping that thinks of the other window
 
-Drag a window to an edge. Outlines show where it goes, and where the others
-will make room.
+Drag a window to an edge or a corner. Outlines show where it goes, and where
+the others will make room. ⌃⌥ with the arrows does the same from the keyboard,
+once you turn that on.
 
-![Dragging Notes to the left edge while Safari takes the right half](docs/images/snap.gif)
+![Dragging TextEdit to the left edge while Safari takes the right half](docs/images/snap.gif)
 
-## And also
+## Make it yours
 
-- **Solo**: what you pick is what's on screen; everything else is hidden.
-- **Layouts**: save how your windows are, and open it again as one row.
-- **Switcher**: the dock as your ⌥Tab or ⌘Tab, and ⌥\` to go back.
-- **Arranging keys**: halves, thirds and corners with ⌃⌥ and the arrows.
-- **Red button** that can quit an app with its last window, and a **green
-  button** that can fill the screen without a new desktop.
-- **A menu bar menu** for the everyday switches, without opening Settings.
-- **Instead of the macOS Dock**, if you like: it can hide it, and puts it back
-  when it quits.
+Keep it a strip, hide it until you reach the edge, or leave it open. Choose the
+side, the text size, the spacing and the width. What you change shows right away.
 
-Most of these are off until you turn them on in Settings.
+![Leaving the dock open, making its text larger and its background see-through, then turning on Solo](docs/images/settings.gif)
+
+Each setting says what it does, and most of the extras are off until you turn
+them on:
+
+- **Click again puts it away**: clicking the app in front hides it.
+- **Red button** quits an app with its last window. **Green button** fills the
+  screen without a new desktop.
+- **Hide the macOS Dock** while WrightDock runs. You get it back when you quit.
+
+The everyday ones are in the menu bar as well, and a right-click on any row has
+what you can do with that app.
+
+<table><tr>
+<td><img src="docs/images/menubar.png" alt="The menu bar menu: Search, Show Desktop, Solo, Arrange Front Window, Save Windows as Layout, how the dock rests, and Settings"></td>
+<td><img src="docs/images/rowmenu.png" alt="The right-click menu of Safari's row: Show, Add Beside What's Out, New Window, Move and Resize, Options, Hide and Quit"></td>
+</tr></table>
+
+**Save Windows as Layout** remembers which windows are where, and gives you a
+row that opens them all again.
 
 ## Install
 
@@ -86,7 +114,8 @@ Accessibility and nothing else: no Screen Recording.
   second display should work, but haven't been tried much. If something is off,
   [tell me](https://github.com/Lost-Document/WrightDock/issues).
 - The dock is on the main display only.
-- The pictures here are drawn by the app's own dock, over made-up windows.
+- With a second display on the same side as the dock, tiled windows can end up
+  under the icon strip. The other side is fine.
 
 ## Support
 

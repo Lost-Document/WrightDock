@@ -11,7 +11,13 @@ project and no test framework.
   and puts your settings back. `--crash` also kills the dock hard and checks
   that the macOS Dock and ⌘Tab are given back; `--only "Splits,Search"` runs
   just those parts.
-- `scripts/make-pictures.sh`: makes the README's pictures again.
+- `scripts/film/`: films the README's pictures again, for real. `film.sh up`
+  hides your apps and makes a temporary display with its own windows and its own
+  copy of the dock; `takes.sh solo splits search snap switcher settings hero
+  stills` records, with the pointer moving by itself; `film.sh down` puts
+  everything back; `cut.sh` makes the files in `docs/images`. Look at every one
+  before you commit it: it's your screen. Needs ffmpeg, an installed copy that's
+  allowed Accessibility, and Screen Recording for your terminal.
 
 `docs/BEHAVIOUR.md` says exactly how everything behaves and why. A change to
 behaviour changes that file first, and gets a check in `Sources/DockChecks` if
@@ -43,7 +49,8 @@ lost.
 | `Sources/WrightDock/Settings.swift`, `SettingsWindow.swift` | Your choices and the window for them. |
 | `Sources/WrightDock/HotKeys.swift` | Keys that work in any app. |
 | `Sources/WrightDock/Updates.swift`, `Links.swift` | New versions, and where things are on the web. |
-| `Sources/WrightDock/Demo.swift` | The README's pictures. Not in the app people get. |
+| `Sources/WrightDock/Home.swift` | Where settings and data are kept, and which apps are listed; the filmed copy has its own. |
+| `Sources/WrightDock/Demo.swift` | What `scripts/check-update.sh` runs. Not in the app people get. |
 
 ## Looking into the running app
 
