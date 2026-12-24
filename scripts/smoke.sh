@@ -521,7 +521,11 @@ soon "and it's hidden again after" '[[ "$(out)" == "$OUT" && "$(fvis)" == "false
 # A hidden app doesn't always say what windows it has, so Finder is brought out to look, and to close the scratch one.
 osascript -e 'tell application "System Events" to set visible of process "Finder" to true'
 soon "with its windows as they were" '[[ "$(fwin)" == "false" ]]'
-osascript -e 'tell application "Finder" to close (every window whose name is "vd-desk")' >/dev/null 2>&1
+osascript -e 'tell application "Finder" 
+repeat while exists window "vd-desk"
+close window "vd-desk"
+end repeat
+end tell' >/dev/null 2>&1
 osascript -e 'quit app "Calculator"' >/dev/null 2>&1
 fi
 
