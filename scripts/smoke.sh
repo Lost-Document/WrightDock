@@ -591,7 +591,8 @@ ctl pointer:; ctl set:hover=false; sleep 0.6
 read -r MIDX MIDY <<< "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); var f=$.NSScreen.screens.objectAtIndex(0).frame.size; f.width+" "+f.height')"
 X=20; [[ "$EDGE" == "right" ]] && X=$((MIDX - 20))
 NAMED=""
-for Y in 900 860 820 780 740 700 660 620 580 540; do ctl "pointer:$X,$Y"; sleep 0.15; N="$(field tag)"; [[ "$N" == TextEdit* ]] && NAMED="$N"; done
+# Down the whole strip, since TextEdit's row can be anywhere, until its name shows.
+for ((Y = MIDY - 60; Y > 60; Y -= 20)); do ctl "pointer:$X,$Y"; sleep 0.15; N="$(field tag)"; [[ "$N" == TextEdit* ]] && { NAMED="$N"; break; }; done
 ok "pointing at an icon on the strip shows its own name" '[[ "$NAMED" == TextEdit* ]]'
 ctl pointer:; sleep 0.3
 [[ "$(defaults read dev.osama.verticaldock v2.hideSystemDock 2>/dev/null)" == "1" ]] &&
@@ -639,7 +640,8 @@ return ((x + w div 2) as text) & " " & ((y + h div 2) as text)
 end tell')"; "$WORK/mouse" click $at; }
 tefs() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get value of attribute "AXFullScreen" of window 1' 2>/dev/null; }
 G() { field greenbutton | cut -d: -f1; }
-pgrep -xq TextEdit || { open -a TextEdit "$WORK/vd-smoke.txt"; sleep 2; }
+# The part before this can leave TextEdit running without a window.
+open -a TextEdit "$WORK/vd-smoke.txt"; sleep 2
 osascript -e 'tell application "TextEdit" to activate' >/dev/null 2>&1; sleep 0.8
 # A place of its own that the dock didn't give it.
 osascript -e "tell application \"System Events\" to tell process \"TextEdit\"
