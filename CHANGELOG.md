@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 2.0.0 - 2026-12-24
 
 The first public version.
 
