@@ -448,6 +448,20 @@ Only ever because you asked. The dock never watches where windows are.
   says how to allow it. It notices within two seconds when you do.
 - 10b. Nothing else is asked for. No Screen Recording.
 
+### 11. Updates
+
+- 11a. Once a day the dock asks GitHub whether there's a new version. That's
+  the only thing it uses the internet for, and a setting turns it off.
+- 11b. It never throws a window at you. A new version found by itself changes
+  the menu bar icon, and its menu offers it. Asking by hand shows the usual
+  update window.
+- 11c. **Install them by themselves**, off to begin with: it's downloaded in
+  the background and put in place when the dock next quits, or right away with
+  **Restart to Update** in the menu.
+- 11d. An update is only installed if it's signed with the project's own key,
+  and so is the list of versions. The certificate stays the same too, so
+  macOS keeps the Accessibility permission.
+
 ## Limits that are macOS's, not the dock's
 
 - There's no public way to read desktops (Spaces). The dock uses the window
