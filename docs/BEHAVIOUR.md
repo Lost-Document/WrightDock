@@ -16,13 +16,15 @@ could start is below.
 
 ## How it's built, and why
 
-An earlier version was hard to trust for three reasons. Each has one answer here.
-
-| Trouble before | Now |
-|---|---|
-| The dock guessed. Groups were inferred from where windows sat, and Solo, grouping and smooth motion each ran on its own timer, guessing when windows had stopped moving. | The dock only reports what macOS says and does what you ask. Nothing is inferred, and nothing waits a fixed time for something else to finish: Solo acts when the picked app has really come forward. |
-| The dock was drawn with SwiftUI in a background panel, which loses clicks and stalls redraws there. About fifteen workarounds. | The dock is one AppKit view that draws its rows and takes plain mouse events. Settings, an ordinary window, is still SwiftUI. |
-| One 2,900-line class held everything. | State flows one way: `Scanner` reads macOS → `SystemState` → `Compose.rows` → `DockListView` draws. What shows where is decided in `DockCore`, which touches no macOS API and is checked by `scripts/test.sh`. |
+- **It does what you ask.** The dock reports what macOS says is going on and
+  acts on your clicks and keys. It doesn't group or move windows by guessing
+  from where they sit: Solo acts when the picked app has really come forward.
+- **One drawn view.** The dock is a single AppKit view that draws its rows and
+  takes plain mouse events, since a background panel loses clicks in SwiftUI.
+  Settings, an ordinary window, is SwiftUI.
+- **State flows one way.** `Scanner` reads macOS → `SystemState` →
+  `Compose.rows` → `DockListView` draws. What shows where is decided in
+  `DockCore`, which touches no macOS API and is checked by `scripts/test.sh`.
 
 Calls to other apps (Accessibility) never run on the main thread, so a
 frozen app can't freeze the dock.
@@ -32,9 +34,10 @@ frozen app can't freeze the dock.
 ### 1. The list
 
 - 1a. Top to bottom: **the running apps**, under no heading; then **Apps**,
-  your list: what isn't running, and your folders (apps, folders, dividers,
-  splits and layouts, kept files) in the order you put it; then
-  **Show desktop**; then **Trash**.
+  your list, in the order you put it: apps that aren't running, folders,
+  dividers, splits and layouts, and kept files; then
+  **Show desktop**; then **Trash**. **Back** (7½), when it's on, and the
+  request for Accessibility (10a), until it's allowed, sit at the very top.
 - 1b. An app moves up when it starts and back to its place in your list when
   it quits. One that isn't in your list just goes. One in a folder stays in
   the folder (1d).
@@ -63,12 +66,12 @@ frozen app can't freeze the dock.
 - 1f. Opening the dock never moves a row: the icon strip is the open dock cut
   narrower.
 
-- 1h. Two copies of one app running share one row, with all their windows.
 - 1g. **Rows stay put while the pointer is on the dock.** A window opening
   or closing, an app starting or quitting: none of it adds, removes or moves
   a row under your pointer. Marks still change. What waited lands when the
   pointer leaves. For a couple of seconds after you click or press a key in
   the dock, changes land at once, so what you did shows.
+- 1h. Two copies of one app running share one row, with all their windows.
 
 ### 2. One mark per row
 
@@ -95,19 +98,19 @@ frozen app can't freeze the dock.
 - 3d. ⌘-click an app: a new window (the app's own ⌘N, or "New Window").
 - 3e. A window row shows minimize and close buttons under the pointer. Close
   presses the window's own close button, so the app can still ask to save.
+- 3f. One click is always enough, whether or not the dock has the keyboard.
 - 3g. An app you just started shows as running at once, before macOS says
   it is, so the click is answered.
 - 3h. Messages ("Mail has no New Window command") show for a few seconds in
   a small bubble beside the dock's foot, whether it's open or only the strip.
-- 3f. One click is always enough, whether or not the dock has the keyboard.
 
 ### 4. Solo
 
 - 4a. A setting, off by default. On, picking an app or window hides every
   other app, once the pick is really in front. So the desktop never shows
   empty, and a slow launch can't clear your screen early.
-- 4b. ⌥-click (or Show in the right-click menu) adds: the pick comes out and
-  nothing is hidden.
+- 4b. ⌥-click (or **Add Beside What's Out** in the right-click menu) adds:
+  the pick comes out and nothing is hidden.
 - 4c. Others are hidden, not minimized: it's instant, there's no animation
   to sit through, and a click on a hidden app brings all of it back.
 - 4d. An app that comes out some other way counts as a pick too: started
@@ -259,8 +262,8 @@ frozen app can't freeze the dock.
 ### 6. Opening and closing
 
 - 6a. **Icon strip**: a column of icons always on screen; pointing at it
-  opens the dock. **Hidden**: nothing until the pointer rests on the screen's
-  left edge. **Always open**.
+  opens the dock. **Hidden**: nothing until the pointer rests on the dock's
+  edge of the screen. **Always open**.
 - 6a½. **Open when pointed at**, a setting for the icon strip, on to begin
   with. Off, the strip stays a column of icons under the pointer: clicks,
   drags and right-clicks work on it as it is, and ⌥Space, the switcher and
@@ -281,10 +284,10 @@ frozen app can't freeze the dock.
 
 ### 6½. Look
 
-- L1. Text size, row spacing (Compact, Regular, Roomy) and the open dock's
-  width (Narrow, Regular, Wide) are separate settings.
 - L0. **Screen edge**, Left or Right. The macOS Dock, when it's held aside,
   moves to the same edge, so the strip's space is kept there.
+- L1. Text size, row spacing (Compact, Regular, Roomy) and the open dock's
+  width (Narrow, Regular, Wide) are separate settings.
 - L2. **See-through background**, off to begin with: the desktop shows
   faintly through the dock, like a Finder sidebar.
 
@@ -330,7 +333,7 @@ frozen app can't freeze the dock.
 ### 7¾. Full screen
 
 - F1. Beside a full-screen app the dock behaves as Hidden, whatever the
-  setting: nothing on screen until the pointer rests on the left edge, ⌥Space,
+  setting: nothing on screen until the pointer rests on the dock's edge, ⌥Space,
   or the switcher.
 
 ### 8. Arranging
@@ -352,9 +355,13 @@ frozen app can't freeze the dock.
   the folder from then on and leaves the top.
 - 8c. Apps dragged in from Finder land where the line shows. Documents
   dropped on an app's row open in that app, as on the macOS Dock.
-- 8d. Right-click: Show/Open, New Window, Hide, Quit, Keep in Dock / Remove
-  from Dock, Move to Folder, Move Out of Folder, Show in Finder, New Folder,
-  Add Divider, Rename. Holding ⌥ with the menu open turns Quit into Force Quit.
+- 8d. A right-click offers what fits the row. An app: Open or Show, New
+  Window, Hide, Quit (⌥ turns it into Force Quit), Keep in Dock or Remove
+  from Dock, Move to Folder, Move Out of Folder, Show in Finder, what its red
+  and green buttons do (4¾, 4⅞), and places for its window (8½). Windows,
+  splits, folders, layouts and dividers have their own. Every menu ends with
+  New Folder…, Add Divider, Add Folder or File from Finder…, Save Windows as
+  Layout…, Solo and Settings….
 - 8d¼. **Move to Folder** lists your folders and **New Folder…**, which
   makes one where the app was with the app in it. It works on any app's row,
   running or not, in your list or not (then it's **Keep in Folder**), so
@@ -471,8 +478,8 @@ Only ever because you asked. The dock never watches where windows are.
 | Groups made by guessing, hybrid arrangements, "visiting", adoption offers | Inferred from window positions on a timer: about half the old code and nearly all of its timing bugs. Splits cover the need by asking. |
 | Smooth motion | Needed Screen Recording and wrapped every action. Solo hides instead of minimizing, so there's no animation to cover. |
 | Undo | Dropped for good: not worth its weight. Nothing the dock does destroys anything, and a put-away window is always a row. |
-| Later, Make space | A minimized window is already a row under its app, which is most of what Later was. Add only if missed. |
+| A "later" pile | A minimized window is already a row under its app. |
 | Pinned apps per desktop | One list. |
-| Rows that never move | Before, every row stayed where you pinned it, running or not, and folders held running apps. Now running apps are together at the top: the dock shows what's going on first. A folder is the one exception, by your choice: what you put in it stays in it (1d). |
+| Rows that never move | Running apps are together at the top, so the dock shows what's going on first. What you put in a folder stays in it (1d). |
 | Fit-height floating card | The dock is a full-height sidebar, so the strip can cover the macOS Dock holding its space. |
 | A dock on each display | The dock is on the main display only. |
