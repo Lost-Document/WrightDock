@@ -36,7 +36,7 @@ IDENTITY="${VERTICALDOCK_SIGNING_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
     HAVE="$(security find-identity -v -p codesigning | sed -n 's/.*"\(.*\)"/\1/p')"
     [[ -e "$SIGN_KEYCHAIN" ]] && HAVE+=$'\n'"$RELEASE_IDENTITY"
-    BEFORE="$(codesign -dvv /Applications/VerticalDock.app 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+    BEFORE="$(codesign -dvv /Applications/VerticalDock.app 2>&1 | sed -n 's/^Authority=//p' | head -1 || true)"
     for name in "$BEFORE" "$RELEASE_IDENTITY" "$(grep '^Apple Development:' <<< "$HAVE" | head -1)"; do
         if [[ -n "$name" ]] && grep -qxF "$name" <<< "$HAVE"; then IDENTITY="$name"; break; fi
     done
