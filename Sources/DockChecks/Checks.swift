@@ -290,6 +290,29 @@ struct Displays {
         expect(Arrange.home(of: nil, among: [main, side]) == main)
         expect(Arrange.home(of: nil, among: []) == .zero)
     }
+
+    func tilesStayClearOfTheStrip() {
+        let d = CGRect(x: 0, y: 0, width: 1200, height: 750), whole = CGRect(x: 0, y: 0, width: 1200, height: 720)
+        // Nothing kept by macOS: the strip's width comes off, on its side.
+        expect(Arrange.clear(of: 50, onRight: true, usable: whole, display: d) == CGRect(x: 0, y: 0, width: 1150, height: 720))
+        expect(Arrange.clear(of: 50, onRight: false, usable: whole, display: d) == CGRect(x: 50, y: 0, width: 1150, height: 720))
+        // Kept already, or more than that: nothing more comes off.
+        let kept = CGRect(x: 0, y: 0, width: 1130, height: 720)
+        expect(Arrange.clear(of: 50, onRight: true, usable: kept, display: d) == kept)
+        // A macOS Dock at the other side stays respected.
+        let left = CGRect(x: 80, y: 0, width: 1120, height: 720)
+        expect(Arrange.clear(of: 50, onRight: true, usable: left, display: d) == CGRect(x: 80, y: 0, width: 1070, height: 720))
+    }
+
+    func aSideDockIsOnTheDisplayFurthestOut() {
+        let main = CGRect(x: 0, y: 0, width: 1200, height: 750)
+        let right = CGRect(x: 1200, y: 0, width: 2560, height: 1440), left = CGRect(x: -2560, y: 0, width: 2560, height: 1440)
+        expect(Arrange.isOutermost(main, among: [], onRight: true))
+        expect(!Arrange.isOutermost(main, among: [right], onRight: true) && Arrange.isOutermost(main, among: [right], onRight: false))
+        expect(Arrange.isOutermost(main, among: [left], onRight: true) && !Arrange.isOutermost(main, among: [left], onRight: false))
+        // Right above, and no wider.
+        expect(Arrange.isOutermost(main, among: [CGRect(x: 0, y: 750, width: 1200, height: 750)], onRight: true))
+    }
 }
 
 private func run(_ pid: Int32, _ ref: AppRef, hidden: Bool = false, _ windows: [WindowInfo]) -> RunningApp {
@@ -829,6 +852,10 @@ func runAll() {
     try! Editing().theFileSurvivesARoundTripAndMissingFields()
     current = "Displays.aWindowBelongsToTheDisplayItOverlapsMost"
     Displays().aWindowBelongsToTheDisplayItOverlapsMost()
+    current = "Displays.tilesStayClearOfTheStrip"
+    Displays().tilesStayClearOfTheStrip()
+    current = "Displays.aSideDockIsOnTheDisplayFurthestOut"
+    Displays().aSideDockIsOnTheDisplayFurthestOut()
     current = "RedButtonRules.quitsOnlyWithTheLastWindow"
     RedButtonRules().quitsOnlyWithTheLastWindow()
     current = "RedButtonRules.appsThatWorkWithoutAWindowStay"

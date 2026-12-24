@@ -51,7 +51,7 @@ static void say(NSString *text, NSRect screen) {
     [panel orderFrontRegardless];
 }
 
-int main(void) { @autoreleasepool {
+int main(int argc, char **argv) { @autoreleasepool {
     const int W = 1200, H = 750;
     NSApplication *app = NSApplication.sharedApplication;
     app.activationPolicy = NSApplicationActivationPolicyProhibited;
@@ -72,7 +72,8 @@ int main(void) { @autoreleasepool {
     CGDisplayConfigRef change;
     CGBeginDisplayConfiguration(&change);
     CGConfigureDisplayOrigin(change, stage.displayID, 0, 0);
-    CGConfigureDisplayOrigin(change, old, -(int)CGDisplayBounds(old).size.width, 0); // on the left: the dock's space is held at the right-hand edge of all of them
+    bool right = argc > 1 && !strcmp(argv[1], "right"); // to try the dock with a display beyond it
+    CGConfigureDisplayOrigin(change, old, right ? W : -(int)CGDisplayBounds(old).size.width, 0); // on the left: the dock's space is held at the right-hand edge of all of them
     if (CGCompleteDisplayConfiguration(change, kCGConfigureForAppOnly) || CGMainDisplayID() != stage.displayID) { fprintf(stderr, "The stage isn't the main display.\n"); return 1; }
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{

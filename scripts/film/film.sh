@@ -2,7 +2,7 @@
 # Films the README's pictures: the real app and real windows, on a display of
 # its own (stage.m) with the pointer and keys moved by hand.swift.
 #
-#   up      quits your WrightDock, hides your apps, makes the stage, opens the
+#   up [right]  quits your WrightDock, hides your apps, makes the stage, opens the
 #           cast and a copy of WrightDock with settings and data of its own
 #   down    puts everything back
 #   clip <name> <seconds> [setup]   records while doing the steps on stdin
@@ -48,7 +48,7 @@ up() {
     while pgrep -xq WrightDock; do sleep 0.1; done
     osascript -e 'tell application "System Events" to set visible of (every process whose background only is false and name is not "Finder") to false' >/dev/null 2>&1 || true
     osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
-    "$T/stage" > "$T/stage.log" 2>&1 &
+    "$T/stage" ${1:-} > "$T/stage.log" 2>&1 &
     disown
     for _ in $(seq 50); do grep -q ready "$T/stage.log" && break; sleep 0.2; done
     grep -q ready "$T/stage.log" || { cat "$T/stage.log"; down; exit 1; }

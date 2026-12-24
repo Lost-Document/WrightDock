@@ -25,6 +25,7 @@ Demo.run()
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBar?
     private var accessTimer: Timer?
+    private var screenTimer: Timer?
     private var signalSources: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -55,6 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RedButton.shared.sync()
             GreenButton.shared.sync()
             Store.shared.recompose()
+        }
+        // Which side other displays are on decides whether the macOS Dock can keep
+        // the strip's space. Several of these come as one is plugged in; the last counts.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [unowned self] _ in
+            self.screenTimer?.invalidate()
+            self.screenTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { _ in SystemDock.shared.sync() }
         }
         syncBackKey()
         syncArrangeKeys()

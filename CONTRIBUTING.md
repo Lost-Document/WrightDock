@@ -13,7 +13,7 @@ project and no test framework.
   just those parts.
 - `scripts/film/`: films the README's pictures again, for real. `film.sh up`
   hides your apps and makes a temporary display with its own windows and its own
-  copy of the dock; `takes.sh solo splits search snap switcher settings hero
+  copy of the dock; `takes.sh solo splits places search snap switcher settings hero
   stills` records, with the pointer moving by itself; `film.sh down` puts
   everything back; `cut.sh` makes the files in `docs/images`. Look at every one
   before you commit it: it's your screen. Needs ffmpeg, an installed copy that's

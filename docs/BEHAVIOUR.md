@@ -456,6 +456,13 @@ Only ever because you asked. The dock never watches where windows are.
   to exactly the strip's width and sits underneath it. Only the macOS Dock
   can reserve screen space, so windows, zoom and tiling tools then stay
   clear of the strip without the dock moving anything.
+- 9b½. macOS puts a Dock at the side on the display that's furthest out. With
+  another display beyond the strip's edge, it would be over there, in sight,
+  so it's hidden altogether instead. It's looked at again when a display
+  comes, goes or moves.
+- 9b¾. What the dock places itself (splits, snapping, layouts, the green button)
+  always stays clear of the strip, whether macOS keeps the space or not. An
+  app's own zoom doesn't, where macOS isn't keeping it.
 - 9c. The macOS Dock follows the pointer even through a window on top of it,
   and would show the names of its own icons beside ours. So moves of the
   pointer over the strip are kept from other apps and go only to the dock.

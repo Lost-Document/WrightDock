@@ -45,7 +45,15 @@ final class SystemDock {
     /// The style that fits the settings now.
     var wantedStyle: Style {
         let s = Settings.shared
-        return s.mode == .strip && s.keepSpace ? .placeholder(width: s.metrics.stripWidth) : .hidden
+        return s.mode == .strip && s.keepSpace && reachesStrip ? .placeholder(width: s.metrics.stripWidth) : .hidden
+    }
+
+    /// With another display further out on the strip's side, macOS would put
+    /// the Dock over there: in sight, and keeping the wrong space.
+    private var reachesStrip: Bool {
+        let all = NSScreen.screens.map(\.frame)
+        guard let main = all.first else { return true }
+        return Arrange.isOutermost(main, among: Array(all.dropFirst()), onRight: Settings.shared.edge == .right)
     }
 
     /// True while the Dock's settings are changed. The restore script exists only then.

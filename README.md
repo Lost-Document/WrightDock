@@ -39,6 +39,13 @@ a window out lets it go.
 
 ![Dragging TextEdit onto Safari, adding Finder, resizing with the bar between them, then hiding and showing the whole split](docs/images/splits.gif)
 
+**And each window keeps its own place.** A split doesn't take your windows over.
+Click one app in it and that window comes out by itself, at the size and place
+you last had it. Click the split and the arrangement is back, just as it was.
+Move things around in either: both are remembered.
+
+![From a split, clicking Safari brings it out by itself at its own size, then TextEdit, which is moved. The split comes back tiled, and TextEdit alone is again where it was left](docs/images/places.gif)
+
 ## Everything a key away
 
 ⌥Space and type, then Return. Or keep ⌥ held and every row shows a letter:
@@ -114,8 +121,9 @@ Accessibility and nothing else: no Screen Recording.
   second display should work, but haven't been tried much. If something is off,
   [tell me](https://github.com/Lost-Document/WrightDock/issues).
 - The dock is on the main display only.
-- With a second display on the same side as the dock, tiled windows can end up
-  under the icon strip. The other side is fine.
+- With a second display on the same side as the dock, macOS can't keep the icon
+  strip's space free. WrightDock's own tiling stays clear of it; a window you
+  zoom yourself may go under it.
 
 ## Support
 

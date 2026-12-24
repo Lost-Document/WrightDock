@@ -10,12 +10,8 @@ enum Placer {
     private static let queue = DispatchQueue(label: "dev.osama.verticaldock.layouts", qos: .userInitiated)
 
     /// The main display's usable area in window coordinates (top left
-    /// origin): what a zoomed window fills. Main thread.
-    static func usableArea() -> CGRect {
-        guard let screen = NSScreen.screens.first else { return .zero }
-        let v = screen.visibleFrame
-        return CGRect(x: v.minX, y: screen.frame.maxY - v.maxY, width: v.width, height: v.height)
-    }
+    /// origin): what a zoomed window fills, clear of the strip. Main thread.
+    static func usableArea() -> CGRect { usableAreas().first ?? .zero }
 
     static func aspect() -> CGFloat {
         let a = usableArea()
@@ -24,9 +20,14 @@ enum Placer {
 
     /// Every display's usable area, the main display's first. Main thread.
     static func usableAreas() -> [CGRect] {
-        guard let top = NSScreen.screens.first?.frame.maxY else { return [] }
+        guard let main = NSScreen.screens.first else { return [] }
+        let settings = Settings.shared, top = main.frame.maxY
         return NSScreen.screens.map { s in
-            let v = s.visibleFrame
+            var v = s.visibleFrame
+            // The macOS Dock keeps the strip's space only when it's hidden, and under the strip.
+            if s == main, settings.mode == .strip, settings.keepSpace {
+                v = Arrange.clear(of: settings.metrics.stripWidth, onRight: settings.edge == .right, usable: v, display: s.frame)
+            }
             return CGRect(x: v.minX, y: top - v.maxY, width: v.width, height: v.height)
         }
     }

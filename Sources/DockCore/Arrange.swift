@@ -86,6 +86,27 @@ public enum Arrange {
         return fraction(of: CGRect(x: frame.minX - l, y: frame.minY - t, width: frame.width + l + r, height: frame.height + t + b), in: area)
     }
 
+    /// What's left of a display for windows beside a strip at its edge. macOS
+    /// may already keep that space free (`usable` stops short of the edge); what
+    /// it doesn't, comes off here. Only the width is looked at, so it works in
+    /// either direction of up.
+    public static func clear(of strip: CGFloat, onRight: Bool, usable: CGRect, display: CGRect) -> CGRect {
+        var r = usable
+        if onRight {
+            r.size.width = max(0, min(usable.maxX, display.maxX - strip) - usable.minX)
+        } else {
+            r.origin.x = max(usable.minX, display.minX + strip)
+            r.size.width = max(0, usable.maxX - r.minX)
+        }
+        return r
+    }
+
+    /// Whether a macOS Dock at this side would be on this display: it's on the
+    /// one that's furthest out.
+    public static func isOutermost(_ display: CGRect, among others: [CGRect], onRight: Bool) -> Bool {
+        !others.contains { onRight ? $0.maxX > display.maxX + 1 : $0.minX < display.minX - 1 }
+    }
+
     /// Which display a window is on: the area it overlaps most, or the
     /// nearest one if it overlaps none. The first area when nothing is known.
     public static func home(of frame: CGRect?, among areas: [CGRect]) -> CGRect {

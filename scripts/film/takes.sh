@@ -83,6 +83,47 @@ wait 1.5
 S
 }
 
+# A split's windows by themselves: each where it was, and the split as it was.
+places() {
+    start
+    film ctl "drag:app:/System/Applications/TextEdit.app>$(film dump | grep -o 'app:[^ ]*Safari.app' | head -1)=into"; sleep 1.5
+    film ctl set:solo=true; film ctl set:clickAgain=false; sleep 0.5
+    film ctl "pick:$(film dump | grep -o 'split:[A-F0-9-]*' | head -1)"; sleep 1.2
+    film clip places 22 <<'S'
+wait 0.6
+move 1175 330 0.6
+wait 0.3
+move 1100 160 0.4
+say Safari by itself
+click
+wait 1.5
+move 1100 190 0.4
+say TextEdit by itself
+click
+wait 1.3
+move 330 76 0.7
+down
+drag 480 250 0.7
+up
+wait 0.5
+move 1175 330 0.7
+wait 0.2
+move 1100 130 0.4
+say The split
+click
+wait 1.6
+move 1100 190 0.4
+say TextEdit, where you left it
+click
+wait 1.6
+move 1100 130 0.4
+say The split
+click
+wait 1.8
+say 
+S
+}
+
 search() {
     start; film ctl set:solo=true
     film clip search 12 <<'S'
