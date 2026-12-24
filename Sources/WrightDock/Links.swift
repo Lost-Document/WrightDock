@@ -5,8 +5,7 @@ enum Links {
     static let home = URL(string: "https://github.com/Lost-Document/WrightDock")!
     static let releases = home.appendingPathComponent("releases")
     static let issues = home.appendingPathComponent("issues")
-    /// The Buy Me a Coffee page. Nil, and no link to it shows.
-    static let coffee: URL? = nil
+    static let coffee = URL(string: "https://buymeacoffee.com/osama_jabbar")!
 
     static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
 }

@@ -250,7 +250,7 @@ private struct AboutView: View {
                 Link("Source code and help", destination: Links.home)
                 Link("What's new", destination: Links.releases)
                 Link("Report a problem", destination: Links.issues)
-                if let coffee = Links.coffee { Link("Buy me a coffee ☕", destination: coffee) }
+                Link("Buy me a coffee ☕", destination: Links.coffee)
             }
         }
         .formStyle(.grouped)

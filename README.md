@@ -8,7 +8,8 @@ at the side of the screen, and windows that come and go together.
 
 [**Download**](https://github.com/Lost-Document/WrightDock/releases/latest/download/WrightDock.dmg) ·
 [What's new](CHANGELOG.md) ·
-[How it behaves](docs/BEHAVIOUR.md)
+[How it behaves](docs/BEHAVIOUR.md) ·
+[Buy me a coffee](https://buymeacoffee.com/osama_jabbar)
 
 Free and open source, for macOS 14 and later, Apple silicon and Intel.
 </div>
@@ -86,6 +87,11 @@ Accessibility and nothing else: no Screen Recording.
   [tell me](https://github.com/Lost-Document/WrightDock/issues).
 - The dock is on the main display only.
 - The pictures here are drawn by the app's own dock, over made-up windows.
+
+## Support
+
+WrightDock is free. If it makes your day at the Mac a little calmer, you can
+[buy me a coffee](https://buymeacoffee.com/osama_jabbar) ☕
 
 ## Contributing
 
