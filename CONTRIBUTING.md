@@ -1,10 +1,10 @@
-# Working on Vertical Dock
+# Working on WrightDock
 
 Needs only the Swift toolchain: Command Line Tools are enough. There's no Xcode
 project and no test framework.
 
 - `scripts/test.sh`: checks the rules (no window opens, nothing is touched).
-- `scripts/run.sh`: builds and opens `dist/VerticalDock.app`.
+- `scripts/run.sh`: builds and opens `dist/WrightDock.app`.
 - `scripts/install.sh`: checks, builds, installs to `/Applications`.
 - `scripts/smoke.sh`: drives the running dock for real with a scratch
   TextEdit window (pick, minimize, Back, tiling, layouts, switcher, search)
@@ -22,29 +22,35 @@ signing certificate of your own, it asks again after every build.
 
 ## Where things are
 
+The app was first called Vertical Dock. Its bundle id (`dev.osama.verticaldock`)
+and its folder in Application Support still say so, so nothing anyone set up is
+lost.
+
 | Where | What |
 |---|---|
 | `Sources/DockCore` | Rows, marks, letters, search, splits, tiles, when an app quits with its last window, the dock file. No macOS calls. |
 | `Sources/DockChecks` | The checks for DockCore. |
-| `Sources/VerticalDock/Scanner.swift`, `AX.swift`, `Spaces.swift` | Reading macOS and acting on windows, off the main thread. |
-| `Sources/VerticalDock/Store.swift` | What a click does. |
-| `Sources/VerticalDock/DockController.swift`, `DockListView.swift` | The window and the drawn rows. |
-| `Sources/VerticalDock/SystemDock.swift` | Hiding the macOS Dock and putting it back. |
-| `Sources/VerticalDock/StripShield.swift` | Keeps the macOS Dock under the strip from showing its own names. |
-| `Sources/VerticalDock/Placer.swift`, `Snapper.swift`, `Handles.swift` | Putting windows in places; dragging them, with outlines of what would change; the bars between panes. |
-| `Sources/VerticalDock/RedButton.swift`, `GreenButton.swift` | Answering a window's red and green buttons. |
-| `Sources/VerticalDock/Switcher.swift` | The held-key app switcher. |
-| `Sources/VerticalDock/Settings.swift`, `SettingsWindow.swift` | Your choices and the window for them. |
-| `Sources/VerticalDock/HotKeys.swift` | Keys that work in any app. |
-| `Sources/VerticalDock/Updates.swift`, `Links.swift` | New versions, and where things are on the web. |
-| `Sources/VerticalDock/Demo.swift` | The README's pictures. Not in the app people get. |
+| `Sources/WrightDock/Scanner.swift`, `AX.swift`, `Spaces.swift` | Reading macOS and acting on windows, off the main thread. |
+| `Sources/WrightDock/Store.swift` | What a click does. |
+| `Sources/WrightDock/DockController.swift`, `DockListView.swift` | The window and the drawn rows. |
+| `Sources/WrightDock/SystemDock.swift` | Hiding the macOS Dock and putting it back. |
+| `Sources/WrightDock/StripShield.swift` | Keeps the macOS Dock under the strip from showing its own names. |
+| `Sources/WrightDock/Placer.swift`, `Snapper.swift`, `Handles.swift` | Putting windows in places; dragging them, with outlines of what would change; the bars between panes. |
+| `Sources/WrightDock/RedButton.swift`, `GreenButton.swift` | Answering a window's red and green buttons. |
+| `Sources/WrightDock/Switcher.swift` | The held-key app switcher. |
+| `Sources/WrightDock/MenuBar.swift` | The menu bar icon and its menu. |
+| `Sources/DockCore/BrandMark.swift` | The mark the app icon and menu bar icon are drawn from (`scripts/make-icon.sh`). |
+| `Sources/WrightDock/Settings.swift`, `SettingsWindow.swift` | Your choices and the window for them. |
+| `Sources/WrightDock/HotKeys.swift` | Keys that work in any app. |
+| `Sources/WrightDock/Updates.swift`, `Links.swift` | New versions, and where things are on the web. |
+| `Sources/WrightDock/Demo.swift` | The README's pictures. Not in the app people get. |
 
 ## Looking into the running app
 
 ```
 defaults write dev.osama.verticaldock v2.debug -bool true   # then relaunch
-VerticalDock --ctl dump        # writes ~/Library/Caches/VerticalDock-dump.txt
-VerticalDock --ctl open | close | search | pick:<row id> | click:<row id> | pointer:x,y
+WrightDock --ctl dump        # writes ~/Library/Caches/WrightDock-dump.txt
+WrightDock --ctl open | close | search | pick:<row id> | click:<row id> | pointer:x,y
 ```
 
 ## Making a release

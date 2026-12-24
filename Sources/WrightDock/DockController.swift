@@ -930,7 +930,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 }
             }
         case "settings": SettingsWindow.show()
-        case "closesettings": NSApp.windows.first { $0.title == "Vertical Dock" }?.close()
+        case "closesettings": NSApp.windows.first { $0.title == "WrightDock" }?.close()
         case "tilefront":
             // tilefront:left|right go through the keys' cycling; any other name is a place.
             let name = parts.count > 1 ? parts[1] : "left"

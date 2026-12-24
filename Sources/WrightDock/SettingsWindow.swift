@@ -10,7 +10,7 @@ enum SettingsWindow {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 560),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            w.title = "Vertical Dock"
+            w.title = "WrightDock"
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: SettingsView())
             w.center()
@@ -170,7 +170,7 @@ private struct SettingsView: View {
                     ForEach(SwitcherKey.allCases, id: \.self) { Text($0.label).tag($0) }
                 } label: {
                     Text("App switcher in the dock")
-                    Text(settings.switcherProblem ?? "Hold the key, Tab to step. ↑ ↓ reach windows, Q quits, H hides, Esc cancels. ⌘Tab replaces macOS's own while Vertical Dock runs.")
+                    Text(settings.switcherProblem ?? "Hold the key, Tab to step. ↑ ↓ reach windows, Q quits, H hides, Esc cancels. ⌘Tab replaces macOS's own while WrightDock runs.")
                 }
                 Toggle(isOn: $settings.back) {
                     Text("Back")
@@ -184,7 +184,7 @@ private struct SettingsView: View {
             Section("macOS") {
                 Toggle(isOn: $settings.hideSystemDock) {
                     Text("Hide the macOS Dock")
-                    Text("Put back when Vertical Dock quits. By hand: \(SystemDock.shared.restoreCommand)")
+                    Text("Put back when WrightDock quits. By hand: \(SystemDock.shared.restoreCommand)")
                 }
                 if settings.hideSystemDock, settings.mode == .strip {
                     Toggle(isOn: $settings.keepSpace) {
@@ -228,7 +228,7 @@ private struct AboutView: View {
                 HStack(spacing: 14) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Vertical Dock").font(.title3.weight(.semibold))
+                        Text("WrightDock").font(.title3.weight(.semibold))
                         Text("Version \(Links.version)").foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -242,7 +242,7 @@ private struct AboutView: View {
                 }
                 Toggle(isOn: Binding(get: { updates.installs }, set: { updates.installs = $0 })) {
                     Text("Install them by themselves")
-                    Text("Downloaded in the background and put in place when Vertical Dock next quits, or right away from its menu bar icon.")
+                    Text("Downloaded in the background and put in place when WrightDock next quits, or right away from its menu bar icon.")
                 }
                 .disabled(!updates.checks)
             }

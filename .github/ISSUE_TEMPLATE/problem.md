@@ -10,7 +10,7 @@ about: The dock didn't do what you expected
 
 
 **Your Mac**
-- Vertical Dock version (Settings → About):
+- WrightDock version (Settings → About):
 - macOS version:
 - One display or more:
 - Settings that may matter (Solo, icon strip or hidden, macOS Dock hidden):

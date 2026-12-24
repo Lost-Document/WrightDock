@@ -11,7 +11,7 @@ final class Store {
 
     static let directory: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("VerticalDock/v2", isDirectory: true)
+            .appendingPathComponent("VerticalDock/v2", isDirectory: true) // The app's first name; kept, so nobody's dock is lost.
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -95,7 +95,7 @@ final class Store {
         do {
             try encoder.encode(entries).write(to: file, options: .atomic)
         } catch {
-            NSLog("VerticalDock: couldn't save the dock: \(error.localizedDescription)")
+            NSLog("WrightDock: couldn't save the dock: \(error.localizedDescription)")
         }
     }
 
@@ -1041,7 +1041,7 @@ final class Store {
         do {
             try encoder.encode(splits.all).write(to: splitsFile, options: .atomic)
         } catch {
-            NSLog("VerticalDock: couldn't save the splits: \(error.localizedDescription)")
+            NSLog("WrightDock: couldn't save the splits: \(error.localizedDescription)")
         }
     }
 

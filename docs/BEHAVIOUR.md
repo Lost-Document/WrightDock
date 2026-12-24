@@ -1,4 +1,4 @@
-# How Vertical Dock behaves
+# How WrightDock behaves
 
 This is the source of truth: a change to behaviour changes this file first.
 
@@ -284,7 +284,7 @@ frozen app can't freeze the dock.
 
 ### 6½. Look
 
-- L0. **Screen edge**, Left or Right. The macOS Dock, when it's held aside,
+- L0. **Screen edge**, Right to begin with, or Left. The macOS Dock, when it's held aside,
   moves to the same edge, so the strip's space is kept there.
 - L1. Text size, row spacing (Compact, Regular, Roomy) and the open dock's
   width (Narrow, Regular, Wide) are separate settings.
@@ -322,7 +322,7 @@ frozen app can't freeze the dock.
 - B3. Its rows don't change while it's up. The dock never takes the
   keyboard for it: the app you're in keeps it until you let go.
 - B4. ⌘Tab replaces macOS's own only once the dock's is in place, and macOS's
-  is given back when Vertical Dock quits or crashes (a watchdog). If another
+  is given back when WrightDock quits or crashes (a watchdog). If another
   app holds the key, Settings says so.
 - B5. Solo applies to Back and switcher picks as to any other. "Click again
   puts it away" doesn't: a switcher pick or a search result only ever brings
@@ -448,7 +448,7 @@ Only ever because you asked. The dock never watches where windows are.
 
 ### 9. The macOS Dock
 
-- 9a. A setting. On, the macOS Dock is kept out of sight while Vertical Dock
+- 9a. A setting. On, the macOS Dock is kept out of sight while WrightDock
   runs, and put back when it quits, is killed, or crashes (a watchdog
   process). Your own Dock settings are saved to a restore script first:
   `sh ~/Library/Application\ Support/VerticalDock/v2/restore-dock.sh`.

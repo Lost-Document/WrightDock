@@ -115,7 +115,7 @@ private final class Canvas: NSView {
 
     static var area: CGRect {
         let strip = Metrics(.regular).stripWidth
-        return CGRect(x: strip, y: menuBar, width: size.width - strip, height: size.height - menuBar)
+        return CGRect(x: 0, y: menuBar, width: size.width - strip, height: size.height - menuBar)
     }
 
     init() {
@@ -125,6 +125,7 @@ private final class Canvas: NSView {
                    app("/System/Applications/Weather.app"), app("/System/Applications/System Settings.app")]
         super.init(frame: CGRect(origin: .zero, size: size))
         root.clipsToBounds = true
+        root.onRight = true
         root.addSubview(list); root.addSubview(search)
         list.expanded = true
         addSubview(root); addSubview(over)
@@ -153,7 +154,8 @@ private final class Canvas: NSView {
         self.list.set(rows: shown, hints: s.letters ? Hints.assign(rows) : [:], selection: s.searching && !s.query.isEmpty ? 0 : nil, metrics: metrics)
         self.list.demoHover(s.hover)
         let h = size.height - menuBar
-        root.frame = CGRect(x: 0, y: menuBar, width: metrics.stripWidth + (metrics.fullWidth - metrics.stripWidth) * s.open, height: h)
+        let wide = metrics.stripWidth + (metrics.fullWidth - metrics.stripWidth) * s.open
+        root.frame = CGRect(x: size.width - wide, y: menuBar, width: wide, height: h)
         search.frame = CGRect(x: 0, y: h - metrics.searchHeight, width: metrics.fullWidth, height: metrics.searchHeight)
         self.list.frame = CGRect(x: 0, y: metrics.searchHeight, width: metrics.fullWidth, height: h - metrics.searchHeight)
         search.frame.origin.y = root.isFlipped ? 0 : h - metrics.searchHeight
@@ -166,8 +168,7 @@ private final class Canvas: NSView {
     /// The middle of a row, near its name.
     func spot(_ id: String) -> CGPoint {
         guard let f = list.frame(ofRow: id) else { return .zero }
-        let p = convert(CGPoint(x: metrics.textX + 34, y: f.midY + 4), from: list)
-        return CGPoint(x: p.x, y: menuBar + metrics.searchHeight + f.midY + 4)
+        return CGPoint(x: size.width - metrics.fullWidth + metrics.textX + 34, y: menuBar + metrics.searchHeight + f.midY + 4)
     }
 
     override func draw(_ dirty: NSRect) {
@@ -228,7 +229,7 @@ private final class Canvas: NSView {
 
     private func content(_ k: Kind, _ b: CGRect) {
         let margin = k == .safari ? scene.margin : 0
-        let x = b.minX + 24 + margin, wide = b.width - 48 - margin
+        let x = b.minX + 24, wide = b.width - 48 - margin
         func lines(_ n: Int, _ y: CGFloat, x: CGFloat, width: CGFloat) {
             for i in 0..<n { box(CGRect(x: x, y: y + CGFloat(i) * 17, width: width * [1, 0.94, 0.98, 0.6][i % 4], height: 6), 3, .labelColor.withAlphaComponent(0.13)) }
         }
@@ -404,7 +405,7 @@ private final class Stories {
 
     func three(_ s: inout Scene) {
         s.panes = [.safari, .notes, .calendar]
-        s.boxes = [CGRect(x: 0, y: 0, width: 0.56, height: 1), CGRect(x: 0.56, y: 0, width: 0.44, height: 0.5), CGRect(x: 0.56, y: 0.5, width: 0.44, height: 0.5)]
+        s.boxes = [CGRect(x: 0.42, y: 0, width: 0.58, height: 1), CGRect(x: 0, y: 0, width: 0.42, height: 0.5), CGRect(x: 0, y: 0.5, width: 0.42, height: 0.5)]
         s.out = [.safari, .notes, .calendar]; s.front = .safari; s.splitOut = true
         s.wins = tiles(s)
     }
@@ -433,7 +434,7 @@ private final class Stories {
         hold(0.6)
         // Point at the strip and click the split.
         s.open = 1; let heading = point(canvas.headingID); s.open = 0
-        play(0.7) { $0.pointer = CGPoint(x: 30, y: heading.y) }
+        play(0.7) { $0.pointer = CGPoint(x: size.width - 20, y: heading.y) }
         play(0.15) { $0.open = 1; $0.hover = self.canvas.headingID }
         play(0.3) { $0.pointer = heading }
         hold(0.3)
@@ -467,7 +468,7 @@ private final class Stories {
         play(0.1) { $0.hotBar = nil }
         // One click puts all of it away; another brings it back.
         s.open = 1; let again = point(canvas.headingID); s.open = 0
-        play(0.7) { $0.pointer = CGPoint(x: 30, y: again.y) }
+        play(0.7) { $0.pointer = CGPoint(x: size.width - 20, y: again.y) }
         play(0.15) { $0.open = 1; $0.hover = self.canvas.headingID }
         play(0.2) { $0.pointer = again }
         hold(0.25)
@@ -506,17 +507,17 @@ private final class Stories {
 
     private func snap() {
         start("snap")
-        s.wins = [Win(kind: .safari, frame: CGRect(x: 110, y: 90, width: 760, height: 600)), Win(kind: .notes, frame: CGRect(x: 560, y: 220, width: 420, height: 430))]
-        s.out = [.safari, .notes]; s.front = .notes; s.pointer = CGPoint(x: 900, y: 600)
+        s.wins = [Win(kind: .safari, frame: CGRect(x: 380, y: 90, width: 760, height: 600)), Win(kind: .notes, frame: CGRect(x: 250, y: 220, width: 420, height: 430))]
+        s.out = [.safari, .notes]; s.front = .notes; s.pointer = CGPoint(x: 760, y: 620)
         hold(0.6)
-        play(0.5) { $0.pointer = CGPoint(x: 800, y: 240) }
+        play(0.5) { $0.pointer = CGPoint(x: 352, y: 240) }
         hold(0.2)
-        play(0.8) { $0.pointer = CGPoint(x: 1277, y: 400); $0.wins[1].frame.origin = CGPoint(x: 560 + 477, y: 220 + 160) }
-        let rest = Tiling.makingRoom(for: Arrange.right, others: [Arrange.left], aspect: aspect)?.first ?? Arrange.left
-        play(0.1) { $0.ghosts = [Ghost(frame: Arrange.frame(of: Arrange.right, in: self.area, gap: 8), kind: .notes, main: true), Ghost(frame: Arrange.frame(of: rest, in: self.area, gap: 8), kind: .safari, main: false)] }
+        play(0.8) { $0.pointer = CGPoint(x: 2, y: 400); $0.wins[1].frame.origin = CGPoint(x: 250 - 350, y: 220 + 160) }
+        let rest = Tiling.makingRoom(for: Arrange.left, others: [Arrange.right], aspect: aspect)?.first ?? Arrange.right
+        play(0.1) { $0.ghosts = [Ghost(frame: Arrange.frame(of: Arrange.left, in: self.area, gap: 8), kind: .notes, main: true), Ghost(frame: Arrange.frame(of: rest, in: self.area, gap: 8), kind: .safari, main: false)] }
         hold(1.1)
-        play(0.12) { $0.ghosts = []; $0.panes = [.notes, .safari]; $0.boxes = [Arrange.right, rest]; $0.splitOut = true; $0.wins = self.tiles($0) }
-        play(0.6) { $0.pointer = CGPoint(x: 1000, y: 480) }
+        play(0.12) { $0.ghosts = []; $0.panes = [.notes, .safari]; $0.boxes = [Arrange.left, rest]; $0.splitOut = true; $0.wins = self.tiles($0) }
+        play(0.6) { $0.pointer = CGPoint(x: 420, y: 560) }
         hold(1.2)
     }
 }

@@ -1,12 +1,12 @@
 #!/bin/bash
 # Makes the README's pictures in docs/images: the dock's real view and rules
-# over a made-up desktop (Sources/VerticalDock/Demo.swift). Nothing on your
+# over a made-up desktop (Sources/WrightDock/Demo.swift). Nothing on your
 # screen is touched or in them. Needs ffmpeg.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 FLAGS[2]="$SCRATCH-demo"
-swift build -c release --product VerticalDock -Xswiftc -DDEMO "${FLAGS[@]}"
-APP="$SCRATCH-demo/release/VerticalDock"
+swift build -c release --product WrightDock -Xswiftc -DDEMO "${FLAGS[@]}"
+APP="$SCRATCH-demo/release/WrightDock"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p docs/images
 # Each is its own process and its own files, so they're made at the same time.

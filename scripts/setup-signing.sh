@@ -21,7 +21,7 @@ secret() { security find-generic-password -s "$KEYCHAIN_ITEM" -w 2>/dev/null; }
 
 if ! secret >/dev/null; then
     [[ -e "$SIGN_KEYCHAIN" ]] && { echo "$SIGN_KEYCHAIN is there, but its password isn't in your login keychain. Nothing changed."; exit 1; }
-    security add-generic-password -s "$KEYCHAIN_ITEM" -a "$USER" -l "Vertical Dock release signing" -w "$(openssl rand -hex 24)"
+    security add-generic-password -s "$KEYCHAIN_ITEM" -a "$USER" -l "WrightDock release signing" -w "$(openssl rand -hex 24)"
 fi
 PASS="$(secret)"
 

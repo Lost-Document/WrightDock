@@ -177,7 +177,7 @@ enum Spaces {
     }
 
     /// Whether a minimized window is listed on the Space `here`: the one it was
-    /// last seen on, or every Space if it was minimized before Vertical Dock
+    /// last seen on, or every Space if it was minimized before WrightDock
     /// started (there's no telling where it came from).
     static func minimizedWindow(_ id: CGWindowID, belongsTo here: Set<UInt64>?, seen: [CGWindowID: UInt64]) -> Bool {
         guard let here, let last = seen[id] else { return true }

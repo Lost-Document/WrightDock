@@ -22,7 +22,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     /// The mark, or an arrow while a new version is waiting.
     private func showIcon() {
         item.button?.image = Updates.shared.waiting
-            ? NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: "Vertical Dock, update available")
+            ? NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: "WrightDock, update available")
             : Self.icon()
     }
 
@@ -39,7 +39,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Vertical Dock"
+        image.accessibilityDescription = "WrightDock"
         return image
     }
 
@@ -111,7 +111,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         add("Open at Login", on: settings.opensAtLogin) { [settings] in settings.opensAtLogin.toggle() }
         add("Settings…", key: ",") { SettingsWindow.show() }
         add(Updates.shared.menuTitle) { Updates.shared.act() }
-        add("About Vertical Dock") {
+        add("About WrightDock") {
             NSApp.activate(ignoringOtherApps: true)
             let centred = NSMutableParagraphStyle()
             centred.alignment = .center
@@ -120,7 +120,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
                 attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                              .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: centred])])
         }
-        add("Quit Vertical Dock", key: "q") { NSApp.terminate(nil) }
+        add("Quit WrightDock", key: "q") { NSApp.terminate(nil) }
     }
 
     private static func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt16(key)).map(Character.init) ?? " ") }

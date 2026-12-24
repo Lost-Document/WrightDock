@@ -5,11 +5,11 @@
     <key>CFBundleIdentifier</key>
     <string>dev.osama.verticaldock</string>
     <key>CFBundleName</key>
-    <string>VerticalDock</string>
+    <string>WrightDock</string>
     <key>CFBundleDisplayName</key>
-    <string>Vertical Dock</string>
+    <string>WrightDock</string>
     <key>CFBundleExecutable</key>
-    <string>VerticalDock</string>
+    <string>WrightDock</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
@@ -25,7 +25,7 @@
     <key>NSHumanReadableCopyright</key>
     <string>MIT License. Free and open source.</string>
     <key>SUFeedURL</key>
-    <string>https://github.com/Lost-Document/VerticalDock/releases/latest/download/appcast.xml</string>
+    <string>https://github.com/Lost-Document/WrightDock/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key>
     <string>iCtSiU5gzGQ30l/Zr0jxcxHgZyNhpDFRuc5ROcI8ubc=</string>
     <key>SUEnableAutomaticChecks</key>

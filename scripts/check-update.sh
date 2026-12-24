@@ -6,7 +6,7 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 FLAGS[2]="$SCRATCH-demo"
-swift build -c release --product VerticalDock -Xswiftc -DDEMO "${FLAGS[@]}" | tail -1
+swift build -c release --product WrightDock -Xswiftc -DDEMO "${FLAGS[@]}" | tail -1
 BIN="$SCRATCH-demo/release" ID="dev.osama.verticaldock.updatecheck"
 WORK="$(mktemp -d)"; SERVER=""
 cleanup() {
@@ -23,7 +23,7 @@ PORT=$(( 20000 + RANDOM % 20000 ))
 app() { # folder, version, build
     local app="$1/VDUpdateCheck.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
-    cp "$BIN/VerticalDock" "$app/Contents/MacOS/"; ditto "$BIN/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+    cp "$BIN/WrightDock" "$app/Contents/MacOS/"; ditto "$BIN/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
     cp Resources/Info.plist "$app/Contents/"
     local set=(/usr/libexec/PlistBuddy -c)
     "${set[@]}" "Set :CFBundleIdentifier $ID" -c "Set :CFBundleShortVersionString $2" -c "Set :CFBundleVersion $3" \

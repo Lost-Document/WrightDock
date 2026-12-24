@@ -18,9 +18,9 @@ ONLY=""; [[ "${1:-}" == "--only" ]] && ONLY=",${2:-},"
 want() { [[ -z "$ONLY" || "$ONLY" == *",$1,"* ]]; }
 cd "$(dirname "$0")/.."
 
-APP="$(pgrep -fl 'VerticalDock.app/Contents/MacOS/VerticalDock$' | head -1 | cut -d' ' -f2-)"
-if [[ -z "$APP" ]]; then echo "Vertical Dock isn't running."; exit 1; fi
-DUMP="$HOME/Library/Caches/VerticalDock-dump.txt"
+APP="$(pgrep -fl 'WrightDock.app/Contents/MacOS/WrightDock$' | head -1 | cut -d' ' -f2-)"
+if [[ -z "$APP" ]]; then echo "WrightDock isn't running."; exit 1; fi
+DUMP="$HOME/Library/Caches/WrightDock-dump.txt"
 WORK="$(mktemp -d)"
 TE="app:/System/Applications/TextEdit.app"
 PASS=0; FAIL=0; CA=""
@@ -51,7 +51,7 @@ GAP="$(defaults read dev.osama.verticaldock v2.gap 2>/dev/null || echo none)"
 SNAP="$(defaults read dev.osama.verticaldock v2.snap 2>/dev/null || echo 1)"
 WIDTH="$(defaults read dev.osama.verticaldock v2.width 2>/dev/null || echo regular)"
 DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo regular)"
-EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo left)"
+EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo right)"
 HOVER="$(defaults read dev.osama.verticaldock v2.openOnHover 2>/dev/null || echo 1)"
 RED="$(defaults read dev.osama.verticaldock v2.redQuits 2>/dev/null || echo 0)"
 GREEN="$(defaults read dev.osama.verticaldock v2.greenFills 2>/dev/null || echo 0)"
@@ -668,18 +668,18 @@ fi
 
 if [[ "${1:-}" == "--crash" ]]; then
     echo "Crash safety"
-    PID="$(pgrep -x VerticalDock | head -1)"
+    PID="$(pgrep -x WrightDock | head -1)"
     SCRIPT="$HOME/Library/Application Support/VerticalDock/v2/restore-dock.sh"
     MARK="$HOME/Library/Application Support/VerticalDock/v2/switcher-restore.json"
     HAD_DOCK=0; [[ -f "$SCRIPT" ]] && HAD_DOCK=1
     HAD_TAB=0; [[ -f "$MARK" ]] && HAD_TAB=1
-    BUNDLE="${APP%/Contents/MacOS/VerticalDock}"
+    BUNDLE="${APP%/Contents/MacOS/WrightDock}"
     kill -9 "$PID"; sleep 5
     [[ $HAD_DOCK == 1 ]] && ok "the macOS Dock's settings were put back" '[[ ! -f "$SCRIPT" ]]'
     [[ $HAD_TAB == 1 ]] && ok "macOS's own Tab switcher was given back" '[[ ! -f "$MARK" ]]'
     open "$BUNDLE"; sleep 6
-    APP="$BUNDLE/Contents/MacOS/VerticalDock"
-    ok "the dock is running again" 'pgrep -x VerticalDock >/dev/null'
+    APP="$BUNDLE/Contents/MacOS/WrightDock"
+    ok "the dock is running again" 'pgrep -x WrightDock >/dev/null'
 fi
 
 echo

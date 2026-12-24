@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import DockCore
 
-// `VerticalDock --ctl <command>` talks to the running dock, for checking it
+// `WrightDock --ctl <command>` talks to the running dock, for checking it
 // from Terminal: dump, open, close, search, pick:<row id>, query:<text>.
 // The running copy listens only when `defaults write dev.osama.verticaldock v2.debug -bool true`.
 let ctl = Notification.Name("dev.osama.verticaldock.ctl")
@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DistributedNotificationCenter.default().addObserver(forName: ctl, object: nil, queue: .main) { note in
                 guard Settings.shared.debug, let command = note.object as? String else { return }
                 if command == "dump" {
-                    let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("VerticalDock-dump.txt")
+                    let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("WrightDock-dump.txt")
                     try? DockController.shared.describe().write(to: file, atomically: true, encoding: .utf8)
                 } else {
                     DockController.shared.debug(command)

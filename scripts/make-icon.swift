@@ -1,4 +1,4 @@
-// Draws Vertical Dock's app icon: the brand mark (Sources/DockCore/BrandMark.swift)
+// Draws WrightDock's app icon: the brand mark (Sources/DockCore/BrandMark.swift)
 // on an indigo tile. Writes Resources/AppIcon.icns. Run with scripts/make-icon.sh.
 import AppKit
 

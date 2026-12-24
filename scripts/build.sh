@@ -1,10 +1,10 @@
 #!/bin/bash
-# Builds dist/VerticalDock.app with SwiftPM and signs it. No Xcode project needed.
+# Builds dist/WrightDock.app with SwiftPM and signs it. No Xcode project needed.
 #   --release   for Apple silicon and Intel, signed with the release certificate
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
-APP="$PWD/dist/VerticalDock.app"
+APP="$PWD/dist/WrightDock.app"
 RELEASE=""; [[ "${1:-}" == "--release" ]] && RELEASE=1
 
 if [[ -n "$RELEASE" ]]; then
@@ -15,28 +15,28 @@ if [[ -n "$RELEASE" ]]; then
     BINS=(); JOBS=()
     for arch in arm64 x86_64; do
         mine=("${FLAGS[@]}" --triple "$arch-apple-macosx14.0"); mine[2]="$SCRATCH-$arch"
-        swift build -c release --product VerticalDock "${mine[@]}" & JOBS+=($!)
+        swift build -c release --product WrightDock "${mine[@]}" & JOBS+=($!)
         BINS+=("$SCRATCH-$arch/$arch-apple-macosx/release")
     done
     for job in "${JOBS[@]}"; do wait "$job"; done
 else
-    swift build -c release --product VerticalDock "${FLAGS[@]}"
+    swift build -c release --product WrightDock "${FLAGS[@]}"
     BINS=("$(swift build -c release "${FLAGS[@]}" --show-bin-path)")
 fi
 
 # Signing. macOS ties the Accessibility permission to who signed the app. With
 # the same identity every build, you allow it once. Unsigned ("ad-hoc"), every
 # build is a stranger and macOS asks again.
-# Order: $VERTICALDOCK_SIGNING_IDENTITY; whoever signed the copy that's
+# Order: $WRIGHTDOCK_SIGNING_IDENTITY; whoever signed the copy that's
 # installed, since that's who you allowed; the release certificate, if this Mac
 # has it; an Apple Development certificate; then ad-hoc. A release is always
 # signed with the release certificate, or the one named in the variable.
-IDENTITY="${VERTICALDOCK_SIGNING_IDENTITY:-}"
+IDENTITY="${WRIGHTDOCK_SIGNING_IDENTITY:-}"
 [[ -n "$RELEASE" && -z "$IDENTITY" ]] && IDENTITY="$RELEASE_IDENTITY"
 if [[ -z "$IDENTITY" ]]; then
     HAVE="$(security find-identity -v -p codesigning | sed -n 's/.*"\(.*\)"/\1/p')"
     [[ -e "$SIGN_KEYCHAIN" ]] && HAVE+=$'\n'"$RELEASE_IDENTITY"
-    BEFORE="$(codesign -dvv /Applications/VerticalDock.app 2>&1 | sed -n 's/^Authority=//p' | head -1 || true)"
+    BEFORE="$(codesign -dvv /Applications/WrightDock.app 2>&1 | sed -n 's/^Authority=//p' | head -1 || true)"
     for name in "$BEFORE" "$RELEASE_IDENTITY" "$(grep '^Apple Development:' <<< "$HAVE" | head -1)"; do
         if [[ -n "$name" ]] && grep -qxF "$name" <<< "$HAVE"; then IDENTITY="$name"; break; fi
     done
@@ -53,11 +53,11 @@ fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
-lipo -create "${BINS[@]/%//VerticalDock}" -output "$APP/Contents/MacOS/VerticalDock"
+lipo -create "${BINS[@]/%//WrightDock}" -output "$APP/Contents/MacOS/WrightDock"
 if [[ -n "$RELEASE" ]]; then
     # Debug information names the folders it was built in, and so whoever built it.
-    strip -S -x "$APP/Contents/MacOS/VerticalDock"
-    if LC_ALL=C grep -qa "$HOME" "$APP/Contents/MacOS/VerticalDock"; then echo "The app still has paths from this Mac in it."; exit 1; fi
+    strip -S -x "$APP/Contents/MacOS/WrightDock"
+    if LC_ALL=C grep -qa "$HOME" "$APP/Contents/MacOS/WrightDock"; then echo "The app still has paths from this Mac in it."; exit 1; fi
 fi
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns LICENSE THIRD-PARTY.txt "$APP/Contents/Resources/"
@@ -76,4 +76,4 @@ if [[ "$IDENTITY" == "-" ]]; then
     echo "WARNING: no signing identity found, signed ad-hoc. macOS will ask for Accessibility again after every build."
 fi
 echo "Signed with: $IDENTITY"
-echo "Built: $APP ($(lipo -archs "$APP/Contents/MacOS/VerticalDock"))"
+echo "Built: $APP ($(lipo -archs "$APP/Contents/MacOS/WrightDock"))"

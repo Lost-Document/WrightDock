@@ -1,12 +1,12 @@
 <div align="center">
 <img src="Resources/AppIcon-preview.png" width="112" alt="">
 
-# Vertical Dock
+# WrightDock
 
-**A dock you can read.** Your apps and their windows as rows with names,
+**The dock you read.** Your apps and their windows as rows with names,
 at the side of the screen, and windows that come and go together.
 
-[**Download**](https://github.com/Lost-Document/VerticalDock/releases/latest/download/VerticalDock.dmg) ·
+[**Download**](https://github.com/Lost-Document/WrightDock/releases/latest/download/WrightDock.dmg) ·
 [What's new](CHANGELOG.md) ·
 [How it behaves](docs/BEHAVIOUR.md)
 
@@ -15,10 +15,10 @@ Free and open source, for macOS 14 and later, Apple silicon and Intel.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="The dock open at the left of the screen, with a split of Safari, Notes and Calendar tiled beside it">
+  <img src="docs/images/hero-light.png" alt="The dock open at the right of the screen, with a split of Safari, Notes and Calendar tiled beside it">
 </picture>
 
-It rests as a strip of icons. Point at it and it opens into a list: what's
+It rests as a strip of icons, on the right or the left. Point at it and it opens into a list: what's
 running on top, your own apps, folders and files below.
 
 ## Windows that stay together
@@ -40,7 +40,7 @@ to change sizes, drag a window out to let it go.
 Drag a window to an edge. Outlines show where it goes, and where the others
 will make room.
 
-![Dragging Notes to the right edge while Safari takes the left half](docs/images/snap.gif)
+![Dragging Notes to the left edge while Safari takes the right half](docs/images/snap.gif)
 
 ## And also
 
@@ -50,6 +50,7 @@ will make room.
 - **Arranging keys**: halves, thirds and corners with ⌃⌥ and the arrows.
 - **Red button** that can quit an app with its last window, and a **green
   button** that can fill the screen without a new desktop.
+- **A menu bar menu** for the everyday switches, without opening Settings.
 - **Instead of the macOS Dock**, if you like: it can hide it, and puts it back
   when it quits.
 
@@ -57,12 +58,12 @@ Most of these are off until you turn them on in Settings.
 
 ## Install
 
-1. [Download it](https://github.com/Lost-Document/VerticalDock/releases/latest/download/VerticalDock.dmg),
-   open the disk image, and drag Vertical Dock to Applications.
+1. [Download it](https://github.com/Lost-Document/WrightDock/releases/latest/download/WrightDock.dmg),
+   open the disk image, and drag WrightDock to Applications.
 2. Open it. macOS will say it can't check who made it: I'm not in Apple's paid
    developer program, so Apple hasn't looked at it. Click **Done**.
 3. Go to **System Settings → Privacy & Security**, scroll down, and click
-   **Open Anyway** beside Vertical Dock. You only do this once.
+   **Open Anyway** beside WrightDock. You only do this once.
 4. Allow **Accessibility** when it asks. That's how it lists and moves windows.
 
 It keeps itself up to date from then on. If you'd rather not run something
@@ -82,13 +83,13 @@ Accessibility and nothing else: no Screen Recording.
 
 - It's made and used on current macOS. Versions 14 and 15, Intel Macs and a
   second display should work, but haven't been tried much. If something is off,
-  [tell me](https://github.com/Lost-Document/VerticalDock/issues).
+  [tell me](https://github.com/Lost-Document/WrightDock/issues).
 - The dock is on the main display only.
 - The pictures here are drawn by the app's own dock, over made-up windows.
 
 ## Contributing
 
-Bug reports and ideas are welcome in [issues](https://github.com/Lost-Document/VerticalDock/issues).
+Bug reports and ideas are welcome in [issues](https://github.com/Lost-Document/WrightDock/issues).
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build it and where things are.
 
 [MIT license](LICENSE). Updates by [Sparkle](https://sparkle-project.org).

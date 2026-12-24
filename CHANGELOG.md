@@ -9,5 +9,6 @@ The first public version.
 - Splits: windows tiled together that hide, come back and resize together.
 - Solo: what you pick is what's on screen.
 - Snapping, layouts, a ⌥Tab or ⌘Tab switcher, and ⌥` to go back.
+- A menu bar menu for the everyday switches.
 - Settings for what a window's red and green buttons do.
 - Updates itself.

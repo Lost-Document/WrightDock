@@ -118,7 +118,7 @@ final class AppSwitcher {
 /// macOS removes them, ⌘Tab is simply unavailable.
 ///
 /// Only what this app turned off is turned back on. What was turned off is
-/// written to a file first, so a watchdog can turn it back on if Vertical Dock
+/// written to a file first, so a watchdog can turn it back on if WrightDock
 /// crashes, by starting it with `--restore-switcher`.
 enum SystemSwitcher {
     /// macOS's ⌘Tab and ⌘⇧Tab shortcuts.

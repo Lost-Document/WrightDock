@@ -11,15 +11,15 @@
 #
 #   --dry-run   stops before the commit and leaves the files in dist/release
 #
-# With an Apple Developer ID, name it in VERTICALDOCK_SIGNING_IDENTITY and a
-# notarytool keychain profile in VERTICALDOCK_NOTARY_PROFILE, and the image is
+# With an Apple Developer ID, name it in WRIGHTDOCK_SIGNING_IDENTITY and a
+# notarytool keychain profile in WRIGHTDOCK_NOTARY_PROFILE, and the image is
 # notarized too.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 VERSION="${1:-}"; DRY=""; [[ "${2:-}" == "--dry-run" ]] && DRY=1
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Usage: scripts/release.sh 2.1.0 [--dry-run]"; exit 1; }
-REPO="Lost-Document/VerticalDock"
+REPO="Lost-Document/WrightDock"
 PLIST="Resources/Info.plist"
 OUT="$PWD/dist/release"
 stop() { echo "$1"; exit 1; }
@@ -51,18 +51,18 @@ LC_ALL=C sed -i '' "s/^## Unreleased\$/## $VERSION - $(date +%Y-%m-%d)/" CHANGEL
 ./scripts/build.sh --release
 
 rm -rf "$OUT"; mkdir -p "$OUT/image"
-ditto dist/VerticalDock.app "$OUT/image/VerticalDock.app"
+ditto dist/WrightDock.app "$OUT/image/WrightDock.app"
 ln -s /Applications "$OUT/image/Applications"
-hdiutil create -quiet -volname "Vertical Dock" -srcfolder "$OUT/image" -format UDZO -ov "$OUT/VerticalDock.dmg"
+hdiutil create -quiet -volname "WrightDock" -srcfolder "$OUT/image" -format UDZO -ov "$OUT/WrightDock.dmg"
 rm -rf "$OUT/image"
-if [[ -n "${VERTICALDOCK_NOTARY_PROFILE:-}" ]]; then
-    xcrun notarytool submit "$OUT/VerticalDock.dmg" --keychain-profile "$VERTICALDOCK_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$OUT/VerticalDock.dmg"
+if [[ -n "${WRIGHTDOCK_NOTARY_PROFILE:-}" ]]; then
+    xcrun notarytool submit "$OUT/WrightDock.dmg" --keychain-profile "$WRIGHTDOCK_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$OUT/WrightDock.dmg"
 fi
 
 # The feed every copy reads: this version, its notes, and signatures.
 # The key is written out for a moment because only the tool that made it may read it unasked.
-printf '%s\n' "$NOTES" > "$OUT/VerticalDock.md"
+printf '%s\n' "$NOTES" > "$OUT/WrightDock.md"
 TOOLS="$(sparkle_tools)"
 (umask 077; "$TOOLS/generate_keys" --account "$UPDATE_KEY" -x "$KEY/key" >/dev/null)
 "$TOOLS/generate_appcast" --ed-key-file "$KEY/key" --embed-release-notes --maximum-deltas 0 \
@@ -77,6 +77,6 @@ DONE=1
 git commit -qm "Version $VERSION" -- "$PLIST" CHANGELOG.md
 git tag "v$VERSION"
 git push -q --atomic origin main "v$VERSION"
-gh release create "v$VERSION" -R "$REPO" --title "Vertical Dock $VERSION" --notes-file "$OUT/VerticalDock.md" \
-    "$OUT/VerticalDock.dmg" "$OUT/appcast.xml"
+gh release create "v$VERSION" -R "$REPO" --title "WrightDock $VERSION" --notes-file "$OUT/WrightDock.md" \
+    "$OUT/WrightDock.dmg" "$OUT/appcast.xml"
 echo "Out: https://github.com/$REPO/releases/tag/v$VERSION"

@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// Vertical Dock's mark: three names, and beside the middle one the tall bar
+/// WrightDock's mark: three names, and beside the middle one the tall bar
 /// the dock gives the app in front. The app icon and the menu bar icon are
 /// both drawn from this.
 ///

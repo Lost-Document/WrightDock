@@ -89,7 +89,7 @@ struct Metrics: Equatable {
 /// Your choices, kept in the app's defaults under "v2." names.
 final class Settings: ObservableObject {
     static let shared = Settings()
-    static let changed = Notification.Name("VerticalDockSettingsChanged")
+    static let changed = Notification.Name("WrightDockSettingsChanged")
 
     private let defaults = UserDefaults.standard
 
@@ -178,7 +178,7 @@ final class Settings: ObservableObject {
             do {
                 if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch {
-                NSLog("VerticalDock: open at login: \(error.localizedDescription)")
+                NSLog("WrightDock: open at login: \(error.localizedDescription)")
             }
             objectWillChange.send()
         }

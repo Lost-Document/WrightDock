@@ -1,7 +1,7 @@
 import AppKit
 import DockCore
 
-/// Keeps the macOS Dock out of the way while Vertical Dock runs, and always
+/// Keeps the macOS Dock out of the way while WrightDock runs, and always
 /// puts it back.
 ///
 /// The Dock is never disabled. Its settings are changed so it either stays out
@@ -11,7 +11,7 @@ import DockCore
 /// so apps, zooming and tiling tools then leave the strip free by themselves.
 ///
 /// Your own values are saved to a restore script before anything changes. It
-/// runs when Vertical Dock quits, from a watchdog process if it crashes, or by
+/// runs when WrightDock quits, from a watchdog process if it crashes, or by
 /// hand from Terminal.
 final class SystemDock {
     static let shared = SystemDock()
@@ -79,7 +79,7 @@ final class SystemDock {
             ]
         case .hidden:
             return [
-                // Same edge as Vertical Dock, so windows minimize toward it.
+                // Same edge as WrightDock, so windows minimize toward it.
                 ("orientation", Settings.shared.edge.rawValue as CFString),
                 ("autohide", true as CFBoolean),
                 ("autohide-delay", 1_000_000.0 as CFNumber), // about 11 days
@@ -163,8 +163,8 @@ final class SystemDock {
     private func writeRestoreScript() -> Bool {
         var lines = [
             "#!/bin/sh",
-            "# Puts your macOS Dock settings back to how they were before Vertical Dock changed them.",
-            "# Vertical Dock runs this when it quits. To run it yourself:",
+            "# Puts your macOS Dock settings back to how they were before WrightDock changed them.",
+            "# WrightDock runs this when it quits. To run it yourself:",
             "#   \(restoreCommand)",
             "",
         ]
@@ -177,7 +177,7 @@ final class SystemDock {
             try lines.joined(separator: "\n").write(to: restoreScript, atomically: true, encoding: .utf8)
             return true
         } catch {
-            NSLog("VerticalDock: couldn't save the Dock restore script, so the macOS Dock is left alone: \(error.localizedDescription)")
+            NSLog("WrightDock: couldn't save the Dock restore script, so the macOS Dock is left alone: \(error.localizedDescription)")
             return false
         }
     }
@@ -203,11 +203,11 @@ final class SystemDock {
             try p.run()
             p.waitUntilExit()
         } catch {
-            NSLog("VerticalDock: couldn't run \(tool): \(error.localizedDescription)")
+            NSLog("WrightDock: couldn't run \(tool): \(error.localizedDescription)")
         }
     }
 
-    /// A tiny shell process that outlives a crash: when Vertical Dock's process
+    /// A tiny shell process that outlives a crash: when WrightDock's process
     /// is gone and the restore script is still there and still this process's,
     /// it runs the script. After a normal quit the script is already gone.
     private func startWatchdog() {
@@ -225,7 +225,7 @@ final class SystemDock {
             try p.run()
             watchdog = p
         } catch {
-            NSLog("VerticalDock: couldn't start the Dock watchdog: \(error.localizedDescription)")
+            NSLog("WrightDock: couldn't start the Dock watchdog: \(error.localizedDescription)")
         }
     }
 }

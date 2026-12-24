@@ -1,4 +1,4 @@
-Vertical Dock includes Sparkle (https://sparkle-project.org), which does the updating.
+WrightDock includes Sparkle (https://sparkle-project.org), which does the updating.
 
 Copyright (c) 2006-2013 Andy Matuschak.
 Copyright (c) 2009-2013 Elgato Systems GmbH.
