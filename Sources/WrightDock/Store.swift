@@ -1558,6 +1558,7 @@ final class Store {
                 answered(picks)
             }
             desktopCleared = []
+            let pick = picks
             for pid in pids where pid != front { NSRunningApplication(processIdentifier: pid)?.unhide() }
             AX.actions.async {
                 let windows = DispatchQueue.main.sync { self.desktopFinder.windows }
@@ -1570,7 +1571,16 @@ final class Store {
                     // Out of sight as it was, with its windows as they were.
                     finder.hide()
                     for w in windows { AX.setMinimized(w, false) }
-                    finder.hide()
+                    // While its windows come out of the macOS Dock, Finder refuses to
+                    // hide, and shows itself again: a second or more with several.
+                    // So it's asked until it has stayed hidden. A pick of yours
+                    // meanwhile, which may be Finder, ends it.
+                    let until = Date().addingTimeInterval(5)
+                    var quiet = 0
+                    while quiet < 6, Date() < until, DispatchQueue.main.sync(execute: { pick == self.picks }) {
+                        if finder.isHidden { quiet += 1 } else { quiet = 0; finder.hide() }
+                        Thread.sleep(forTimeInterval: 0.1)
+                    }
                 }
                 DispatchQueue.main.async { Scanner.shared.request() }
             }

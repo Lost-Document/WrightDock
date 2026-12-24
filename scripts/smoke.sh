@@ -517,7 +517,10 @@ osascript -e 'tell application "System Events" to set visible of process "Finder
 ctl pick:action:desktop
 soon "with Finder hidden before, its windows don't show up" '[[ -z "$(out)" && "$(fwin)" == "true" ]]'
 sleep 0.6; ctl pick:action:desktop; sleep 1.5
-soon "and it's hidden again after, its windows as they were" '[[ "$(out)" == "$OUT" && "$(fvis)" == "false" && "$(fwin)" == "false" && "$(front)" == "TextEdit" ]]'
+soon "and it's hidden again after" '[[ "$(out)" == "$OUT" && "$(fvis)" == "false" && "$(front)" == "TextEdit" ]]'
+# A hidden app doesn't always say what windows it has, so Finder is brought out to look, and to close the scratch one.
+osascript -e 'tell application "System Events" to set visible of process "Finder" to true'
+soon "with its windows as they were" '[[ "$(fwin)" == "false" ]]'
 osascript -e 'tell application "Finder" to close (every window whose name is "vd-desk")' >/dev/null 2>&1
 osascript -e 'quit app "Calculator"' >/dev/null 2>&1
 fi
