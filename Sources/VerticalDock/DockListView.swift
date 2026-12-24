@@ -192,8 +192,10 @@ final class DockListView: NSView {
         for (i, row) in rows.enumerated() where frames[i].intersects(dirtyRect) {
             draw(row, at: i)
         }
-        if let y = (drag?.drop ?? fileDrop)?.lineY {
-            fill(NSRect(x: 8, y: y - 1, width: bounds.width - 16, height: 2), radius: 1, .controlAccentColor)
+        if let drop = drag?.drop ?? fileDrop, let y = drop.lineY {
+            // Set in when it lands inside a folder, whose heading is lit too.
+            let x: CGFloat = drop.into == nil ? 8 : 16
+            fill(NSRect(x: x, y: y - 1, width: bounds.width - 8 - x, height: 2), radius: 1, .controlAccentColor)
         }
     }
 
@@ -351,7 +353,25 @@ final class DockListView: NSView {
             text(w.title, font: font, color: color, x: m.textX, maxX: maxX, midY: f.midY)
 
         case .folder(_, let name, let open, let count):
-            symbol(open ? "chevron.down" : "chevron.right", size: 10, weight: .semibold, color: .secondaryLabelColor, center: iconMid)
+            // Closed, it's marked by what's running in it, as an app is.
+            if row.mark != .none {
+                let h: CGFloat = row.mark == .front ? 16 : (row.mark == .running ? 9 : 5)
+                fill(NSRect(x: 2, y: f.midY - h / 2, width: 3, height: h), radius: 1.5, row.mark == .away ? .tertiaryLabelColor : label)
+            }
+            // Closed, its icon is what it holds; open, those are right under it.
+            if row.peek.isEmpty {
+                symbol("folder", size: m.icon * 0.6, weight: .regular, color: .secondaryLabelColor, center: iconMid)
+            } else if open {
+                symbol("chevron.down", size: 10, weight: .semibold, color: .secondaryLabelColor, center: iconMid)
+            } else {
+                let box = NSRect(x: m.pad, y: f.midY - m.icon / 2, width: m.icon, height: m.icon)
+                fill(box, radius: m.icon * 0.24, label.withAlphaComponent(0.1))
+                let cell = (m.icon - 5) / 2
+                for (k, path) in row.peek.prefix(4).enumerated() {
+                    icon(path).draw(in: NSRect(x: box.minX + 2 + CGFloat(k % 2) * (cell + 1), y: box.minY + 2 + CGFloat(k / 2) * (cell + 1), width: cell, height: cell),
+                                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                }
+            }
             var maxX = f.maxX - trailing
             if hints[row.id] == nil {
                 let font = NSFont.systemFont(ofSize: m.font - 2)
@@ -359,7 +379,8 @@ final class DockListView: NSView {
                 text(s, font: font, color: .tertiaryLabelColor, x: f.maxX - 14 - width(s, font: font), maxX: f.maxX - 12, midY: f.midY)
                 maxX = f.maxX - 14 - width(s, font: font) - 6
             }
-            text(name, font: .systemFont(ofSize: m.font, weight: .medium), color: .secondaryLabelColor, x: m.textX, maxX: maxX, midY: f.midY)
+            text(name, font: .systemFont(ofSize: m.font, weight: .medium), color: row.mark == .front || row.mark == .running ? label : .secondaryLabelColor,
+                 x: m.textX, maxX: maxX, midY: f.midY)
 
         case .layout(_, let name, let boxes):
             // A little map of the arrangement, so layouts can be told apart on the strip.
@@ -495,6 +516,8 @@ final class DockListView: NSView {
                     if let place = rows[d.source].pane {
                         Store.shared.takeOut(place.pane) { Store.shared.reorder([ref.path], beside: to.path, after: to.after) }
                     } else {
+                        // Out of its folder, to be up there with them.
+                        if rows[d.source].folder != nil, let entry { Store.shared.moveOutOfFolder(entry) }
                         Store.shared.reorder([ref.path], beside: to.path, after: to.after)
                     }
                 } else if let entry {
@@ -527,8 +550,8 @@ final class DockListView: NSView {
 
     private func isApp(_ row: Row) -> Bool { if case .app = row.kind { return true } else { return false } }
 
-    /// A running app's row: one of those above your list.
-    private func isUp(_ row: Row) -> Bool { row.card != nil || (isApp(row) && row.mark != .none) }
+    /// A running app's row: one of those above your list. One in a folder is in your list.
+    private func isUp(_ row: Row) -> Bool { row.card != nil || (isApp(row) && row.mark != .none && row.folder == nil) }
 
     private func path(_ row: Row) -> String? {
         switch row.kind {
@@ -568,10 +591,15 @@ final class DockListView: NSView {
     /// the row under it (upper or lower half), or into a folder when an app is
     /// held on its heading.
     private func drop(at p: NSPoint, forApp: Bool, source: Int? = nil) -> Drop? {
-        // Held on the middle of another app's or window's row, or on a
-        // split's heading, it joins that one.
+        // Running apps are above your list.
+        let shelf = rows.firstIndex { $0.id == "header:apps" }
+            ?? (rows.contains(where: isUp) ? rows.firstIndex { $0.id == "header:end" } : nil) ?? 0
+        // Held on the middle of a running app's or window's row, or on a
+        // split's heading, it joins that one. On what isn't running, a drop only places.
         if let source, source < rows.count, let i = index(at: p), i != source {
             let held = rows[source], over = rows[i]
+            var live = i < shelf || over.mark != .none
+            if case .window = over.kind { live = true }
             if path(held)?.hasSuffix(".app") == true {
                 if case .split(let id, _, _) = over.kind, held.card != id || over.card == nil, abs(p.y - frames[i].midY) < frames[i].height * 0.35 {
                     return Drop(target: .end, into: i, join: true)
@@ -579,7 +607,7 @@ final class DockListView: NSView {
                 // Windows have no order of their own, so for them the whole row counts.
                 var isWindow = false
                 if case .window = held.kind, held.pane == nil { isWindow = true }
-                if path(over)?.hasSuffix(".app") == true, isWindow || abs(p.y - frames[i].midY) < frames[i].height * 0.25 {
+                if live, path(over)?.hasSuffix(".app") == true, isWindow || abs(p.y - frames[i].midY) < frames[i].height * 0.25 {
                     // An app and its own window rows aren't two things.
                     if isApp(held), held.pane == nil, over.pane == nil, path(held) == path(over) { return nil }
                     return Drop(target: .end, into: i, join: true)
@@ -587,14 +615,12 @@ final class DockListView: NSView {
                 if isWindow { return nil }
             }
         }
-        // Running apps are above your list. Among them a running app is put
-        // in order; nothing else lands there.
-        let shelf = rows.firstIndex { $0.id == "header:apps" }
-            ?? (rows.contains(where: isUp) ? rows.firstIndex { $0.id == "header:end" } : nil) ?? 0
+        // Among the running apps a running app is put in order; nothing else lands there.
         var p = p
         if shelf > 0, p.y < frames[shelf].minY {
             if let source, source < rows.count {
-                guard isUp(rows[source]) else { return nil }
+                // One that's running in a folder can be dragged up, out of it.
+                guard isUp(rows[source]) || (isApp(rows[source]) && rows[source].mark != .none) else { return nil }
                 var ups: [(path: String, end: String, card: UUID?, top: CGFloat, bottom: CGFloat)] = []
                 for i in 0..<shelf {
                     if case .split = rows[i].kind { ups.append(("", "", rows[i].card, frames[i].minY, frames[i].maxY)); continue }
@@ -619,19 +645,28 @@ final class DockListView: NSView {
         }
         // A card and its panes don't go in your list.
         if let source, source < rows.count, rows[source].card != nil { return nil }
-        struct Block { var id: UUID; var index: Int; var top: CGFloat; var bottom: CGFloat; var isFolder: Bool }
+        /// `heading`: the row of the folder this one is in.
+        struct Block { var id: UUID; var index: Int; var top: CGFloat; var bottom: CGFloat; var isFolder: Bool; var heading: Int? }
         var blocks: [Block] = []
+        var folder: (id: UUID, index: Int)?
         for (i, row) in rows.enumerated() where i >= shelf {
             switch row.kind {
             case .app(_, _, let entry?):
-                blocks.append(Block(id: entry, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: false))
+                if let folder, row.folder == folder.id, let last = blocks.indices.last {
+                    // Only apps go in folders: for anything else a folder and what it holds are one block.
+                    if forApp { blocks.append(Block(id: entry, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: false, heading: folder.index)) }
+                    else { blocks[last].bottom = frames[i].maxY }
+                } else {
+                    blocks.append(Block(id: entry, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: false))
+                }
             case .folder(let id, _, _, _):
+                folder = (id, i)
                 blocks.append(Block(id: id, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: true))
             case .divider(let id), .layout(let id, _, _):
                 blocks.append(Block(id: id, index: i, top: frames[i].minY, bottom: frames[i].maxY, isFolder: false))
             case .window:
                 // An app's windows are part of its block, if it's in your list.
-                if let last = blocks.indices.last, blocks[last].bottom == frames[i].minY, !blocks[last].isFolder {
+                if let last = blocks.indices.last, blocks[last].bottom == frames[i].minY, !blocks[last].isFolder || !forApp {
                     blocks[last].bottom = frames[i].maxY
                 }
             default: break
@@ -643,7 +678,8 @@ final class DockListView: NSView {
                 let h = frames[b.index]
                 return p.y > h.minY + h.height * 0.25 ? Drop(target: .into(b.id), into: b.index) : Drop(target: .before(b.id), lineY: b.top)
             }
-            return p.y < (b.top + b.bottom) / 2 ? Drop(target: .before(b.id), lineY: b.top) : Drop(target: .after(b.id), lineY: b.bottom)
+            return p.y < (b.top + b.bottom) / 2 ? Drop(target: .before(b.id), lineY: b.top, into: b.heading)
+                                                : Drop(target: .after(b.id), lineY: b.bottom, into: b.heading)
         }
         return Drop(target: .end, lineY: last.bottom)
     }

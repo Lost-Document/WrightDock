@@ -32,19 +32,31 @@ frozen app can't freeze the dock.
 ### 1. The list
 
 - 1a. Top to bottom: **the running apps**, under no heading; then **Apps**,
-  your list of what isn't running (apps, folders, dividers, splits and layouts, kept
-  files) in the order you put it; then **Show desktop**; then **Trash**.
+  your list: what isn't running, and your folders (apps, folders, dividers,
+  splits and layouts, kept files) in the order you put it; then
+  **Show desktop**; then **Trash**.
 - 1b. An app moves up when it starts and back to its place in your list when
-  it quits. One that isn't in your list just goes.
+  it quits. One that isn't in your list just goes. One in a folder stays in
+  the folder (1d).
 - 1b½. Running apps keep their order: the one you gave them by dragging;
   else those from your list in its order, then the rest as they started.
   Nothing reorders by use. A split (4½) sits where the first of its apps would.
 - 1c. An app with two or more windows on this desktop lists them under it,
   oldest first. With one window, the app's row stands for that window.
-- 1d. **A folder is a shelf of things to start.** Closed, it's one row with
-  a count of what it can start. Open, those hang under it from a thin line.
-  A folder's apps that are running are up with the running apps, so nothing
-  that's open is ever inside a closed folder.
+- 1d. **What's in a folder is in the folder, and nowhere else.** An app
+  you put in one has one row and one place, running or not: started, it
+  gets its bar and its windows right there, and it isn't up with the running
+  apps as well. Open, what a folder holds hangs under it from a thin line,
+  in your order. Closed, it's one row: its first four icons in a little
+  grid, its name, how many it holds, and the bar of the brightest thing
+  running in it, so a closed folder still says something's open. Putting an
+  app in a folder is how you tuck it away; taking it out puts it back up top.
+- 1d¼. **Folders hold apps; splits hold windows.** A window that's a pane is
+  on its split's card, up with the running apps, wherever its app is kept.
+  The app's row stays in its folder, with the windows that aren't panes
+  under it; with every window in a split it reads as running, not on screen,
+  and a click brings the app forward. A layout starts its apps where they
+  are, folder or not.
 - 1d½. A divider with nothing left on one side of it isn't drawn.
 - 1e. Windows are the ones on the desktop (Space) in front, plus minimized
   ones that were minimized from it.
@@ -98,8 +110,17 @@ frozen app can't freeze the dock.
   nothing is hidden.
 - 4c. Others are hidden, not minimized: it's instant, there's no animation
   to sit through, and a click on a hidden app brings all of it back.
-- 4d. Only a pick in the dock hides anything. Windows that come out some
-  other way stay until the next pick.
+- 4d. An app that comes out some other way counts as a pick too: started
+  or brought back from Spotlight, a launcher, ⌘Tab, a link in another app,
+  Terminal. The others are hidden once it's in front with a window to look
+  at. **Also for apps opened elsewhere**, a setting under Solo, on to begin
+  with; off, only a pick in the dock hides anything.
+- 4d¼. Coming out is what counts: an app that was started, was hidden, or
+  had nothing on screen. Going from one window that's out to another hides
+  nothing, so what you ⌥-added stays together; nor does an app in the split
+  that's out, an app that comes forward with no window (a click on the
+  desktop is Finder coming forward), or anything while Show desktop has
+  cleared the screen.
 - 4e. ⌥-click adds an app to what's out, as a split (4½), and again adds
   another, up to six. What's snapped keeps its place, also at a size of your
   own; a loose window in front takes the left half. The new one takes the
@@ -133,7 +154,7 @@ frozen app can't freeze the dock.
   another display, doesn't change its tile.)
 - S4. The card is brighter while the split is out, not while one of its
   windows is out by itself. Put away, it's dimmed like its panes.
-- S5. **Making one**: drag a row onto the middle of another; ⌥-click under
+- S5. **Making one**: drag a row onto the middle of one that's running; ⌥-click under
   Solo; or **Side by Side with** in a window's menu. The one dropped on
   keeps the left. Dropped on a pane, a row joins that split and takes half
   of that pane, along its longer side; dropped on a heading, half of the
@@ -201,6 +222,28 @@ frozen app can't freeze the dock.
   One that stays running keeps its row among the running apps.
 - R7. With Solo, if that leaves nothing on screen, what was out before comes
   back.
+
+### 4⅞. The green button
+
+- G1. **Green button fills the screen**, a setting, off to begin with. A
+  click on a window's green button puts the window over the whole usable
+  screen of the display it's on, where it is: no desktop of its own, no
+  animation, and the dock, the menu bar and your other windows are as they
+  were. Nothing else moves.
+- G2. Clicked again while it's still there, the window goes back to the
+  place and size it had. Moved or resized in between, it fills again.
+- G3. ⌥-click is real full screen: ⌥ swaps the two, as it always has.
+  ⌃⌘F and the app's own menu go full screen too; only the button is changed.
+- G4. On a window that's already full screen the button is macOS's own, so
+  it's still the way out. So is a green button that only ever zooms.
+- G5. **Keep full screen in these apps**, a list in Settings, and **Green
+  Button Goes Full Screen** in an app's right-click menu: for those the
+  button isn't touched at all.
+- G6. The click is kept from the app, or it would go full screen as well.
+  Only a left press near a window's top left corner is looked at; every
+  other click goes straight through. Settings says whether the button is
+  being answered: it needs Accessibility.
+- G7. A window in a split fills like any other and keeps its tile (S3).
 
 ### 5. Show desktop
 
@@ -293,18 +336,29 @@ frozen app can't freeze the dock.
 ### 8. Arranging
 
 - 8a. Drag a row to move it. Upper half of a row drops above it, lower half
-  below. An app held on a folder's heading goes into the folder.
+  below. An app held on a folder's heading goes into the folder, at its end;
+  dropped among what an open folder holds, it goes in at that place. Either
+  way the heading lights up, and the line is set in, so in and beside a
+  folder never look the same.
+- 8a¼. On a row that isn't running a drop only ever places: the whole of
+  the row is above or below. Rows make a split (S5) when dropped on something
+  that's running, in a folder or not.
 - 8a½. Among the running apps, dragging one puts it in order (1b½). Rows
   from your list can't be dropped up there: an app is up there because it's
-  running.
+  running. A running app dragged up from a folder comes out of the folder.
 - 8b. Dragging a running app down into **Apps** keeps it in the dock, at
   that place: where its row will be when it isn't running. For one that's
-  already in your list, that moves its place.
+  already in your list, that moves its place. Dropped in a folder, it's in
+  the folder from then on and leaves the top.
 - 8c. Apps dragged in from Finder land where the line shows. Documents
   dropped on an app's row open in that app, as on the macOS Dock.
 - 8d. Right-click: Show/Open, New Window, Hide, Quit, Keep in Dock / Remove
-  from Dock, Move Out of Folder, Show in Finder, New Folder, Add Divider,
-  Rename. Holding ⌥ with the menu open turns Quit into Force Quit.
+  from Dock, Move to Folder, Move Out of Folder, Show in Finder, New Folder,
+  Add Divider, Rename. Holding ⌥ with the menu open turns Quit into Force Quit.
+- 8d¼. **Move to Folder** lists your folders and **New Folder…**, which
+  makes one where the app was with the app in it. It works on any app's row,
+  running or not, in your list or not (then it's **Keep in Folder**), so
+  nothing has to be dragged.
 - 8d½. A middle-click on a window's row (or on an app with one window)
   closes that window.
 - 8e. Folders are one level deep. Removing a folder keeps its apps.
@@ -419,6 +473,6 @@ Only ever because you asked. The dock never watches where windows are.
 | Undo | Dropped for good: not worth its weight. Nothing the dock does destroys anything, and a put-away window is always a row. |
 | Later, Make space | A minimized window is already a row under its app, which is most of what Later was. Add only if missed. |
 | Pinned apps per desktop | One list. |
-| Rows that never move | Before, every row stayed where you pinned it, running or not, and folders held running apps. Now running apps are together at the top: the dock shows what's going on first. |
+| Rows that never move | Before, every row stayed where you pinned it, running or not, and folders held running apps. Now running apps are together at the top: the dock shows what's going on first. A folder is the one exception, by your choice: what you put in it stays in it (1d). |
 | Fit-height floating card | The dock is a full-height sidebar, so the strip can cover the macOS Dock holding its space. |
 | A dock on each display | The dock is on the main display only. |

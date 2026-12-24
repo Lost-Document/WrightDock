@@ -588,6 +588,26 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     // MARK: Right-click menus
 
+    /// "Move to Folder": your folders, and a new one with this in it.
+    private func toFolder(_ ref: AppRef, entry: UUID?) -> NSMenuItem {
+        let item = NSMenuItem(title: entry == nil ? "Keep in Folder" : "Move to Folder", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        let inNow = entry.flatMap { DockList.parent(of: $0, in: store.entries) }
+        for folder in store.entries where folder.isFolder {
+            let choice = ActionItem(folder.folderName ?? "Folder") { [store] in store.keep(ref, entry: entry, inFolder: folder.id) }
+            choice.state = folder.id == inNow ? .on : .off
+            choice.isEnabled = folder.id != inNow
+            sub.addItem(choice)
+        }
+        if !sub.items.isEmpty { sub.addItem(.separator()) }
+        sub.addItem(ActionItem("New Folder…") { [weak self] in
+            if let name = self?.ask("Folder name", "Folder") { self?.store.keep(ref, entry: entry, inFolder: nil, named: name) }
+        })
+        item.submenu = sub
+        return item
+    }
+
     func menu(for row: Row?) -> NSMenu? {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -605,6 +625,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ref.path)]) }
                 if let entry {
                     menu.addItem(.separator())
+                    menu.addItem(toFolder(ref, entry: entry))
                     if DockList.parent(of: entry, in: store.entries) != nil {
                         add("Move Out of Folder") { [store] in store.moveOutOfFolder(entry) }
                     }
@@ -626,15 +647,25 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
             menu.addItem(.separator())
             if let entry {
+                menu.addItem(toFolder(ref, entry: entry))
                 if DockList.parent(of: entry, in: store.entries) != nil {
                     add("Move Out of Folder") { [store] in store.moveOutOfFolder(entry) }
                 }
                 add("Remove from Dock") { [store] in store.remove(entry) }
             } else {
                 add("Keep in Dock") { [store] in store.pin(ref) }
+                menu.addItem(toFolder(ref, entry: nil))
             }
             add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ref.path)]) }
             if !ref.path.hasSuffix("/Finder.app") { menu.addItem(whenClosed(ref)) }
+            if settings.greenFills {
+                let keeps = settings.fullScreenApps.contains(ref.path)
+                let item = ActionItem("Green Button Goes Full Screen") { [settings] in
+                    if keeps { settings.fullScreenApps.removeAll { $0 == ref.path } } else { settings.fullScreenApps.append(ref.path) }
+                }
+                item.state = keeps ? .on : .off
+                menu.addItem(item)
+            }
             if let sole = row?.soleWindow {
                 menu.addItem(.separator())
                 addArranging(sole, to: menu)
@@ -662,12 +693,13 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 if let new = self.ask("Split name", self.store.splits[id]?.contents ?? "") { self.store.rename(split: id, to: new) }
             }
             add("Ungroup") { [store] in store.ungroup(id) }
-        case .folder(let id, let name, _, _):
+        case .folder(let id, let name, let open, let count):
             anchor = id
+            add(open ? "Close" : "Open") { [store] in if let row { store.pick(row) } }
             add("Rename…") { [weak self] in
                 if let new = self?.ask("Folder name", name) { self?.store.rename(id, to: new) }
             }
-            add("Remove Folder, Keep Apps") { [store] in store.remove(id) }
+            add(count == 0 ? "Remove Folder" : "Remove Folder, Keep What's in It") { [store] in store.remove(id) }
         case .divider(let id):
             anchor = id
             add("Remove Divider") { [store] in store.remove(id) }
@@ -789,13 +821,18 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         out.append("selected=\(store.selection.flatMap { $0 < store.shown.count ? store.shown[$0].id : nil } ?? "-")")
         out.append("tag=\(tagPanel.isVisible ? tag.stringValue.replacingOccurrences(of: " ", with: "_") : "-")")
         out.append("bars=\(Handles.shared.describe) ghosts=\(Snapper.shared.ghosts.map { "\($0.label.replacingOccurrences(of: " ", with: "_"))@\(Int($0.frame.minX)),\(Int($0.frame.minY)),\(Int($0.frame.width)),\(Int($0.frame.height))" }.joined(separator: "+"))")
-        out.append("redbutton=\(RedButton.shared.decided)")
+        out.append("redbutton=\(RedButton.shared.decided) greenbutton=\(GreenButton.shared.did) greenactive=\(settings.greenActive) solofollowed=\(Store.shared.followed)")
         if !lastMenu.isEmpty { out.append("menu=\(lastMenu.replacingOccurrences(of: " ", with: "_"))") }
         for row in store.shown {
             let hint = store.hints[row.id].map { String($0) } ?? " "
-            out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")\(row.pane.map { " pane=\($0.index)" } ?? "")")
+            out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")\(row.pane.map { " pane=\($0.index)" } ?? "")\(Self.holds(row))")
         }
         return out.joined(separator: "\n")
+    }
+
+    private static func holds(_ row: Row) -> String {
+        if case .folder(_, _, let open, let count) = row.kind { return " \(open ? "open" : "closed") holds=\(count)" }
+        return ""
     }
 
     func debug(_ command: String) {
@@ -831,6 +868,9 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             if case .layout(let id, _, _) = row.kind { store.remove(id) }
             // Only a kept folder or file: checks never take an app out of your list.
             if case .app(let ref, _, let entry?) = row.kind, !ref.isApp { store.remove(entry) }
+            if case .folder(let id, _, _, 0) = row.kind { store.remove(id) }
+        case "newfolder":
+            store.addFolder(named: parts.count > 1 ? parts[1] : "Folder")
         case "addpath":
             if parts.count > 1 { store.add(paths: [parts[1]], at: .end) }
         case "switch":
@@ -903,6 +943,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             guard kv.count == 2 else { break }
             switch kv[0] {
             case "solo": settings.solo = kv[1] == "true"
+            case "soloFollows": settings.soloFollows = kv[1] == "true"
             case "clickAgain": settings.clickAgainPutsAway = kv[1] == "true"
             case "mode": settings.mode = DockMode(rawValue: kv[1]) ?? settings.mode
             case "textSize": settings.textSize = TextSize(rawValue: kv[1]) ?? settings.textSize
@@ -911,6 +952,8 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             case "arrangeKeys": settings.arrangeKeys = kv[1] == "true"
             case "snap": settings.snap = kv[1] == "true"
             case "redQuits": settings.redQuits = kv[1] == "true"
+            case "greenFills": settings.greenFills = kv[1] == "true"
+            case "fullScreenApps": settings.fullScreenApps = kv[1] == "-" ? [] : kv[1].components(separatedBy: "|")
             case "hover": settings.openOnHover = kv[1] == "true"
             case "makeRoom": settings.makeRoom = kv[1] == "true"
             case "tileAdded": settings.tileAdded = kv[1] == "true"

@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Store.shared.load()
         Scanner.shared.onState = { Store.shared.update($0) }
         Scanner.shared.onActivate = { Store.shared.appActivated($0) }
+        Scanner.shared.onCameOut = { Store.shared.appCameOut($0) }
         DockController.shared.start()
         Scanner.shared.start()
         AppIndex.shared.refresh()
@@ -48,12 +49,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.syncArrangeKeys()
             Snapper.shared.sync()
             RedButton.shared.sync()
+            GreenButton.shared.sync()
             Store.shared.recompose()
         }
         syncBackKey()
         syncArrangeKeys()
         Snapper.shared.sync()
         RedButton.shared.sync()
+        GreenButton.shared.sync()
 
         HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { DockController.shared.toggleSearch() }
 
@@ -74,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard allowed != Settings.shared.accessAllowed else { return }
             Settings.shared.accessAllowed = allowed
             RedButton.shared.sync()
+            GreenButton.shared.sync()
             DockController.shared.coverStrip()
             Store.shared.recompose()
             Scanner.shared.request()

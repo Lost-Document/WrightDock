@@ -93,18 +93,49 @@ struct Rows {
         expect(Compose.rows(entries: [.app(zen)], state: out)[0].mark == .running)
     }
 
-    func aFolderIsAShelfOfWhatItCanStart() {
+    func aFolderAlwaysShowsWhatItHolds() {
         var folder = Entry.folder("Chat", [.app(mail), .app(notes)])
         let state = SystemState(apps: [RunningApp(pid: 2, path: notes.path, name: "Notes")])
         let open = Compose.rows(entries: [folder], state: state)
-        // Notes is running, so it's up with the running apps; the folder lists Mail.
-        expect(Array(ids(open).prefix(4)) == ["app:\(notes.path)", "header:apps", "folder:\(folder.id)", "app:\(mail.path)"])
-        expect(open[0].folder == nil && open[3].folder == folder.id)
-        if case .folder(_, _, _, let count) = open[2].kind { expect(count == 1) } else { expect(false) }
+        // Notes is running, and it's in the folder all the same: one row, one place.
+        expect(Array(ids(open).prefix(4)) == ["folder:\(folder.id)", "app:\(mail.path)", "app:\(notes.path)", "header:end"])
+        expect(open[1].folder == folder.id && open[2].folder == folder.id)
+        expect(open[1].mark == .none && open[2].mark == .away)
+        if case .app(_, let pid, let entry) = open[2].kind { expect(pid == 2 && entry == folder.children[1].id) } else { expect(false) }
+        // The count is all it holds, whatever is running.
+        if case .folder(_, _, _, let count) = open[0].kind { expect(count == 2) } else { expect(false) }
+        expect(open[0].peek == [mail.path, notes.path] && open[0].mark == .none)
+        // A loose app that's running is still up top, over the heading.
+        let both = SystemState(apps: [RunningApp(pid: 2, path: notes.path, name: "Notes", windows: [win(5, 2, "A"), win(6, 2, "B")]),
+                                      RunningApp(pid: 3, path: zen.path, name: "Zen", windows: [win(7, 3, "Z")])], frontPid: 2, frontWindow: 6)
+        let mixed = Compose.rows(entries: [.app(zen), folder], state: both)
+        // Its windows are under it, in the folder.
+        expect(Array(ids(mixed).prefix(7)) == ["app:\(zen.path)", "header:apps", "folder:\(folder.id)", "app:\(mail.path)", "app:\(notes.path)", "win:5", "win:6"])
+        expect(mixed[4].mark == .front && mixed[6].mark == .front && mixed[6].folder == folder.id)
         folder.isOpen = false
-        // Closed, it's one row.
-        let closed = Compose.rows(entries: [folder], state: state)
-        expect(Array(ids(closed).prefix(4)) == ["app:\(notes.path)", "header:apps", "folder:\(folder.id)", "header:end"])
+        // Closed, it's one row, marked by what's running in it.
+        let closed = Compose.rows(entries: [.app(zen), folder], state: both)
+        expect(Array(ids(closed).prefix(4)) == ["app:\(zen.path)", "header:apps", "folder:\(folder.id)", "header:end"])
+        expect(closed[2].mark == .front)
+        if case .folder(_, _, _, let count) = closed[2].kind { expect(count == 2) } else { expect(false) }
+        expect(Compose.rows(entries: [folder], state: state)[0].mark == .away)
+    }
+
+    func aFolderedAppInASplit() {
+        let folder = Entry.folder("Chat", [.app(mail), .app(notes)])
+        // Notes has two windows, one of them a pane; Mail's only window is a pane.
+        let state = SystemState(apps: [RunningApp(pid: 1, path: mail.path, name: "Mail", windows: [win(1, 1, "Inbox")]),
+                                       RunningApp(pid: 2, path: notes.path, name: "Notes", windows: [win(5, 2, "A"), win(6, 2, "B")])],
+                                frontPid: 1, frontWindow: 1)
+        let split = Split(panes: [Pane(app: mail, window: 1, title: "Inbox", box: Arrange.left), Pane(app: notes, window: 5, title: "A", box: Arrange.right)])
+        let rows = Compose.rows(entries: [folder], state: state, options: ComposeOptions(splits: [split], out: split.id))
+        // The card is up top with the windows that are panes, though none of its apps is up there.
+        expect(Array(ids(rows).prefix(8)) == ["split:\(split.id)", "pane:\(split.panes[0].id)", "win:5", "header:apps",
+                                              "folder:\(folder.id)", "app:\(mail.path)", "app:\(notes.path)", "header:end"])
+        // Each app is still one row in the folder; Notes' other window is its own there.
+        expect(rows[5].mark == .away && rows[5].soleWindow == nil)
+        expect(rows[6].soleWindow?.id == 6 && rows[6].pane == nil)
+        expect(Set(ids(rows)).count == rows.count)
     }
 
     func aDividerWithNothingToDivideIsLeftOut() {
@@ -726,8 +757,48 @@ func runAll() {
     Rows().putAwayIsItsOwnMark()
     current = "Rows.runningAppsTakeTheOrderYouGiveThem"
     Rows().runningAppsTakeTheOrderYouGiveThem()
-    current = "Rows.aFolderIsAShelfOfWhatItCanStart"
-    Rows().aFolderIsAShelfOfWhatItCanStart()
+    current = "Rows.aFolderAlwaysShowsWhatItHolds"
+    Rows().aFolderAlwaysShowsWhatItHolds()
+    current = "GreenClick"
+    expect(GreenClick.verdict(setting: true, keeps: false, option: false, isFullScreen: false) == .fill)
+    // ⌥ is still the other one of the two.
+    expect(GreenClick.verdict(setting: true, keeps: false, option: true, isFullScreen: false) == .fullScreen)
+    // Off, in an app you've kept, or on a window that's full screen already: macOS's own.
+    expect(GreenClick.verdict(setting: false, keeps: false, option: false, isFullScreen: false) == .leave)
+    expect(GreenClick.verdict(setting: true, keeps: true, option: false, isFullScreen: false) == .leave)
+    expect(GreenClick.verdict(setting: true, keeps: true, option: true, isFullScreen: false) == .leave)
+    expect(GreenClick.verdict(setting: true, keeps: false, option: false, isFullScreen: true) == .leave)
+    current = "SoloFollow"
+    do {
+        let win = WindowInfo(id: 1, pid: 7, title: "a", minimized: false), min = WindowInfo(id: 2, pid: 7, title: "b", minimized: true)
+        let out = RunningApp(pid: 7, path: "/A.app", name: "A", windows: [win])
+        func counts(solo: Bool = true, follows: Bool = true, acting: Bool = false, cleared: Bool = false, inSplit: Bool = false,
+                    known: RunningApp?, cameOut: Bool = false) -> Bool {
+            SoloFollow.counts(solo: solo, follows: follows, dockActing: acting, desktopCleared: cleared, inSplitOut: inSplit, known: known, cameOut: cameOut)
+        }
+        // Started, unhidden, or brought back from nothing on screen: a pick.
+        expect(counts(known: nil))
+        expect(counts(known: RunningApp(pid: 7, path: "/A.app", name: "A", hidden: true, windows: [win])))
+        expect(counts(known: RunningApp(pid: 7, path: "/A.app", name: "A", windows: [min])))
+        expect(counts(known: RunningApp(pid: 7, path: "/A.app", name: "A")))
+        expect(counts(known: out, cameOut: true))
+        // Already on screen: going from one window to another hides nothing.
+        expect(!counts(known: out))
+        // Solo off, the setting off, the dock's own doing, Show desktop, or part of the split that's out.
+        expect(!counts(solo: false, known: nil))
+        expect(!counts(follows: false, known: nil))
+        expect(!counts(acting: true, known: nil))
+        expect(!counts(cleared: true, known: nil))
+        expect(!counts(inSplit: true, known: nil))
+        // Nothing is hidden until it's in front with a window to look at.
+        expect(SoloFollow.arrived(7, in: SystemState(apps: [out], frontPid: 7)))
+        expect(!SoloFollow.arrived(7, in: SystemState(apps: [out], frontPid: 8)))
+        expect(!SoloFollow.arrived(7, in: SystemState(apps: [RunningApp(pid: 7, path: "/A.app", name: "A", windows: [min])], frontPid: 7)))
+        expect(!SoloFollow.arrived(7, in: SystemState(apps: [RunningApp(pid: 7, path: "/A.app", name: "A")], frontPid: 7)))
+        expect(!SoloFollow.arrived(7, in: SystemState(frontPid: 7)))
+    }
+    current = "Rows.aFolderedAppInASplit"
+    Rows().aFolderedAppInASplit()
     current = "Rows.aDividerWithNothingToDivideIsLeftOut"
     Rows().aDividerWithNothingToDivideIsLeftOut()
     current = "Rows.showDesktopBecomesBringBack_andAccessIsAskedForAtTheTop"

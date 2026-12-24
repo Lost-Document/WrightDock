@@ -124,6 +124,7 @@ final class Store {
             }
         }
         RedButton.shared.look()
+        followIfArrived()
         checkAway()
         // A started app has arrived, or has had long enough to.
         let here = Set(new.apps.map(\.path))
@@ -557,6 +558,32 @@ final class Store {
         }
     }
 
+    /// The green button, when it fills: the whole usable screen of the
+    /// window's display, moving nothing else. Pressed again there, the window
+    /// goes back to where it was.
+    func fillOrPutBack(window id: UInt32, pid: pid_t, done: @escaping (String) -> Void = { _ in }) {
+        noteInput()
+        let w = state.apps.lazy.flatMap(\.windows).first { $0.id == id } ?? WindowInfo(id: id, pid: pid, title: "", minimized: false)
+        let areas = Placer.usableAreas(), gap = Settings.shared.gap.points
+        AX.actions.async {
+            let now = AX.frame(of: w)
+            DispatchQueue.main.async { [self] in
+                let full = Arrange.frame(of: Arrange.full, in: Arrange.home(of: now, among: areas), gap: gap)
+                if let now, let mine = own[id], Self.same(mine.at, now), Self.same(now, full) {
+                    own[id] = nil
+                    AX.actions.async {
+                        AX.move(w, to: mine.was)
+                        DispatchQueue.main.async { Scanner.shared.request() }
+                    }
+                    done("back")
+                } else {
+                    tile(w, Arrange.full, alone: true)
+                    done("fill")
+                }
+            }
+        }
+    }
+
     // MARK: Dragging windows of a split
 
     /// What the outline shows: where a window would go.
@@ -968,7 +995,9 @@ final class Store {
     private var placed: [UInt32: CGRect] = [:]
 
     /// Counts picks, so a slow one can tell it's been overtaken.
-    private var picks = 0
+    private var picks = 0 { didSet { ownAt = Date(); following = nil } }
+    /// When the dock last brought something out itself.
+    private var ownAt = Date.distantPast
 
     /// What you last asked of a split. Windows take a moment to come and go,
     /// so until they have, a click turns this around, not what was last read.
@@ -1424,6 +1453,48 @@ final class Store {
            splits[a.split]?.panes.contains(where: { $0.app.path == path }) != a.out { asked = nil }
         if splitOut.flatMap({ splits[$0] })?.panes.contains(where: { $0.app.path == app.bundleURL.map(Paths.canonical) }) != true { Handles.shared.hide() }
         soloIfFront(app)
+        followElsewhere(app)
+    }
+
+    /// An app that came forward by other means, waited on until it's really out.
+    private var following: (pid: pid_t, at: Date)?
+    /// Apps started or unhidden a moment ago.
+    private var cameOut: [pid_t: Date] = [:]
+    /// How many times Solo followed an app opened elsewhere (for the dump).
+    private(set) var followed = 0
+
+    /// The scanner calls this when an app starts or is unhidden.
+    func appCameOut(_ app: NSRunningApplication) {
+        cameOut = cameOut.filter { Date().timeIntervalSince($0.value) < 5 }
+        cameOut[app.processIdentifier] = Date()
+    }
+
+    /// Solo for an app opened from somewhere else: it counts as a pick (4d).
+    private func followElsewhere(_ app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        following = nil
+        guard pid != ProcessInfo.processInfo.processIdentifier, app.activationPolicy == .regular else { return }
+        let path = app.bundleURL.map(Paths.canonical)
+        let acting = soloWaiting != nil || presenting != 0 || !launching.isEmpty || Date().timeIntervalSince(ownAt) < 2
+        let inSplit = splitOut.flatMap { splits[$0] }?.panes.contains { $0.app.path == path } == true
+        guard SoloFollow.counts(solo: Settings.shared.solo, follows: Settings.shared.soloFollows, dockActing: acting,
+                                desktopCleared: !desktopCleared.isEmpty, inSplitOut: inSplit,
+                                known: state.apps.first { $0.pid == pid },
+                                cameOut: cameOut[pid].map { Date().timeIntervalSince($0) < 2 } ?? false) else { return }
+        following = (pid, Date())
+        followIfArrived()
+    }
+
+    private func followIfArrived() {
+        guard let f = following else { return }
+        guard Date().timeIntervalSince(f.at) < 10, Settings.shared.solo, Settings.shared.soloFollows else { following = nil; return }
+        guard SoloFollow.arrived(f.pid, in: state), NSEvent.pressedMouseButtons == 0,
+              let app = NSRunningApplication(processIdentifier: f.pid), app.isActive else { return }
+        following = nil
+        followed += 1
+        stage = nil
+        hideAll(but: [f.pid])
+        Scanner.shared.request()
     }
 
     private func soloIfFront(_ app: NSRunningApplication) {
@@ -1447,6 +1518,7 @@ final class Store {
 
     private func toggleDesktop() {
         soloWaiting = nil
+        ownAt = Date(); following = nil
         let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
         if desktopCleared.isEmpty {
             let me = ProcessInfo.processInfo.processIdentifier
@@ -1561,6 +1633,25 @@ final class Store {
 
     func rename(_ id: UUID, to name: String) {
         setEntries(DockList.updating(id, in: entries) { $0.folderName = name })
+    }
+
+    /// Into a folder from an app's menu, whether or not it's in your list yet.
+    /// No folder: a new one, where the app was, with the app in it.
+    func keep(_ ref: AppRef, entry: UUID?, inFolder folder: UUID?, named name: String = "Folder") {
+        var list = entries
+        var folder = folder
+        if folder == nil {
+            let new = Entry.folder(name)
+            list = DockList.inserting(new, at: entry.map { .before(topLevel($0)) } ?? .end, in: list)
+            folder = new.id
+        }
+        guard let folder else { return }
+        if let entry {
+            list = DockList.moving(entry, to: .into(folder), in: list)
+        } else if !DockList.contains(list, path: ref.path) {
+            list = DockList.inserting(.app(ref), at: .into(folder), in: list)
+        }
+        setEntries(list)
     }
 
     func moveOutOfFolder(_ id: UUID) {

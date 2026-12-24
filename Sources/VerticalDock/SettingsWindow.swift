@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings, in an ordinary window (SwiftUI is fine there; the dock itself is AppKit).
 enum SettingsWindow {
@@ -79,9 +80,49 @@ private struct SettingsView: View {
                     Text("Red button quits an app with its last window")
                     Text("Not Finder, an app with a menu bar icon, or one that's using sound. ⌘W only closes the window. Right-click an app in the dock to decide for that one.")
                 }
+                Toggle(isOn: $settings.greenFills) {
+                    Text("Green button fills the screen")
+                    Text("The window takes the whole screen where it is, with no desktop of its own; again puts it back. ⌥-click, ⌃⌘F and the menu still go full screen.")
+                }
+                if settings.greenFills {
+                    if settings.greenActive {
+                        Label("Answering the green button", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Label("Needs Accessibility (macOS tab)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    DisclosureGroup("Keep full screen in these apps") {
+                        ForEach(settings.fullScreenApps, id: \.self) { path in
+                            HStack {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 18, height: 18)
+                                Text(AppIndex.displayName(path))
+                                Spacer()
+                                Button { settings.fullScreenApps.removeAll { $0 == path } } label: { Image(systemName: "minus.circle") }
+                                    .buttonStyle(.borderless)
+                                    .help("Its green button fills the screen again")
+                            }
+                        }
+                        Button("Add App…") {
+                            let panel = NSOpenPanel()
+                            panel.directoryURL = URL(fileURLWithPath: "/Applications")
+                            panel.allowedContentTypes = [.application]
+                            panel.allowsMultipleSelection = true
+                            panel.prompt = "Keep Full Screen"
+                            guard panel.runModal() == .OK else { return }
+                            for path in panel.urls.map({ Paths.canonical($0) }) where !settings.fullScreenApps.contains(path) {
+                                settings.fullScreenApps.append(path)
+                            }
+                        }
+                    }
+                }
                 Toggle(isOn: $settings.solo) {
                     Text("Solo")
                     Text("Picking something hides every other app, so what you pick is what's on screen. ⌥-click to add an app to what's out.")
+                }
+                if settings.solo {
+                    Toggle(isOn: $settings.soloFollows) {
+                        Text("Also for apps opened elsewhere")
+                        Text("Spotlight, a launcher, ⌘Tab, a link: an app that comes out any other way counts as a pick too. Going between windows already on screen hides nothing.")
+                    }
                 }
             }
             Section("Splits") {

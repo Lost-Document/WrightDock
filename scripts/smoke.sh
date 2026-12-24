@@ -45,6 +45,7 @@ near() { [[ -n "$1" && -n "$2" ]] && (( $1 - $2 <= 3 && $2 - $1 <= 3 )); }
 
 defaults write dev.osama.verticaldock v2.debug -bool true
 SOLO="$(defaults read dev.osama.verticaldock v2.solo 2>/dev/null || echo 0)"
+FOLLOW="$(defaults read dev.osama.verticaldock v2.soloFollows 2>/dev/null || echo 1)"
 AGAIN="$(defaults read dev.osama.verticaldock v2.clickAgainPutsAway 2>/dev/null || echo 0)"
 GAP="$(defaults read dev.osama.verticaldock v2.gap 2>/dev/null || echo none)"
 SNAP="$(defaults read dev.osama.verticaldock v2.snap 2>/dev/null || echo 1)"
@@ -53,10 +54,12 @@ DENSITY="$(defaults read dev.osama.verticaldock v2.density 2>/dev/null || echo r
 EDGE="$(defaults read dev.osama.verticaldock v2.edge 2>/dev/null || echo left)"
 HOVER="$(defaults read dev.osama.verticaldock v2.openOnHover 2>/dev/null || echo 1)"
 RED="$(defaults read dev.osama.verticaldock v2.redQuits 2>/dev/null || echo 0)"
+GREEN="$(defaults read dev.osama.verticaldock v2.greenFills 2>/dev/null || echo 0)"
+KEPT="$(defaults export dev.osama.verticaldock - | python3 -c "import plistlib,sys;print('|'.join(plistlib.loads(sys.stdin.buffer.read()).get('v2.fullScreenApps',[])))" 2>/dev/null)"
 ADDED="$(defaults read dev.osama.verticaldock v2.tileAdded 2>/dev/null || echo 1)"
 BARS="$(defaults read dev.osama.verticaldock v2.handles 2>/dev/null || echo 1)"
 ROOM="$(defaults read dev.osama.verticaldock v2.makeRoom 2>/dev/null || echo 1)"
-ORDER="$(defaults export dev.osama.verticaldock - | python3 -c "import plistlib,sys;print('|'.join(plistlib.load(sys.stdin.buffer).get('v2.order',[])))" 2>/dev/null)"
+ORDER="$(defaults export dev.osama.verticaldock - | python3 -c "import plistlib,sys;print('|'.join(plistlib.loads(sys.stdin.buffer.read()).get('v2.order',[])))" 2>/dev/null)"
 WAS="$(front)"
 
 # Takes apart the splits made here: new since the start, with TextEdit in them. Never yours.
@@ -77,10 +80,13 @@ cleanup() {
     osascript -e 'quit app "TextEdit" saving no' >/dev/null 2>&1
     pgrep -xq Calculator && [[ -n "$CA" ]] && { osascript -e 'quit app "Calculator"' >/dev/null 2>&1; true; }
     [[ "$SOLO" == "1" ]] && ctl set:solo=true || ctl set:solo=false
+    [[ "$FOLLOW" == "1" ]] && ctl set:soloFollows=true || ctl set:soloFollows=false
     [[ "$AGAIN" == "1" ]] && ctl set:clickAgain=true || ctl set:clickAgain=false
     [[ "$SNAP" == "1" ]] && ctl set:snap=true || ctl set:snap=false
     [[ "$HOVER" == "1" ]] && ctl set:hover=true || ctl set:hover=false
     [[ "$RED" == "1" ]] && ctl set:redQuits=true || ctl set:redQuits=false
+    [[ "$GREEN" == "1" ]] && ctl set:greenFills=true || ctl set:greenFills=false
+    ctl "set:fullScreenApps=${KEPT:--}"
     [[ "$ROOM" == "1" ]] && ctl set:makeRoom=true || ctl set:makeRoom=false
     [[ "$ADDED" == "1" ]] && ctl set:tileAdded=true || ctl set:tileAdded=false
     [[ "$BARS" == "1" ]] && ctl set:handles=true || ctl set:handles=false
@@ -96,7 +102,7 @@ trap cleanup EXIT
 dump
 if ! [[ -s "$DUMP" ]]; then echo "The dock didn't answer. Is this build new enough to have the debug channel?"; exit 1; fi
 ok "Accessibility is allowed" 'has "access=true"'
-ctl set:solo=false; ctl set:clickAgain=false; ctl set:gap=none; ctl set:snap=true
+ctl set:solo=false; ctl set:soloFollows=false; ctl set:clickAgain=false; ctl set:gap=none; ctl set:snap=true
 # Your own windows are never moved: making room is only on where it's checked, with everything else hidden.
 ctl set:makeRoom=false; ctl set:hover=true
 
@@ -137,12 +143,23 @@ ctl "addpath:$WORK/vd-smoke.txt"; sleep 0.6
 dump; PLACE="$(grep -o 'app:[^ ]*vd-smoke.txt' "$DUMP" | head -1)"
 ok "a file can be kept in the dock" '[[ -n "$PLACE" ]]'
 ctl "menu:$PLACE"; sleep 0.2
-ok "its menu offers Open, Show in Finder and Remove" 'has "menu=Open|Show_in_Finder|-|Remove_from_Dock"'
+ok "its menu offers Open, Show in Finder, Move to Folder and Remove" 'has "menu=Open|Show_in_Finder|-|Move_to_Folder>|Remove_from_Dock"'
+ctl "newfolder:vd-smoke-shelf"; sleep 0.5
+dump; SHELF="$(grep -o 'folder:[0-9A-F-]*  "vd-smoke-shelf"' "$DUMP" | head -1 | cut -d' ' -f1)"
+ok "a folder can be made, and says it's empty" '[[ -n "$SHELF" ]] && has "$SHELF  \"vd-smoke-shelf\" open holds=0"'
+ctl "drag:$PLACE>$SHELF=into"; sleep 0.6
+ok "a row dropped on its heading goes in and shows under it" 'has "$SHELF  \"vd-smoke-shelf\" open holds=1" && has "\]   $PLACE"'
+ctl "pick:$SHELF"; sleep 0.4
+ok "closed, it's one row that still counts what it holds" 'has "$SHELF  \"vd-smoke-shelf\" closed holds=1" && ! has "$PLACE"'
+ctl "pick:$SHELF"; sleep 0.4
+ok "and open again, it's all there" 'has "\]   $PLACE"'
 osascript -e "tell application \"$WAS\" to activate" >/dev/null 2>&1; sleep 1.2
 ctl "pick:$PLACE"; sleep 1.6
 soon "picking it opens it" '[[ "$(front)" == "TextEdit" ]]'
 ctl "remove:$PLACE"; sleep 0.5
 ok "and it can be removed" '! has "vd-smoke.txt\""'
+ctl "remove:$SHELF"; sleep 0.4
+ok "and so can the folder" '! has "vd-smoke-shelf"'
 fi
 
 if want "Arranging"; then
@@ -503,8 +520,44 @@ osascript -e 'tell application "Finder" to close (every window whose name is "vd
 osascript -e 'quit app "Calculator"' >/dev/null 2>&1
 fi
 
+if want "Solo elsewhere"; then
+echo "Solo elsewhere"
+# Hides your other apps for a moment, as Solo does; they're shown again after.
+vis() { osascript -e "tell application \"System Events\" to get visible of process \"$1\"" 2>/dev/null; }
+followed() { dump; grep -o 'solofollowed=[0-9]*' "$DUMP" | cut -d= -f2; }
+SHOWN="$(osascript -e 'tell application "System Events" to get name of every process whose visible is true and background only is false' 2>/dev/null)"
+osascript -e 'tell application "TextEdit" to activate'; sleep 1
+ctl set:solo=true; ctl set:soloFollows=true; sleep 2.2
+N="$(followed)"
+open -a Calculator
+soon "an app started from elsewhere is followed" '[[ "$(followed)" -gt "$N" ]]'
+soon "and the app that was out is hidden" '[[ "$(vis TextEdit)" == "false" && "$(vis Calculator)" == "true" ]]'
+N="$(followed)"
+open -a TextEdit
+soon "a hidden app brought back from elsewhere is followed too" '[[ "$(followed)" -gt "$N" && "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "false" ]]'
+# Both out, as after an ⌥-click: going between them hides neither.
+osascript -e 'tell application "System Events" to set visible of process "Calculator" to true'; sleep 2.5
+osascript -e 'tell application "TextEdit" to activate'; sleep 2.5
+N="$(followed)"
+osascript -e 'tell application "Calculator" to activate'; sleep 1.5
+ok "going between apps already out hides nothing" '[[ "$(followed)" == "$N" && "$(vis TextEdit)" == "true" && "$(vis Calculator)" == "true" ]]'
+ctl set:soloFollows=false; sleep 0.3
+osascript -e 'tell application "System Events" to set visible of process "Calculator" to false'; sleep 1
+N="$(followed)"
+open -a Calculator; sleep 2
+ok "with the setting off, only the dock hides" '[[ "$(followed)" == "$N" && "$(vis TextEdit)" == "true" ]]'
+osascript -e 'quit app "Calculator"' >/dev/null 2>&1
+ctl set:solo=false
+osascript -e "repeat with n in paragraphs of \"$(echo "$SHOWN" | sed 's/, /\\n/g')\"
+try
+tell application \"System Events\" to set visible of process (n as text) to true
+end try
+end repeat" >/dev/null 2>&1
+osascript -e 'tell application "TextEdit" to activate' >/dev/null 2>&1; sleep 1
+fi
+
 # These two use the real pointer for a few seconds, and put it back.
-if want "Names" || want "Red button"; then
+if want "Names" || want "Red button" || want "Green button"; then
 cat > "$WORK/mouse.swift" <<'SWIFT'
 import AppKit
 import ApplicationServices
@@ -574,6 +627,39 @@ soon "the red button on the last window quits the app" '[[ "$(field redbutton)" 
 ctl set:redQuits=false
 file vd-smoke.txt; WAS_N="$(N)"; red; sleep 2
 ok "with the setting off, nothing is decided" '[[ "$(N)" == "$WAS_N" ]]'
+fi
+
+if want "Green button"; then
+echo "Green button"
+green() { local at; at="$(osascript -e 'tell application "System Events" to tell process "TextEdit"
+set b to first button of window 1 whose subrole is "AXFullScreenButton"
+set {x, y} to position of b
+set {w, h} to size of b
+return ((x + w div 2) as text) & " " & ((y + h div 2) as text)
+end tell')"; "$WORK/mouse" click $at; }
+tefs() { osascript -e 'tell application "System Events" to tell process "TextEdit" to get value of attribute "AXFullScreen" of window 1' 2>/dev/null; }
+G() { field greenbutton | cut -d: -f1; }
+pgrep -xq TextEdit || { open -a TextEdit "$WORK/vd-smoke.txt"; sleep 2; }
+osascript -e 'tell application "TextEdit" to activate' >/dev/null 2>&1; sleep 0.8
+# A place of its own that the dock didn't give it.
+osascript -e "tell application \"System Events\" to tell process \"TextEdit\"
+set position of window 1 to {$((AREA_X + 200)), $((AREA_Y + 150))}
+set size of window 1 to {620, 480}
+end tell" >/dev/null 2>&1; sleep 0.5
+ctl set:greenFills=true; ctl set:fullScreenApps=-; sleep 0.6
+ok "Settings can say the button is being answered" '[[ "$(field greenactive)" == "true" ]]'
+WAS_G="$(G)"; green; sleep 1.6
+ok "the green button fills the usable screen" 'near "$(tewidth)" "$AREA_W" && near "$(tex)" "$AREA_X"'
+ok "on the desktop it was on, not full screen" '[[ "$(tefs)" == "false" && "$(field greenbutton)" == "$((WAS_G + 1)):fill" ]]'
+green; sleep 1.6
+ok "again puts the window back where it was" 'near "$(tewidth)" 620 && near "$(tex)" "$((AREA_X + 200))" && [[ "$(field greenbutton)" == "$((WAS_G + 2)):back" ]]'
+ctl "set:fullScreenApps=/System/Applications/TextEdit.app"; sleep 0.4
+WAS_G="$(G)"; green; sleep 2.5
+soon "in an app kept full screen the button is macOS's own" '[[ "$(tefs)" == "true" && "$(G)" == "$WAS_G" ]]'
+osascript -e 'tell application "System Events" to tell process "TextEdit" to set value of attribute "AXFullScreen" of window 1 to false' >/dev/null 2>&1; sleep 2.5
+ctl set:fullScreenApps=-; ctl set:greenFills=false; sleep 0.4
+WAS_G="$(G)"
+ok "with the setting off, nothing answers it" '[[ "$(field greenactive)" == "false" ]]'
 fi
 
 if [[ "${1:-}" == "--crash" ]]; then

@@ -146,6 +146,28 @@ enum AX {
         return (pid, id, button)
     }
 
+    /// The green button under this point, when it's the kind that goes full
+    /// screen, with its window. Asks the app that's there, briefly.
+    static func fullScreenButton(at p: CGPoint) -> (pid: pid_t, window: CGWindowID, button: CGRect, isFullScreen: Bool)? {
+        let all = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(all, 0.2)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(all, Float(p.x), Float(p.y), &hit) == .success, let hit else { return nil }
+        AXUIElementSetMessagingTimeout(hit, 0.2)
+        guard string(hit, kAXSubroleAttribute as String) == kAXFullScreenButtonSubrole as String,
+              let window = element(hit, kAXWindowAttribute as String) ?? element(hit, kAXParentAttribute as String),
+              let id = windowID(window), let button = frame(hit) else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(window, &pid) == .success else { return nil }
+        return (pid, id, button, isFullScreen(window))
+    }
+
+    /// Real full screen, as the green button does without the dock.
+    static func setFullScreen(window: CGWindowID, pid: pid_t) {
+        guard let w = windowList(pid).first(where: { windowID($0) == window }) else { return }
+        AXUIElementSetAttributeValue(w, "AXFullScreen" as CFString, kCFBooleanTrue)
+    }
+
     /// Every window the app still has: on this desktop, minimized, or on
     /// another one. Nil if the app doesn't answer: that's not the same as none.
     static func windowsLeft(pid: pid_t) -> Set<CGWindowID>? {

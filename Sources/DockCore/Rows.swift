@@ -102,6 +102,8 @@ public struct Row: Equatable, Identifiable, Sendable {
     /// The split whose card this row is on: its heading, or one of its panes.
     public var card: UUID?
     public var pane: PanePlace?
+    /// A closed folder's first few things, by path, for its icon.
+    public var peek: [String] = []
 
     public init(id: String, kind: RowKind, mark: Mark = .none, folder: UUID? = nil,
                 badge: String? = nil, detail: String? = nil, soleWindow: WindowInfo? = nil) {
@@ -193,6 +195,9 @@ public enum Compose {
             if let ref = e.app { home[ref.path] = e.id; listRank[ref.path] = listRank.count }
             for c in e.children { if let ref = c.app { home[ref.path] = c.id; listRank[ref.path] = listRank.count } }
         }
+        // What's in a folder is only ever in the folder, running or not.
+        var foldered = Set<String>()
+        for e in entries where e.isFolder { foldered.formUnion(e.children.compactMap(\.app?.path)) }
         var up: [AppRef] = []
         var isUp = Set<String>()
         for app in state.apps where isUp.insert(app.path).inserted { up.append(AppRef(path: app.path, name: app.name)) }
@@ -203,13 +208,17 @@ public enum Compose {
         func place(_ path: String) -> Int { rank[path] ?? listRank[path].map { 1_000_000 + $0 } ?? Int.max }
         up = up.enumerated().sorted { a, b in (place(a.element.path), a.offset) < (place(b.element.path), b.offset) }.map(\.element)
         // A split's card is where the first of its apps is.
-        let cards = Cards(splits: options.splits, state: state, running: running, launching: options.launching, out: options.out)
+        let cards = Cards(splits: options.splits, state: state, running: running, launching: options.launching, out: options.out,
+                          shelved: foldered)
         var carded = Set<UUID>()
+        var anyUp = false
         for ref in up {
             for split in cards.up where split.panes.contains(where: { $0.app.path == ref.path }) && carded.insert(split.id).inserted {
                 rows += cards.rows(split, homes: home)
+                anyUp = true
             }
-            guard cards.hasOwnRow(ref.path) else { continue }
+            guard cards.hasOwnRow(ref.path), !foldered.contains(ref.path) else { continue }
+            anyUp = true
             var out = Self.appRows(ref, run: running[ref.path], entry: home[ref.path], folder: nil, state: state,
                                    showWindows: options.showWindows, without: cards.taken)
             if running[ref.path] == nil { out[0].mark = .running }
@@ -219,8 +228,9 @@ public enum Compose {
         // An app on a card has its row there, running or not.
         for split in cards.up { isUp.formUnion(split.panes.map(\.app.path)) }
 
-        // Then your list, as a launcher: what isn't running. A folder is a
-        // shelf: closed it's one row, open it lists what it can start.
+        // Then your list: what isn't running, and your folders. A folder
+        // holds its apps whether or not they're running, so each has one row
+        // and one place. Closed it's one row, marked by what's running in it.
         // A split with nothing running is one row there.
         var shelf: [Row] = []
         func shelved(_ split: Split) -> Row {
@@ -243,19 +253,31 @@ public enum Compose {
                 if let split = options.splits.first(where: { $0.id == e.id }) { shelf.append(shelved(split)); continue }
                 shelf.append(Row(id: "layout:\(e.id)", kind: .layout(id: e.id, name: e.folderName ?? "Layout", boxes: layout.slots.map(\.box))))
             } else {
-                let apps = e.children.compactMap { c in c.app.map { (c.id, $0) } }.filter { !isUp.contains($0.1.path) }
-                shelf.append(Row(id: "folder:\(e.id)", kind: .folder(id: e.id, name: e.folderName ?? "Folder", open: e.isOpen, count: apps.count),
-                                 folder: e.id))
+                let held = e.children.compactMap { c in c.app.map { (c.id, $0) } }
+                var heading = Row(id: "folder:\(e.id)", kind: .folder(id: e.id, name: e.folderName ?? "Folder", open: e.isOpen, count: held.count),
+                                  folder: e.id)
+                heading.peek = held.prefix(4).map(\.1.path)
+                shelf.append(heading)
+                var inside: [Row] = []
+                var marks: [Mark] = []
+                for (id, ref) in held {
+                    // Its windows that are panes of a split are on the split's card; the rest are here under it.
+                    var own = Self.appRows(ref, run: running[ref.path], entry: id, folder: e.id, state: state,
+                                           showWindows: options.showWindows, without: cards.taken)
+                    if running[ref.path] == nil, options.launching.contains(ref.path) { own[0].mark = .running }
+                    marks.append(own[0].mark)
+                    inside += own
+                }
                 if e.isOpen {
-                    for (id, ref) in apps {
-                        shelf.append(Row(id: "app:\(ref.path)", kind: .app(ref, pid: nil, entry: id), folder: e.id, badge: state.badges[ref.path]))
-                    }
+                    shelf += inside
+                } else {
+                    shelf[shelf.count - 1].mark = marks.contains(.front) ? .front : marks.contains(.running) ? .running : marks.contains(.away) ? .away : .none
                 }
             }
         }
         if let last = shelf.last, last.isDivider { shelf.removeLast() }
         if !shelf.isEmpty {
-            if up.isEmpty {
+            if !anyUp {
                 rows += shelf
             } else {
                 rows.append(Row(id: "header:apps", kind: .header("Apps")))
@@ -281,8 +303,12 @@ struct Cards {
     var out: UUID?
     /// Listed windows that are in a split: their row is on its card.
     let taken: Set<UInt32>
+    /// Apps in a folder: their own row is always there.
+    var shelved: Set<String> = []
 
-    init(splits: [Split], state: SystemState, running: [String: RunningApp], launching: Set<String> = [], out: UUID?) {
+    init(splits: [Split], state: SystemState, running: [String: RunningApp], launching: Set<String> = [], out: UUID?,
+         shelved: Set<String> = []) {
+        self.shelved = shelved
         self.splits = splits
         self.state = state
         self.running = running
@@ -298,6 +324,7 @@ struct Cards {
 
     /// An app has a row of its own unless every window it has is in a split.
     func hasOwnRow(_ path: String) -> Bool {
+        if shelved.contains(path) { return true }
         guard splits.contains(where: { $0.panes.contains { $0.app.path == path } }) else { return true }
         return running[path]?.windows.contains { !taken.contains($0.id) } ?? false
     }

@@ -19,6 +19,8 @@ final class Scanner {
     private(set) var existingWindows: Set<CGWindowID>?
     /// Called on the main thread when an app comes forward.
     var onActivate: ((NSRunningApplication) -> Void)?
+    /// An app started or was unhidden.
+    var onCameOut: ((NSRunningApplication) -> Void)?
 
     private let queue = DispatchQueue(label: "dev.osama.verticaldock.scan", qos: .userInitiated)
     private var scheduled = false
@@ -44,6 +46,11 @@ final class Scanner {
         ]
         for name in names {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.request() }
+        }
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.onCameOut?(app) }
+            }
         }
         center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.onActivate?(app) }

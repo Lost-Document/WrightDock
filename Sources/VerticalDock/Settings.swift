@@ -97,11 +97,18 @@ final class Settings: ObservableObject {
     @Published var openOnHover: Bool { didSet { save("openOnHover", openOnHover) } }
     /// Closing an app's last window with its red button quits the app.
     @Published var redQuits: Bool { didSet { save("redQuits", redQuits) } }
+    /// The green button fills the screen; it doesn't make a desktop of its own.
+    @Published var greenFills: Bool { didSet { save("greenFills", greenFills) } }
+    /// Apps whose green button stays macOS's own, by path.
+    @Published var fullScreenApps: [String] { didSet { save("fullScreenApps", fullScreenApps) } }
+    /// The green button is being answered here now.
+    @Published var greenActive = false
     @Published var edge: DockEdge { didSet { save("edge", edge.rawValue) } }
     @Published var textSize: TextSize { didSet { save("textSize", textSize.rawValue) } }
     @Published var showWindows: Bool { didSet { save("showWindows", showWindows) } }
     @Published var clickAgainPutsAway: Bool { didSet { save("clickAgainPutsAway", clickAgainPutsAway) } }
     @Published var solo: Bool { didSet { save("solo", solo) } }
+    @Published var soloFollows: Bool { didSet { save("soloFollows", soloFollows) } }
     @Published var hideSystemDock: Bool { didSet { save("hideSystemDock", hideSystemDock) } }
     @Published var keepSpace: Bool { didSet { save("keepSpace", keepSpace) } }
     @Published var back: Bool { didSet { save("back", back) } }
@@ -130,17 +137,20 @@ final class Settings: ObservableObject {
         let d = defaults
         d.register(defaults: [
             "v2.mode": "strip", "v2.textSize": "regular", "v2.showWindows": true,
-            "v2.clickAgainPutsAway": false, "v2.solo": false, "v2.hideSystemDock": false, "v2.keepSpace": true,
+            "v2.clickAgainPutsAway": false, "v2.solo": false, "v2.soloFollows": true, "v2.hideSystemDock": false, "v2.keepSpace": true,
             "v2.snap": true, "v2.makeRoom": true, "v2.openOnHover": true, "v2.tileAdded": true, "v2.handles": true,
         ])
         mode = DockMode(rawValue: d.string(forKey: "v2.mode") ?? "") ?? .strip
         redQuits = d.bool(forKey: "v2.redQuits")
+        greenFills = d.bool(forKey: "v2.greenFills")
+        fullScreenApps = d.stringArray(forKey: "v2.fullScreenApps") ?? []
         openOnHover = d.bool(forKey: "v2.openOnHover")
         edge = DockEdge(rawValue: d.string(forKey: "v2.edge") ?? "") ?? .left
         textSize = TextSize(rawValue: d.string(forKey: "v2.textSize") ?? "") ?? .regular
         showWindows = d.bool(forKey: "v2.showWindows")
         clickAgainPutsAway = d.bool(forKey: "v2.clickAgainPutsAway")
         solo = d.bool(forKey: "v2.solo")
+        soloFollows = d.bool(forKey: "v2.soloFollows")
         hideSystemDock = d.bool(forKey: "v2.hideSystemDock")
         keepSpace = d.bool(forKey: "v2.keepSpace")
         back = d.bool(forKey: "v2.back")
