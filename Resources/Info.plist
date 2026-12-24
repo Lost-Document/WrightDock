@@ -22,6 +22,18 @@
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>MIT License. Free and open source.</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/Lost-Document/VerticalDock/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>iCtSiU5gzGQ30l/Zr0jxcxHgZyNhpDFRuc5ROcI8ubc=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

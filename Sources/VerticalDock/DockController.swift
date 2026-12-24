@@ -8,7 +8,7 @@ final class DockPanel: NSPanel {
 
 /// The dock's background: a solid sidebar with a hairline on its inner side.
 /// Solid, so the macOS Dock holding the strip's space underneath never shows.
-private final class RootView: NSView {
+final class RootView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// The dock is on the screen's right edge, so the hairline is on its left.
@@ -43,7 +43,7 @@ private final class RootView: NSView {
 }
 
 /// The search field's row: a magnifying glass in the icon column, the field after it.
-private final class SearchBar: NSView {
+final class SearchBar: NSView {
     let field = NSTextField()
     var onClick: (() -> Void)?
     var metrics = Settings.shared.metrics { didSet { layoutField(); needsDisplay = true } }

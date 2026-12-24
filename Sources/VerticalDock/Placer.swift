@@ -196,7 +196,6 @@ enum Placer {
         let area = usableArea()
         let gap = Settings.shared.gap.points
         queue.async {
-            let paths = Array(Set(split.panes.map(\.app.path)))
             var found: [UUID: (WindowInfo, AXUIElement)] = [:]
             func look() {
                 var windows: [String: [WindowInfo]] = [:]

@@ -8,7 +8,7 @@ enum SettingsWindow {
 
     static func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 520),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 560),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.title = "Vertical Dock"
             w.isReleasedWhenClosed = false
@@ -210,8 +210,49 @@ private struct SettingsView: View {
             }
             .formStyle(.grouped)
             .tabItem { Label("macOS", systemImage: "apple.logo") }
+            AboutView()
+                .tabItem { Label("About", systemImage: "info.circle") }
         }
         .padding(.top, 8)
-        .frame(width: 480, height: 520)
+        .frame(width: 580, height: 560)
+    }
+}
+
+/// Which version this is, how it updates, and where it comes from.
+private struct AboutView: View {
+    @ObservedObject var updates = Updates.shared
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Vertical Dock").font(.title3.weight(.semibold))
+                        Text("Version \(Links.version)").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(updates.buttonTitle) { updates.act() }
+                }
+            }
+            Section("Updates") {
+                Toggle(isOn: Binding(get: { updates.checks }, set: { updates.checks = $0 })) {
+                    Text("Look for updates")
+                    Text("Once a day, from GitHub. Nothing about you or your Mac is sent along.")
+                }
+                Toggle(isOn: Binding(get: { updates.installs }, set: { updates.installs = $0 })) {
+                    Text("Install them by themselves")
+                    Text("Downloaded in the background and put in place when Vertical Dock next quits, or right away from its menu bar icon.")
+                }
+                .disabled(!updates.checks)
+            }
+            Section("Links") {
+                Link("Source code and help", destination: Links.home)
+                Link("What's new", destination: Links.releases)
+                Link("Report a problem", destination: Links.issues)
+                if let coffee = Links.coffee { Link("Buy me a coffee ☕", destination: coffee) }
+            }
+        }
+        .formStyle(.grouped)
     }
 }

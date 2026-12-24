@@ -462,6 +462,11 @@ final class DockListView: NSView {
         setHover(at: visibleRect.contains(p) ? p : nil)
     }
 
+    #if DEMO
+    /// Points at a row, for the README's pictures.
+    func demoHover(_ id: String?) { hovered = rows.firstIndex { $0.id == id }.map { ($0, .row) }; needsDisplay = true }
+    #endif
+
     private func setHover(at p: NSPoint?) {
         var new: (index: Int, part: Part)?
         if let p, let i = index(at: p) { new = (i, part(at: p, row: i)) }

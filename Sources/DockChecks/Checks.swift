@@ -622,7 +622,7 @@ struct Searching {
 struct WindowTitles {
     func theAppsNameAndTerminalNoiseAreDropped() {
         expect(Titles.clean("README.md — Visual Studio Code", appName: "Visual Studio Code") == "README.md")
-        expect(Titles.clean("osama — zsh — 101×30", appName: "Terminal", user: "osama") == "zsh")
+        expect(Titles.clean("sam — zsh — 101×30", appName: "Terminal", user: "sam") == "zsh")
         expect(Titles.clean("", appName: "Notes") == "Untitled")
         expect(Titles.clean("Notes", appName: "Notes") == "Untitled")
         expect(Titles.clean("Inbox - Mail", appName: "Mail") == "Inbox")
