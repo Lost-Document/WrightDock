@@ -608,17 +608,20 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         return item
     }
 
+    /// What fits the row, short: what you do often at the top level, the rest
+    /// one step in. What's for the whole dock is on empty space.
     func menu(for row: Row?) -> NSMenu? {
         let menu = NSMenu()
         menu.autoenablesItems = false
         func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ActionItem(title, action)) }
+        /// Where New Folder and the rest would go, on a row of your list.
         var anchor: UUID?
 
         switch row?.kind {
         case .app(let ref, let pid, let found):
             // A search result doesn't say whether the app is in your list: look.
             let entry = found ?? DockList.entry(forPath: ref.path, in: store.entries)
-            anchor = entry
+            if pid == nil { anchor = entry }
             if !ref.isApp {
                 // A folder or file kept in the dock.
                 add("Open") { [store] in if let row { store.pick(row) } }
@@ -635,8 +638,14 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
             add(pid == nil ? "Open" : (row?.pane == nil ? "Show" : "Show by Itself")) { [store] in if let row { store.pick(row, Store.Modifiers(showOnly: true)) } }
             addSplitting(row, to: menu)
-            if let pid {
+            if pid != nil {
                 add("New Window") { [store] in if let row { store.pick(row, Store.Modifiers(command: true)) } }
+            }
+            menu.addItem(.separator())
+            if let sole = row?.soleWindow { menu.addItem(arranging(sole)) }
+            menu.addItem(options(ref, entry: entry))
+            if let pid {
+                menu.addItem(.separator())
                 add("Hide") { [store] in store.hide(pid: pid) }
                 add("Quit") { [store] in store.quit(pid: pid) }
                 // Hold ⌥ with the menu open and Quit becomes Force Quit.
@@ -645,38 +654,14 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 force.isAlternate = true
                 menu.addItem(force)
             }
-            menu.addItem(.separator())
-            if let entry {
-                menu.addItem(toFolder(ref, entry: entry))
-                if DockList.parent(of: entry, in: store.entries) != nil {
-                    add("Move Out of Folder") { [store] in store.moveOutOfFolder(entry) }
-                }
-                add("Remove from Dock") { [store] in store.remove(entry) }
-            } else {
-                add("Keep in Dock") { [store] in store.pin(ref) }
-                menu.addItem(toFolder(ref, entry: nil))
-            }
-            add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ref.path)]) }
-            if !ref.path.hasSuffix("/Finder.app") { menu.addItem(whenClosed(ref)) }
-            if settings.greenFills {
-                let keeps = settings.fullScreenApps.contains(ref.path)
-                let item = ActionItem("Green Button Goes Full Screen") { [settings] in
-                    if keeps { settings.fullScreenApps.removeAll { $0 == ref.path } } else { settings.fullScreenApps.append(ref.path) }
-                }
-                item.state = keeps ? .on : .off
-                menu.addItem(item)
-            }
-            if let sole = row?.soleWindow {
-                menu.addItem(.separator())
-                addArranging(sole, to: menu)
-            }
         case .window(let w, _):
             add(row?.pane == nil ? "Show" : "Show by Itself") { [store] in if let row { store.pick(row, Store.Modifiers(showOnly: true)) } }
             addSplitting(row, to: menu)
+            menu.addItem(.separator())
+            menu.addItem(arranging(w))
+            menu.addItem(.separator())
             add("Minimize") { [store] in store.minimize(w) }
             add("Close") { [store] in store.close(w) }
-            menu.addItem(.separator())
-            addArranging(w, to: menu)
         case .layout(let id, let name, _):
             anchor = id
             add("Open") { [store] in if let row { store.pick(row) } }
@@ -703,14 +688,38 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case .divider(let id):
             anchor = id
             add("Remove Divider") { [store] in store.remove(id) }
-        default: break
+        default:
+            // Empty space, Show Desktop, Trash: the dock itself.
+            addAdding(after: nil, to: menu)
+            menu.addItem(.separator())
+            let solo = ActionItem("Solo") { [settings] in settings.solo.toggle() }
+            solo.state = settings.solo ? .on : .off
+            menu.addItem(solo)
+            add("Settings…") { SettingsWindow.show() }
         }
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        add("New Folder…") { [weak self] in
+        if let anchor {
+            menu.addItem(.separator())
+            menu.addItem(submenu("Add") { addAdding(after: anchor, to: $0) })
+        }
+        return menu
+    }
+
+    private func submenu(_ title: String, _ fill: (NSMenu) -> Void) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        fill(sub)
+        item.submenu = sub
+        return item
+    }
+
+    /// New things for your list, after `anchor` or at its end.
+    private func addAdding(after anchor: UUID?, to menu: NSMenu) {
+        menu.addItem(ActionItem("New Folder…") { [weak self] in
             if let name = self?.ask("Folder name", "Folder") { self?.store.addFolder(named: name, after: anchor) }
-        }
-        add("Add Divider") { [store] in store.addDivider(after: anchor) }
-        add("Add Folder or File from Finder…") { [store] in
+        })
+        menu.addItem(ActionItem("Add Divider") { [store] in store.addDivider(after: anchor) })
+        menu.addItem(ActionItem("Add Folder or File from Finder…") { [store] in
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
             panel.canChooseFiles = true
@@ -719,19 +728,44 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             guard panel.runModal() == .OK else { return }
             store.add(paths: panel.urls.map(\.path), at: anchor.map { .after($0) } ?? .end)
+        })
+        menu.addItem(ActionItem("Save Windows as Layout…") { [weak self] in self?.saveLayoutByAsking() })
+    }
+
+    func saveLayoutByAsking() {
+        // Asking for the name brings this app forward: note what was in front first.
+        let before = store.state
+        if let name = ask("Layout name", "Layout") { store.saveLayout(named: name, from: before) }
+    }
+
+    /// What you set for an app once in a while: its place in your list and what
+    /// its window buttons do.
+    private func options(_ ref: AppRef, entry: UUID?) -> NSMenuItem {
+        submenu("Options") { menu in
+            if let entry {
+                menu.addItem(toFolder(ref, entry: entry))
+                if DockList.parent(of: entry, in: store.entries) != nil {
+                    menu.addItem(ActionItem("Move Out of Folder") { [store] in store.moveOutOfFolder(entry) })
+                }
+                menu.addItem(ActionItem("Remove from Dock") { [store] in store.remove(entry) })
+            } else {
+                menu.addItem(ActionItem("Keep in Dock") { [store] in store.pin(ref) })
+                menu.addItem(toFolder(ref, entry: nil))
+            }
+            menu.addItem(ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ref.path)]) })
+            var buttons: [NSMenuItem] = []
+            if !ref.path.hasSuffix("/Finder.app") { buttons.append(whenClosed(ref)) }
+            if settings.greenFills {
+                let keeps = settings.fullScreenApps.contains(ref.path)
+                let item = ActionItem("Green Button Goes Full Screen") { [settings] in
+                    if keeps { settings.fullScreenApps.removeAll { $0 == ref.path } } else { settings.fullScreenApps.append(ref.path) }
+                }
+                item.state = keeps ? .on : .off
+                buttons.append(item)
+            }
+            if !buttons.isEmpty { menu.addItem(.separator()) }
+            buttons.forEach(menu.addItem)
         }
-        add("Save Windows as Layout…") { [weak self] in
-            // Asking for the name brings this app forward: note what was in front first.
-            guard let self else { return }
-            let before = self.store.state
-            if let name = self.ask("Layout name", "Layout") { self.store.saveLayout(named: name, from: before) }
-        }
-        menu.addItem(.separator())
-        let solo = ActionItem("Solo") { [settings] in settings.solo.toggle() }
-        solo.state = settings.solo ? .on : .off
-        menu.addItem(solo)
-        add("Settings…") { SettingsWindow.show() }
-        return menu
     }
 
     /// What the red button on this app's last window does.
@@ -760,33 +794,29 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
-    /// Left Half, Right Half, Fill, and Side by Side with another window.
-    private func addArranging(_ w: WindowInfo, to menu: NSMenu) {
-        menu.addItem(ActionItem("Left Half") { [store] in store.tile(w, Arrange.left) })
-        menu.addItem(ActionItem("Right Half") { [store] in store.tile(w, Arrange.right) })
-        menu.addItem(ActionItem("Fill") { [store] in store.tile(w, Arrange.full) })
-        let more = NSMenuItem(title: "More Places", action: nil, keyEquivalent: "")
-        let places = NSMenu()
-        places.autoenablesItems = false
-        for (i, (name, box)) in Arrange.named.enumerated() where i >= 3 {
-            if i == 5 || i == 9 || i == 14 { places.addItem(.separator()) }
-            places.addItem(ActionItem(name) { [store] in store.tile(w, box) })
+    /// Every place a window can go, and Side by Side with another.
+    private func arranging(_ w: WindowInfo) -> NSMenuItem {
+        submenu("Move & Resize") { menu in
+            for (name, box) in Arrange.named.prefix(3) {
+                menu.addItem(ActionItem(name) { [store] in store.tile(w, box) })
+            }
+            menu.addItem(submenu("More Places") { more in
+                for (i, (name, box)) in Arrange.named.enumerated() where i >= 3 {
+                    if i == 5 || i == 9 || i == 14 { more.addItem(.separator()) }
+                    more.addItem(ActionItem(name) { [store] in store.tile(w, box) })
+                }
+            })
+            if NSScreen.screens.count > 1 {
+                menu.addItem(ActionItem("Move to Other Display") { [store] in store.moveToNextDisplay(w) })
+            }
+            let others = store.otherWindows(than: w)
+            guard !others.isEmpty else { return }
+            menu.addItem(submenu("Side by Side with") { side in
+                for (other, title) in others.prefix(20) {
+                    side.addItem(ActionItem(title) { [store] in store.sideBySide(left: other, right: w) })
+                }
+            })
         }
-        more.submenu = places
-        menu.addItem(more)
-        if NSScreen.screens.count > 1 {
-            menu.addItem(ActionItem("Move to Other Display") { [store] in store.moveToNextDisplay(w) })
-        }
-        let others = store.otherWindows(than: w)
-        guard !others.isEmpty else { return }
-        let side = NSMenuItem(title: "Side by Side with", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-        for (other, title) in others.prefix(20) {
-            sub.addItem(ActionItem(title) { [store] in store.sideBySide(left: other, right: w) })
-        }
-        side.submenu = sub
-        menu.addItem(side)
     }
 
     private func ask(_ title: String, _ value: String) -> String? {
@@ -828,6 +858,13 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             out.append("\(hint) [\(row.mark)] \(row.folder == nil ? "" : "  ")\(row.id)  \"\(row.title)\"\(row.badge.map { " badge=\($0)" } ?? "")\(row.pane.map { " pane=\($0.index)" } ?? "")\(Self.holds(row))")
         }
         return out.joined(separator: "\n")
+    }
+
+    /// A menu as one line: `Show|-|Move & Resize>{Left Half|Right Half}`.
+    private static func listed(_ menu: NSMenu) -> String {
+        menu.items.map { item in
+            item.isSeparatorItem ? "-" : item.title + (item.submenu.map { ">{" + listed($0) + "}" } ?? "")
+        }.joined(separator: "|")
     }
 
     private static func holds(_ row: Row) -> String {
@@ -937,7 +974,7 @@ final class DockController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case "menu":
             // menu:<row> — what the right-click menu would offer, written into the next dump.
             let row = parts.count > 1 ? store.shown.first(where: { $0.id == parts[1] }) : nil
-            lastMenu = (menu(for: row)?.items ?? []).map { $0.isSeparatorItem ? "-" : $0.title + ($0.hasSubmenu ? ">" : "") }.joined(separator: "|")
+            lastMenu = menu(for: row).map(Self.listed) ?? ""
         case "set":
             let kv = (parts.count > 1 ? parts[1] : "").split(separator: "=").map(String.init)
             guard kv.count == 2 else { break }

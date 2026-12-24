@@ -143,7 +143,7 @@ ctl "addpath:$WORK/vd-smoke.txt"; sleep 0.6
 dump; PLACE="$(grep -o 'app:[^ ]*vd-smoke.txt' "$DUMP" | head -1)"
 ok "a file can be kept in the dock" '[[ -n "$PLACE" ]]'
 ctl "menu:$PLACE"; sleep 0.2
-ok "its menu offers Open, Show in Finder, Move to Folder and Remove" 'has "menu=Open|Show_in_Finder|-|Move_to_Folder>|Remove_from_Dock"'
+ok "its menu offers Open, Show in Finder, Move to Folder and Remove" 'has "menu=Open|Show_in_Finder|-|Move_to_Folder>{.*}|Remove_from_Dock|-|Add>{"'
 ctl "newfolder:vd-smoke-shelf"; sleep 0.5
 dump; SHELF="$(grep -o 'folder:[0-9A-F-]*  "vd-smoke-shelf"' "$DUMP" | head -1 | cut -d' ' -f1)"
 ok "a folder can be made, and says it's empty" '[[ -n "$SHELF" ]] && has "$SHELF  \"vd-smoke-shelf\" open holds=0"'
@@ -246,8 +246,10 @@ ok "and below it moves it back" '[[ "$(order)" == "$LAYOUT $SECOND " ]]'
 ctl "menu:$SECOND"; sleep 0.2
 ok "a layout's menu offers Open, Update, Rename and Remove" 'has "menu=Open.*Update.*Rename.*Remove"'
 ctl "menu:$TE"; sleep 0.2
-ok "an app's menu offers the halves and saving a layout" 'has "menu=.*Left_Half.*Right_Half.*Save_Windows_as_Layout"'
-ok "and Quit, with Force Quit behind it" 'has "menu=.*|Quit|Force_Quit|"'
+ok "an app's menu offers the halves, under Move & Resize" 'has "menu=.*Move_&_Resize>{Left_Half|Right_Half|Fill"'
+ok "and Quit, with Force Quit behind it" 'has "menu=.*|Quit|Force_Quit$"'
+ctl "menu:"; sleep 0.2
+ok "the dock's own menu offers saving a layout and Settings" 'has "menu=New_Folder….*Save_Windows_as_Layout….*Settings…$"'
 ctl close; sleep 0.4
 ctl "remove:$SECOND"; sleep 0.4
 ctl "remove:$LAYOUT"; sleep 0.5

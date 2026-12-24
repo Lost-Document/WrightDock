@@ -1,6 +1,5 @@
-// Draws Vertical Dock's app icon: a short left-aligned list of text lines,
-// one highlighted with the thin running bar beside it, like a row in the dock.
-// Writes Resources/AppIcon.icns. Run with scripts/make-icon.sh.
+// Draws Vertical Dock's app icon: the brand mark (Sources/DockCore/BrandMark.swift)
+// on an indigo tile. Writes Resources/AppIcon.icns. Run with scripts/make-icon.sh.
 import AppKit
 
 let out = URL(fileURLWithPath: CommandLine.arguments[1]) // an .iconset folder
@@ -21,33 +20,24 @@ func draw(size s: CGFloat) -> NSBitmapImageRep {
     // Tile: macOS icon grid, 824 points with rounded corners, centered.
     let tile = NSRect(x: 100 * u, y: 100 * u, width: 824 * u, height: 824 * u)
     let tilePath = NSBezierPath(roundedRect: tile, xRadius: 185 * u, yRadius: 185 * u)
-    NSGradient(starting: rgb(46, 52, 66), ending: rgb(24, 27, 36))!.draw(in: tilePath, angle: -90)
-    rgb(255, 255, 255, 0.08).setStroke()
+    NSGradient(starting: rgb(88, 86, 214), ending: rgb(43, 37, 112))!.draw(in: tilePath, angle: -90)
+    rgb(255, 255, 255, 0.12).setStroke()
     tilePath.lineWidth = 4 * u
     tilePath.stroke()
 
-    // Four "names", left-aligned, different lengths. Top to bottom.
-    let left: CGFloat = 248 * u
-    let lineHeight: CGFloat = 54 * u
-    let rows: [(width: CGFloat, y: CGFloat)] = [(430, 652), (520, 532), (360, 412), (470, 292)]
-    let selected = 1
-
-    for (i, row) in rows.enumerated() {
-        let y = row.y * u
-        if i == selected {
-            // Soft highlight behind the row, as for the app in front.
-            let pill = NSRect(x: left - 64 * u, y: y - 34 * u, width: row.width * u + 128 * u, height: lineHeight + 68 * u)
-            rgb(255, 255, 255, 0.10).setFill()
-            NSBezierPath(roundedRect: pill, xRadius: 40 * u, yRadius: 40 * u).fill()
-            // The running bar at the row's left edge.
-            let bar = NSRect(x: left - 44 * u, y: y - 6 * u, width: 18 * u, height: lineHeight + 12 * u)
-            rgb(255, 255, 255, 0.95).setFill()
-            NSBezierPath(roundedRect: bar, xRadius: 9 * u, yRadius: 9 * u).fill()
-        }
-        let line = NSRect(x: left, y: y, width: row.width * u, height: lineHeight)
-        (i == selected ? rgb(255, 255, 255, 0.96) : rgb(255, 255, 255, 0.42)).setFill()
-        NSBezierPath(roundedRect: line, xRadius: lineHeight / 2, yRadius: lineHeight / 2).fill()
+    // The mark, larger where there are few pixels to read it with.
+    let side: CGFloat = (s <= 32 ? 640 : 540) * u
+    let square = CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side)
+    func capsule(_ part: CGRect, _ color: NSColor) {
+        let r = BrandMark.place(part, in: square)
+        let radius = min(r.width, r.height) / 2
+        color.setFill()
+        NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
     }
+    for (i, row) in BrandMark.rows.enumerated() {
+        capsule(row, rgb(255, 255, 255, i == BrandMark.front ? 1 : 0.45))
+    }
+    capsule(BrandMark.bar, rgb(255, 184, 76))
 
     NSGraphicsContext.restoreGraphicsState()
     return rep

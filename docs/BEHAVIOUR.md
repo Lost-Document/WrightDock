@@ -131,8 +131,8 @@ frozen app can't freeze the dock.
   window. **Tile what you add**, a setting, on to begin with: off, the app
   comes out where it was and nothing else moves.
 
-- 4i. **Solo** is also in the dock's right-click menu, to switch it on and
-  off without opening Settings.
+- 4i. **Solo** is also in the menu bar menu, and in the menu of the dock's
+  empty space, to switch it on and off without opening Settings.
 
 ### 4½. Splits
 
@@ -355,13 +355,18 @@ frozen app can't freeze the dock.
   the folder from then on and leaves the top.
 - 8c. Apps dragged in from Finder land where the line shows. Documents
   dropped on an app's row open in that app, as on the macOS Dock.
-- 8d. A right-click offers what fits the row. An app: Open or Show, New
-  Window, Hide, Quit (⌥ turns it into Force Quit), Keep in Dock or Remove
-  from Dock, Move to Folder, Move Out of Folder, Show in Finder, what its red
-  and green buttons do (4¾, 4⅞), and places for its window (8½). Windows,
-  splits, folders, layouts and dividers have their own. Every menu ends with
-  New Folder…, Add Divider, Add Folder or File from Finder…, Save Windows as
-  Layout…, Solo and Settings….
+- 8d. A right-click offers what fits the row, short: what you do often is at
+  the top level and the rest is one step in. An app: Open or Show, New Window,
+  **Move & Resize** (8½, for its one window), **Options**, then Hide and Quit
+  (⌥ turns it into Force Quit). **Options** holds what you set once in a
+  while: Keep in Dock or Remove from Dock, Move to Folder, Move Out of Folder,
+  Show in Finder, and what its red and green buttons do (4¾, 4⅞). A window:
+  Show, Move & Resize, Minimize, Close. Splits, folders, layouts, dividers and
+  kept files have their own.
+- 8d⅛. What's for the whole dock is on a right-click of **empty space** (or
+  Show desktop, or Trash): New Folder…, Add Divider, Add Folder or File from
+  Finder…, Save Windows as Layout…, Solo and Settings…. A row of your list
+  that isn't running has the first four under **Add**, and they land after it.
 - 8d¼. **Move to Folder** lists your folders and **New Folder…**, which
   makes one where the app was with the app in it. It works on any app's row,
   running or not, in your list or not (then it's **Keep in Folder**), so
@@ -374,7 +379,8 @@ frozen app can't freeze the dock.
 
 Only ever because you asked. The dock never watches where windows are.
 
-- W1. A window's right-click menu (or a one-window app's): **Left Half**,
+- W1. **Move & Resize** in a window's right-click menu (or a one-window
+  app's): **Left Half**,
   **Right Half**, **Fill**, and **Side by Side with** another window, which
   takes the left half while this one takes the right.
 - W1a. **More Places** in the same menu: top and bottom halves, the four
@@ -409,7 +415,8 @@ Only ever because you asked. The dock never watches where windows are.
   attached, the menu also has **Move to Other Display**, which keeps the
   window's place and share of the screen. Snapping by dragging and saved
   layouts are for the main display.
-- W2. **Save Windows as Layout…** (right-click anywhere in the dock) saves
+- W2. **Save Windows as Layout…** (menu bar, or right-click empty space in the
+  dock) saves
   the windows that are out right now, as fractions of the usable screen. The
   layout is a row in your list: drag it, rename it, remove it, give it a letter.
 - W3. Clicking a layout starts its apps that aren't running, waits until each
@@ -425,6 +432,19 @@ Only ever because you asked. The dock never watches where windows are.
   there, since some apps apply a size late. Full-screen windows are left alone.
 - W7. A layout's icon is a small map of its windows, so two layouts can be
   told apart at a glance. Layouts come first in search, marked "Layout".
+
+### 8¾. The menu bar
+
+- M1. The icon is the app icon's mark: three names, and beside the middle one
+  the bar of the app in front. macOS colours it.
+- M2. Its menu has what you'd want without opening the dock: Search, Show
+  Desktop (or Bring Windows Back), Solo, **Arrange Front Window**, Save
+  Windows as Layout…; under **Dock**, when not in use (Icon strip, Hidden,
+  Always open), Screen Edge and Hide the macOS Dock; then Open at Login,
+  Settings… (⌘,), About and Quit (⌘Q).
+- M3. It says how things are each time it opens: what's ticked, and whether
+  windows are cleared. Without Accessibility it starts with **Allow
+  Accessibility…**, and arranging isn't offered.
 
 ### 9. The macOS Dock
 

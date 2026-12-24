@@ -23,7 +23,7 @@ if Demo.run() { exit(0) }
 #endif
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var statusItem: NSStatusItem?
+    private var menuBar: MenuBar?
     private var accessTimer: Timer?
     private var signalSources: [DispatchSourceSignal] = []
 
@@ -64,23 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         HotKeys.shared.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { DockController.shared.toggleSearch() }
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let menu = NSMenu()
-        menu.addItem(ActionItem("Search  ⌥Space") { DockController.shared.toggleSearch() })
-        menu.addItem(.separator())
-        menu.addItem(ActionItem("Settings…") { SettingsWindow.show() })
-        let update = ActionItem("") { Updates.shared.act() }
-        menu.addItem(update)
-        menu.addItem(.separator())
-        menu.addItem(ActionItem("Quit Vertical Dock") { NSApp.terminate(nil) })
-        item.menu = menu
-        statusItem = item
-        Updates.shared.onChange = {
-            let waiting = Updates.shared.waiting
-            update.title = Updates.shared.menuTitle
-            item.button?.image = NSImage(systemSymbolName: waiting ? "arrow.down.circle.fill" : "sidebar.left",
-                                         accessibilityDescription: waiting ? "Vertical Dock, update available" : "Vertical Dock")
-        }
+        menuBar = MenuBar()
         Updates.shared.start()
 
         // Accessibility can be allowed (or taken away) at any time.
