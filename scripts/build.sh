@@ -54,6 +54,11 @@ fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 lipo -create "${BINS[@]/%//VerticalDock}" -output "$APP/Contents/MacOS/VerticalDock"
+if [[ -n "$RELEASE" ]]; then
+    # Debug information names the folders it was built in, and so whoever built it.
+    strip -S -x "$APP/Contents/MacOS/VerticalDock"
+    if LC_ALL=C grep -qa "$HOME" "$APP/Contents/MacOS/VerticalDock"; then echo "The app still has paths from this Mac in it."; exit 1; fi
+fi
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns LICENSE THIRD-PARTY.txt "$APP/Contents/Resources/"
 
