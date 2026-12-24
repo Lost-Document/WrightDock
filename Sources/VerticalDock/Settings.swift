@@ -145,7 +145,7 @@ final class Settings: ObservableObject {
         greenFills = d.bool(forKey: "v2.greenFills")
         fullScreenApps = d.stringArray(forKey: "v2.fullScreenApps") ?? []
         openOnHover = d.bool(forKey: "v2.openOnHover")
-        edge = DockEdge(rawValue: d.string(forKey: "v2.edge") ?? "") ?? .left
+        edge = DockEdge(rawValue: d.string(forKey: "v2.edge") ?? "") ?? .right
         textSize = TextSize(rawValue: d.string(forKey: "v2.textSize") ?? "") ?? .regular
         showWindows = d.bool(forKey: "v2.showWindows")
         clickAgainPutsAway = d.bool(forKey: "v2.clickAgainPutsAway")
